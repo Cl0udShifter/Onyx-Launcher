@@ -16,6 +16,7 @@ rand = "0.8"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "deflate"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.10"

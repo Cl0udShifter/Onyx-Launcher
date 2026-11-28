@@ -141,6 +141,28 @@ impl Default for ProxySettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    pub auto_check: bool,
+    pub check_interval_hours: u32,
+    pub include_prerelease: bool,
+    pub skipped_version: Option<String>,
+    pub last_checked_at_utc: Option<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            check_interval_hours: 24,
+            include_prerelease: false,
+            skipped_version: None,
+            last_checked_at_utc: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct GlobalSettings {
     pub schema_version: u32,
     pub memory: MemorySettings,
@@ -149,6 +171,8 @@ pub struct GlobalSettings {
     pub console: ConsoleSettings,
     pub network: NetworkSettings,
     pub proxy: ProxySettings,
+    #[serde(default)]
+    pub updates: UpdateSettings,
 }
 
 impl Default for GlobalSettings {
@@ -161,6 +185,7 @@ impl Default for GlobalSettings {
             console: ConsoleSettings::default(),
             network: NetworkSettings::default(),
             proxy: ProxySettings::default(),
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -196,6 +221,12 @@ impl GlobalSettings {
             return Err(CoreError::validation(
                 Some("console.maxLines".to_string()),
                 "maxLines must be greater than zero",
+            ));
+        }
+        if self.updates.check_interval_hours == 0 {
+            return Err(CoreError::validation(
+                Some("updates.checkIntervalHours".to_string()),
+                "checkIntervalHours must be greater than zero",
             ));
         }
         if matches!(self.proxy.kind, ProxyKind::Http | ProxyKind::Socks5)

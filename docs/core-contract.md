@@ -28,7 +28,7 @@ Estrutura sob `<dataDir>`:
   - `http_cache` (url, etag, last_modified, sha256, path, expires_at, eternal)
   - `content_index` (id, instance_id, kind, provider, project_id, version_id, filename, sha512, enabled, installed_at)
   - `playtime_sessions` (id, instance_id, started_at, ended_at, duration_secs)
-- `meta/`, `libraries/`, `assets/`, `java/`, `skins/` (PNGs separados por hash).
+- `meta/`, `libraries/`, `assets/`, `java/`, `skins/` (PNGs separados por hash), `updates/` (cache de releases e instaladores baixados).
 - `instances/<ulid>/`:
   - `instance.json`: manifesto tipado da instância (`schemaVersion: 1`).
   - `minecraft/`: `gameRoot` padronizado (`mods/`, `config/`, `saves/`, `resourcepacks/`, `shaderpacks/`, `logs/`, `crash-reports/`).
@@ -68,6 +68,7 @@ Subtipos de erro:
 - `console`: `{ showOnLaunch: bool, showOnError: bool, autoClose: bool, maxLines: u32 }`
 - `network`: `{ maxConcurrentDownloads: u8, requestTimeoutSecs: u64, retryLimit: u8 }`
 - `proxy`: `{ kind: "none" | "system" | "http" | "socks5", host: Option<String>, port: Option<u16>, username: Option<String>, passwordSecretKey: Option<String>, passToJvm: bool }`
+- `updates`: `{ autoCheck: bool, checkIntervalHours: u32, includePrerelease: bool, skippedVersion: Option<String>, lastCheckedAtUtc: Option<String> }`
 
 ### 4.2 Autenticação e Contas
 - `Account`:
@@ -137,6 +138,11 @@ Subtipos de erro:
 - `ModVersionSummary`: `{ versionId: String, projectId: String, versionNumber: String, name: String, releaseType: "release" | "beta" | "alpha", datePublishedUtc: String, fileName: String, fileSize: u64, sha512: String }`
 - `InstalledMod`: `{ id: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, name: String, version: Option<String>, fileName: String, sha512: String, enabled: bool, installedAtUtc: String }`
 
+### 4.8 Atualizações In-App (GitHub Releases)
+- `UpdateReleaseInfo`: `{ version: String, tagName: String, name: String, notes: String, publishedAtUtc: String, htmlUrl: String, isPrerelease: bool, assetName: String, downloadUrl: String, assetSize: u64, sha256: Option<String> }`
+- `UpdateCheckResult`: `{ currentVersion: String, updateAvailable: bool, skipped: bool, release: Option<UpdateReleaseInfo>, checkedAtUtc: String }`
+- `DownloadedUpdate`: `{ version: String, installerPath: String, sha256Verified: bool }`
+
 ## 5. Comandos Expostos (Tauri Commands)
 
 Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bindings.ts`.
@@ -189,6 +195,12 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_list_installed_mods(instance_id: String) -> Vec<InstalledMod>`
 - `content_toggle_mod(instance_id: String, content_id: String, enabled: bool) -> InstalledMod`
 - `content_remove_mod(instance_id: String, content_id: String) -> ()`
+
+### Atualizações In-App (GitHub Releases)
+- `updater_check(include_prerelease: Option<bool>) -> UpdateCheckResult` (consulta GitHub Releases API de `Cl0udShifter/Onyx-Launcher` com cache `ETag`, valida SemVer, resolve `SHA256SUMS.txt` se presente e atualiza `settings.updates.lastCheckedAtUtc`)
+- `updater_download(release: UpdateReleaseInfo, task_id: String, on_progress: Channel<TaskProgressEvent>) -> DownloadedUpdate` (baixa o instalador NSIS `.exe` em `<dataDir>/updates/<version>/` validando SHA-256 em streaming; permitido mesmo com Minecraft rodando)
+- `updater_install(installer_path: String) -> ()` (bloqueia com `CoreError::Conflict` se houver instância de Minecraft rodando; executa o instalador `.exe` com `RUNASINVOKER` e encerra o launcher)
+- `updater_skip_version(version: Option<String>) -> GlobalSettings` (salva ou limpa `settings.updates.skippedVersion`)
 
 ## 6. Streaming, Concorrência e Garantias de Performance
 

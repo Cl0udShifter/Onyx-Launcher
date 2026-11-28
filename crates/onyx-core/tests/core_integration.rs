@@ -25,6 +25,10 @@ use onyx_core::meta::{
 use onyx_core::net::{ExpectedChecksum, HashAlgorithm, NetClient};
 use onyx_core::storage::{
     DataPaths, Database, GlobalSettings, PlaytimeSessionRecord, ProxyKind, SecretStore,
+    UpdateSettings,
+};
+use onyx_core::updater::{
+    UpdaterService, parse_release_version, parse_sha256sums, should_auto_check,
 };
 use onyx_core::{AuthErrorKind, CoreError, OnyxCore};
 use sha2::{Digest, Sha256, Sha512};
@@ -956,4 +960,173 @@ async fn modrinth_search_install_toggle_and_remove() {
     content.remove_mod(&inst.id, &installed.id).unwrap();
     assert!(!mods_dir.join("sodium-0.6.0.jar").exists());
     assert!(content.list_installed_mods(&inst.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn updater_check_download_sha256_and_running_instance_guard() {
+    assert_eq!(
+        parse_release_version("v0.2.0").unwrap().to_string(),
+        "0.2.0"
+    );
+    assert!(parse_release_version("not-a-semver").is_none());
+
+    let installer_bytes = b"fake-nsis-installer-payload-v0.2.0";
+    let installer_sha = hex::encode(Sha256::digest(installer_bytes));
+    let sums_txt = format!("{installer_sha}  Onyx Launcher_0.2.0_x64-setup.exe\n");
+    assert_eq!(
+        parse_sha256sums(&sums_txt, "Onyx Launcher_0.2.0_x64-setup.exe").as_deref(),
+        Some(installer_sha.as_str())
+    );
+
+    let now = chrono::Utc::now();
+    assert!(should_auto_check(&UpdateSettings::default(), now));
+    assert!(!should_auto_check(
+        &UpdateSettings {
+            auto_check: true,
+            check_interval_hours: 24,
+            include_prerelease: false,
+            skipped_version: None,
+            last_checked_at_utc: Some(now.to_rfc3339()),
+        },
+        now
+    ));
+
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    Mock::given(method("GET"))
+        .and(path("/repos/Cl0udShifter/Onyx-Launcher/releases"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"rel-v1\"")
+                .set_body_json(serde_json::json!([
+                    {
+                        "tag_name": "v0.3.0-beta.1",
+                        "name": "v0.3.0 Beta 1",
+                        "body": "Beta notes",
+                        "draft": false,
+                        "prerelease": true,
+                        "published_at": "2026-12-01T12:00:00Z",
+                        "html_url": "https://github.com/Cl0udShifter/Onyx-Launcher/releases/tag/v0.3.0-beta.1",
+                        "assets": [{
+                            "name": "Onyx Launcher_0.3.0-beta.1_x64-setup.exe",
+                            "browser_download_url": format!("{}/dl/beta.exe", server.uri()),
+                            "size": 100
+                        }]
+                    },
+                    {
+                        "tag_name": "v0.2.0",
+                        "name": "Onyx Launcher 0.2.0",
+                        "body": "Stable release notes",
+                        "draft": false,
+                        "prerelease": false,
+                        "published_at": "2026-11-29T12:00:00Z",
+                        "html_url": "https://github.com/Cl0udShifter/Onyx-Launcher/releases/tag/v0.2.0",
+                        "assets": [
+                            {
+                                "name": "Onyx Launcher_0.2.0_x64-setup.exe",
+                                "browser_download_url": format!("{}/dl/setup.exe", server.uri()),
+                                "size": installer_bytes.len()
+                            },
+                            {
+                                "name": "SHA256SUMS.txt",
+                                "browser_download_url": format!("{}/dl/SHA256SUMS.txt", server.uri()),
+                                "size": sums_txt.len()
+                            }
+                        ]
+                    },
+                    {
+                        "tag_name": "v0.9.0",
+                        "name": "Draft",
+                        "draft": true,
+                        "prerelease": false,
+                        "assets": []
+                    }
+                ])),
+        )
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/dl/SHA256SUMS.txt"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(sums_txt))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/dl/setup.exe"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(installer_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    let updater = UpdaterService::with_config(
+        core.paths.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+        "Cl0udShifter/Onyx-Launcher".to_string(),
+        "0.1.0".to_string(),
+    );
+
+    let cancel = CancellationToken::new();
+
+    // Stable channel ignores prerelease and draft, picks v0.2.0 with SHA-256.
+    let check = updater
+        .check_for_updates(false, None, &cancel)
+        .await
+        .unwrap();
+    assert!(check.update_available);
+    assert!(!check.skipped);
+    let release = check.release.expect("release");
+    assert_eq!(release.version, "0.2.0");
+    assert_eq!(release.sha256.as_deref(), Some(installer_sha.as_str()));
+
+    // Skipped version flag is reported accurately.
+    let skipped_check = updater
+        .check_for_updates(false, Some("0.2.0"), &cancel)
+        .await
+        .unwrap();
+    assert!(skipped_check.skipped);
+
+    // Prerelease channel picks v0.3.0-beta.1.
+    let pre_check = updater
+        .check_for_updates(true, None, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(pre_check.release.unwrap().version, "0.3.0-beta.1");
+
+    // Download verifies SHA-256 and works even while an instance is running.
+    core.instances
+        .set_run_state("inst-running", InstanceRunState::Running);
+    let mut progress_events = 0usize;
+    let downloaded = updater
+        .download_update(
+            &release,
+            "upd-1",
+            |_| {
+                progress_events += 1;
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert!(downloaded.sha256_verified);
+    assert!(progress_events >= 2);
+    assert!(PathBuf::from(&downloaded.installer_path).is_file());
+
+    // Installing while a Minecraft instance is running fails with Conflict.
+    let conflict = updater
+        .launch_installer(&downloaded.installer_path)
+        .unwrap_err();
+    assert!(matches!(conflict, CoreError::Conflict { .. }));
+
+    // Installing an arbitrary path outside updates_dir fails with Validation.
+    core.instances
+        .set_run_state("inst-running", InstanceRunState::Idle);
+    let outside = core.paths.root().join("outside.exe");
+    std::fs::write(&outside, b"nope").unwrap();
+    let invalid = updater
+        .launch_installer(&outside.to_string_lossy())
+        .unwrap_err();
+    assert!(matches!(invalid, CoreError::Validation { .. }));
 }

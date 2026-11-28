@@ -40,6 +40,10 @@ export const commands = {
 	contentListInstalledMods: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize[]>("content_list_installed_mods", { instanceId }, options),
 	contentToggleMod: (instanceId: string, contentId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize>("content_toggle_mod", { instanceId, contentId, enabled }, options),
 	contentRemoveMod: (instanceId: string, contentId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_remove_mod", { instanceId, contentId }, options),
+	updaterCheck: (includePrerelease: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("updater_check", { includePrerelease }, options),
+	updaterDownload: (release: UpdateReleaseInfo_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DownloadedUpdate>("updater_download", { release, taskId, onProgress }, options),
+	updaterInstall: (installerPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("updater_install", { installerPath }, options),
+	updaterSkipVersion: (version: string | null, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("updater_skip_version", { version }, options),
 };
 
 /* Types */
@@ -189,6 +193,12 @@ export type DeviceCodeChallenge = {
 	intervalSecs: number | null,
 };
 
+export type DownloadedUpdate = {
+	version: string,
+	installerPath: string,
+	sha256Verified: boolean,
+};
+
 export type GlobalSettings = GlobalSettings_Serialize | GlobalSettings_Deserialize;
 
 export type GlobalSettings_Deserialize = {
@@ -199,6 +209,7 @@ export type GlobalSettings_Deserialize = {
 	console: ConsoleSettings,
 	network: NetworkSettings,
 	proxy: ProxySettings_Deserialize,
+	updates?: UpdateSettings_Deserialize,
 };
 
 export type GlobalSettings_Serialize = {
@@ -209,6 +220,7 @@ export type GlobalSettings_Serialize = {
 	console: ConsoleSettings,
 	network: NetworkSettings,
 	proxy: ProxySettings_Serialize,
+	updates: UpdateSettings_Serialize,
 };
 
 export type InstalledMod = InstalledMod_Serialize | InstalledMod_Deserialize;
@@ -563,6 +575,24 @@ export type TaskProgressEvent_Serialize = {
 
 export type TaskState = "running" | "succeeded" | "failed" | "cancelled";
 
+export type UpdateCheckResult = UpdateCheckResult_Serialize | UpdateCheckResult_Deserialize;
+
+export type UpdateCheckResult_Deserialize = {
+	currentVersion: string,
+	updateAvailable: boolean,
+	skipped: boolean,
+	release?: UpdateReleaseInfo_Deserialize | null,
+	checkedAtUtc: string,
+};
+
+export type UpdateCheckResult_Serialize = {
+	currentVersion: string,
+	updateAvailable: boolean,
+	skipped: boolean,
+	release: UpdateReleaseInfo_Serialize | null,
+	checkedAtUtc: string,
+};
+
 export type UpdateInstanceInput = UpdateInstanceInput_Serialize | UpdateInstanceInput_Deserialize;
 
 export type UpdateInstanceInput_Deserialize = {
@@ -579,6 +609,54 @@ export type UpdateInstanceInput_Serialize = {
 	notes: string | null,
 	groupId: string | null,
 	overrides: InstanceOverrides_Serialize | null,
+};
+
+export type UpdateReleaseInfo = UpdateReleaseInfo_Serialize | UpdateReleaseInfo_Deserialize;
+
+export type UpdateReleaseInfo_Deserialize = {
+	version: string,
+	tagName: string,
+	name: string,
+	notes: string,
+	publishedAtUtc: string,
+	htmlUrl: string,
+	isPrerelease: boolean,
+	assetName: string,
+	downloadUrl: string,
+	assetSize: number | null,
+	sha256?: string | null,
+};
+
+export type UpdateReleaseInfo_Serialize = {
+	version: string,
+	tagName: string,
+	name: string,
+	notes: string,
+	publishedAtUtc: string,
+	htmlUrl: string,
+	isPrerelease: boolean,
+	assetName: string,
+	downloadUrl: string,
+	assetSize: number | null,
+	sha256: string | null,
+};
+
+export type UpdateSettings = UpdateSettings_Serialize | UpdateSettings_Deserialize;
+
+export type UpdateSettings_Deserialize = {
+	autoCheck: boolean,
+	checkIntervalHours: number,
+	includePrerelease: boolean,
+	skippedVersion?: string | null,
+	lastCheckedAtUtc?: string | null,
+};
+
+export type UpdateSettings_Serialize = {
+	autoCheck: boolean,
+	checkIntervalHours: number,
+	includePrerelease: boolean,
+	skippedVersion: string | null,
+	lastCheckedAtUtc: string | null,
 };
 
 export type WindowOverride = {

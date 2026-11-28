@@ -17,7 +17,7 @@ Minecraft desktop launcher (Windows-first, MC 1.6+) built for low RAM/CPU overhe
 - Full desktop dev: `bun run tauri dev`
 
 ## Folder Map
-- `crates/onyx-core/src/`: Pure Rust core (no Tauri/UI deps): `auth`, `meta`, `java`, `instance`, `launch`, `content`, `storage`, `net`, `error.rs`
+- `crates/onyx-core/src/`: Pure Rust core (no Tauri/UI deps): `auth`, `meta`, `java`, `instance`, `launch`, `content`, `updater`, `storage`, `net`, `error.rs`
 - `src-tauri/src/`: Thin Tauri v2 shell exposing typed commands (`commands/`) and `tauri-specta` setup
 - `src/`: React + TypeScript UI (`lib/bindings.ts` is auto-generated from Rust)
 - `docs/`: Technical specs (`prism-reference-spec.md`, `core-contract.md`)

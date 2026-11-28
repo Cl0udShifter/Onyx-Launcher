@@ -12,7 +12,7 @@ pub use db::{ContentIndexRecord, Database, HttpCacheEntry, PlaytimeSessionRecord
 pub use dpapi::SecretStore;
 pub use settings::{
     ConsoleSettings, GlobalSettings, JavaSettings, MemorySettings, NetworkSettings, ProxyKind,
-    ProxySettings, SETTINGS_SCHEMA_VERSION, WindowSettings,
+    ProxySettings, SETTINGS_SCHEMA_VERSION, UpdateSettings, WindowSettings,
 };
 
 #[derive(Debug, Clone)]
@@ -103,6 +103,10 @@ impl DataPaths {
 
     pub fn skins_dir(&self) -> PathBuf {
         self.root.join("skins")
+    }
+
+    pub fn updates_dir(&self) -> PathBuf {
+        self.root.join("updates")
     }
 
     pub fn instances_dir(&self) -> PathBuf {

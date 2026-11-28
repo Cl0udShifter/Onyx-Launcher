@@ -17,6 +17,7 @@ use onyx_core::launch::{
 };
 use onyx_core::meta::{LoaderKind, LoaderVersionSummary, MinecraftVersionSummary};
 use onyx_core::storage::GlobalSettings;
+use onyx_core::updater::{DownloadedUpdate, UpdateCheckResult, UpdateReleaseInfo};
 use onyx_core::{CoreResult, OnyxCore};
 use serde::Serialize;
 use specta::Type;
@@ -425,4 +426,74 @@ pub fn content_remove_mod(
     content_id: String,
 ) -> CoreResult<()> {
     core.content.remove_mod(&instance_id, &content_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn updater_check(
+    core: State<'_, OnyxCore>,
+    include_prerelease: Option<bool>,
+) -> CoreResult<UpdateCheckResult> {
+    let settings = core.get_settings()?;
+    let allow_pre = include_prerelease.unwrap_or(settings.updates.include_prerelease);
+    let cancel = CancellationToken::new();
+    let result = core
+        .updater
+        .check_for_updates(allow_pre, settings.updates.skipped_version.as_deref(), &cancel)
+        .await?;
+
+    let mut updated_settings = settings;
+    updated_settings.updates.last_checked_at_utc = Some(result.checked_at_utc.clone());
+    let _ = core.update_settings(updated_settings);
+
+    Ok(result)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn updater_download(
+    core: State<'_, OnyxCore>,
+    release: UpdateReleaseInfo,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<DownloadedUpdate> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .updater
+        .download_update(
+            &release,
+            &task_id,
+            move |evt| {
+                let _ = on_progress.send(evt);
+            },
+            &cancel,
+        )
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn updater_install(
+    app: AppHandle,
+    core: State<'_, OnyxCore>,
+    installer_path: String,
+) -> CoreResult<()> {
+    core.updater.launch_installer(&installer_path)?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn updater_skip_version(
+    core: State<'_, OnyxCore>,
+    version: Option<String>,
+) -> CoreResult<GlobalSettings> {
+    let mut settings = core.get_settings()?;
+    settings.updates.skipped_version = version
+        .map(|v| v.trim().trim_start_matches(['v', 'V']).to_string())
+        .filter(|v| !v.is_empty());
+    core.update_settings(settings)
 }

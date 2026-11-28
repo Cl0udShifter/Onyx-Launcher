@@ -7,6 +7,7 @@ pub mod launch;
 pub mod meta;
 pub mod net;
 pub mod storage;
+pub mod updater;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,6 +24,7 @@ use launch::LaunchService;
 use meta::MetaService;
 use net::NetClient;
 use storage::{DataPaths, Database, GlobalSettings, SecretStore};
+use updater::UpdaterService;
 
 pub fn core_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -74,6 +76,7 @@ pub struct OnyxCore {
     pub instances: InstanceService,
     pub launch: LaunchService,
     pub content: ContentService,
+    pub updater: UpdaterService,
     pub tasks: TaskRegistry,
 }
 
@@ -111,6 +114,7 @@ impl OnyxCore {
             instances.clone(),
         );
         let content = ContentService::new(paths.clone(), db.clone(), net.clone(), instances.clone());
+        let updater = UpdaterService::new(paths.clone(), net.clone(), instances.clone());
 
         Ok(Self {
             paths,
@@ -123,6 +127,7 @@ impl OnyxCore {
             instances,
             launch,
             content,
+            updater,
             tasks: TaskRegistry::default(),
         })
     }

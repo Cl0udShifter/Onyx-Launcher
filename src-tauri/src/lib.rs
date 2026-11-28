@@ -40,9 +40,14 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::content_list_installed_mods,
         commands::content_toggle_mod,
         commands::content_remove_mod,
+        commands::updater_check,
+        commands::updater_download,
+        commands::updater_install,
+        commands::updater_skip_version,
     ])
 }
 
+#[cfg(any(debug_assertions, test))]
 fn typescript_exporter() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default()
 }

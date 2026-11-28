@@ -11,6 +11,9 @@ Cargo.lock
 /src-tauri/target
 /src-tauri/gen
 
+# Local standalone executable
+Onyx-Launcher.exe
+
 # OS / Editor
 .DS_Store
 Thumbs.db

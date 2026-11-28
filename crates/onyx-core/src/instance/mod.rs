@@ -205,6 +205,22 @@ impl InstanceService {
         }
     }
 
+    pub fn has_running_instance(&self) -> bool {
+        self.run_states
+            .lock()
+            .map(|guard| {
+                guard.values().any(|s| {
+                    matches!(
+                        s,
+                        InstanceRunState::Preparing
+                            | InstanceRunState::Running
+                            | InstanceRunState::Stopping
+                    )
+                })
+            })
+            .unwrap_or(false)
+    }
+
     pub fn list(&self) -> CoreResult<Vec<InstanceSummary>> {
         let dir = self.paths.instances_dir();
         if !dir.exists() {

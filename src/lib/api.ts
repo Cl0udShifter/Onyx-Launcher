@@ -71,6 +71,13 @@ let mockSettings: GlobalSettings_Serialize = {
   console: { showOnLaunch: false, showOnError: true, autoClose: false, maxLines: 5000 },
   network: { maxConcurrentDownloads: 8, requestTimeoutSecs: 30, retryLimit: 3 },
   proxy: { kind: "none", host: null, port: null, username: null, passwordSecretKey: null, passToJvm: false },
+  updates: {
+    autoCheck: true,
+    checkIntervalHours: 24,
+    includePrerelease: false,
+    skippedVersion: null,
+    lastCheckedAtUtc: null,
+  },
 };
 
 let mockAccounts: Account_Serialize[] = [
@@ -449,6 +456,15 @@ export const api = {
         passwordSecretKey: settings.proxy.passwordSecretKey ?? null,
         passToJvm: settings.proxy.passToJvm,
       },
+      updates: settings.updates
+        ? {
+            autoCheck: settings.updates.autoCheck,
+            checkIntervalHours: settings.updates.checkIntervalHours,
+            includePrerelease: settings.updates.includePrerelease,
+            skippedVersion: settings.updates.skippedVersion ?? null,
+            lastCheckedAtUtc: settings.updates.lastCheckedAtUtc ?? null,
+          }
+        : mockSettings.updates,
     };
     return structuredClone(mockSettings);
   },
