@@ -1,0 +1,959 @@
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::PathBuf;
+
+use onyx_core::auth::{
+    AccountKind, AccountState, AuthEndpoints, AuthService, AuthSession, offline_uuid_v3,
+};
+use onyx_core::content::{ContentService, ModSearchQuery, ModSearchSort};
+use onyx_core::instance::{
+    CreateInstanceInput, InstanceGroup, InstanceOverrides, InstanceRunState, InstanceService,
+    MemoryOverride, UpdateInstanceInput, WindowOverride,
+};
+use onyx_core::java::{
+    JavaArch, JavaInstallation, JavaSource, inspect_release_file, parse_java_major,
+    select_compatible_java,
+};
+use onyx_core::launch::{
+    JvmBuildContext, LaunchMode, LaunchRequest, LogLevel, LogRingBuffer, LogSanitizer,
+    ResolvedLaunchProfile, StreamLogParser, anonymize_log_text, build_jvm_args,
+    extract_natives_jar, maybe_write_argfile, validate_custom_jvm_args,
+};
+use onyx_core::meta::{
+    GradleSpecifier, LibraryOsRule, LibraryRule, LoaderKind, MetaService, library_allowed_on_windows,
+};
+use onyx_core::net::{ExpectedChecksum, HashAlgorithm, NetClient};
+use onyx_core::storage::{
+    DataPaths, Database, GlobalSettings, PlaytimeSessionRecord, ProxyKind, SecretStore,
+};
+use onyx_core::{AuthErrorKind, CoreError, OnyxCore};
+use sha2::{Digest, Sha256, Sha512};
+use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn setup_test_core() -> (TempDir, OnyxCore) {
+    let dir = TempDir::new().expect("tempdir");
+    let paths = DataPaths::from_root(dir.path().to_path_buf()).expect("paths");
+    let core = OnyxCore::from_paths(paths).expect("core");
+    (dir, core)
+}
+
+#[test]
+fn settings_load_save_and_validation() {
+    let (_dir, core) = setup_test_core();
+    let defaults = core.get_settings().expect("defaults");
+    assert_eq!(defaults.schema_version, 1);
+    assert_eq!(defaults.memory.min_mb, 512);
+    assert_eq!(defaults.network.max_concurrent_downloads, 6);
+
+    let mut invalid = defaults.clone();
+    invalid.memory.min_mb = 64;
+    assert!(matches!(
+        core.update_settings(invalid),
+        Err(CoreError::Validation { .. })
+    ));
+
+    let mut invalid_proxy = defaults.clone();
+    invalid_proxy.proxy.kind = ProxyKind::Http;
+    invalid_proxy.proxy.host = None;
+    assert!(matches!(
+        core.update_settings(invalid_proxy),
+        Err(CoreError::Validation { .. })
+    ));
+
+    let mut valid = defaults;
+    valid.memory.max_mb = 6144;
+    let updated = core.update_settings(valid).expect("save");
+    assert_eq!(updated.memory.max_mb, 6144);
+
+    // Ensure no temp files remain after atomic write.
+    let entries: Vec<_> = std::fs::read_dir(core.paths.root())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(!entries.iter().any(|n| n.ends_with(".onyx.tmp")));
+}
+
+#[test]
+fn dpapi_secret_store_encrypts_and_roundtrips() {
+    let dir = TempDir::new().unwrap();
+    let store = SecretStore::new(dir.path().join("secrets").join("tokens.dpapi"));
+    store.set("account:abc:tokens", "super-secret-jwt-123").unwrap();
+
+    let raw_on_disk = std::fs::read(store.path()).unwrap();
+    let raw_str = String::from_utf8_lossy(&raw_on_disk);
+    assert!(
+        !raw_str.contains("super-secret-jwt-123"),
+        "tokens must never be stored in plaintext"
+    );
+
+    assert_eq!(
+        store.get("account:abc:tokens").unwrap().as_deref(),
+        Some("super-secret-jwt-123")
+    );
+    store.remove("account:abc:tokens").unwrap();
+    assert_eq!(store.get("account:abc:tokens").unwrap(), None);
+}
+
+#[test]
+fn sqlite_wal_playtime_aggregation() {
+    let dir = TempDir::new().unwrap();
+    let db = Database::open(&dir.path().join("onyx.db")).unwrap();
+    db.record_playtime(&PlaytimeSessionRecord {
+        id: "s1".to_string(),
+        instance_id: "inst1".to_string(),
+        started_at: 100,
+        ended_at: 220,
+        duration_secs: 120,
+    })
+    .unwrap();
+    db.record_playtime(&PlaytimeSessionRecord {
+        id: "s2".to_string(),
+        instance_id: "inst1".to_string(),
+        started_at: 300,
+        ended_at: 480,
+        duration_secs: 180,
+    })
+    .unwrap();
+    assert_eq!(db.total_playtime_secs("inst1").unwrap(), 300);
+}
+
+#[tokio::test]
+async fn net_download_checksum_etag_and_offline_fallback() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+    let cancel = CancellationToken::new();
+
+    let body = b"hello-onyx-binary-payload";
+    let sha256 = hex::encode(Sha256::digest(body));
+
+    Mock::given(method("GET"))
+        .and(path("/file.bin"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(body.as_slice())
+                .insert_header("ETag", "\"v1\""),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let dest = core.paths.root().join("dl").join("file.bin");
+    let url = format!("{}/file.bin", server.uri());
+
+    // Mismatched checksum must fail and leave no destination file.
+    let bad_check = ExpectedChecksum {
+        algorithm: HashAlgorithm::Sha256,
+        hex_digest: "00".repeat(32),
+    };
+    let err = core
+        .net
+        .download_cached(&url, &dest, Some(&bad_check), false, false, &cancel, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CoreError::ChecksumMismatch { .. }));
+    assert!(!dest.exists());
+
+    // Valid checksum succeeds.
+    let good_check = ExpectedChecksum {
+        algorithm: HashAlgorithm::Sha256,
+        hex_digest: sha256,
+    };
+    // Mount fresh responder for second call.
+    Mock::given(method("GET"))
+        .and(path("/file-ok.bin"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(body.as_slice())
+                .insert_header("ETag", "\"v2\""),
+        )
+        .mount(&server)
+        .await;
+    let url_ok = format!("{}/file-ok.bin", server.uri());
+    core.net
+        .download_cached(&url_ok, &dest, Some(&good_check), false, false, &cancel, None)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), body);
+
+    // Conditional 304 Not Modified preserves local file.
+    Mock::given(method("GET"))
+        .and(path("/etag.bin"))
+        .and(header("if-none-match", "\"v2\""))
+        .respond_with(ResponseTemplate::new(304))
+        .mount(&server)
+        .await;
+    let etag_dest = core.paths.root().join("dl").join("etag.bin");
+    std::fs::write(&etag_dest, body).unwrap();
+    core.db
+        .upsert_http_cache(&onyx_core::storage::HttpCacheEntry {
+            url: format!("{}/etag.bin", server.uri()),
+            etag: Some("\"v2\"".to_string()),
+            last_modified: None,
+            sha256: None,
+            path: etag_dest.to_string_lossy().to_string(),
+            expires_at: Some(0), // stale
+            eternal: false,
+        })
+        .unwrap();
+    core.net
+        .download_cached(
+            &format!("{}/etag.bin", server.uri()),
+            &etag_dest,
+            None,
+            false,
+            false,
+            &cancel,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&etag_dest).unwrap(), body);
+
+    // Offline fallback on 500 when local file exists.
+    Mock::given(method("GET"))
+        .and(path("/broken.bin"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let fb_dest = core.paths.root().join("dl").join("broken.bin");
+    std::fs::write(&fb_dest, b"cached-ok").unwrap();
+    core.net
+        .download_cached(
+            &format!("{}/broken.bin", server.uri()),
+            &fb_dest,
+            None,
+            false,
+            true,
+            &cancel,
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+#[test]
+fn offline_account_uuid_and_crud() {
+    let (_dir, core) = setup_test_core();
+    // Known deterministic Java UUID.nameUUIDFromBytes("OfflinePlayer:Notch")
+    assert_eq!(offline_uuid_v3("Notch"), "b50ad385829d3141a2167e7d7539ba7f");
+
+    assert!(matches!(
+        core.auth.add_offline_account(""),
+        Err(CoreError::Validation { .. })
+    ));
+    assert!(matches!(
+        core.auth.add_offline_account("bad name!"),
+        Err(CoreError::Validation { .. })
+    ));
+
+    let a1 = core.auth.add_offline_account("Steve").unwrap();
+    assert_eq!(a1.kind, AccountKind::Offline);
+    assert!(a1.active);
+
+    let a2 = core.auth.add_offline_account("Alex").unwrap();
+    assert!(!a2.active);
+
+    let active = core.auth.set_active_account(&a2.id).unwrap();
+    assert!(active.active);
+
+    core.auth.remove_account(&a2.id).unwrap();
+    let remaining = core.auth.list_accounts().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert!(remaining[0].active);
+}
+
+#[tokio::test]
+async fn msa_device_code_full_chain_and_xerr() {
+    let server = MockServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(dir.path().to_path_buf()).unwrap();
+    let db = Database::open(&paths.database_file()).unwrap();
+    let secrets = SecretStore::new(paths.secrets_file());
+    let settings = GlobalSettings::default();
+    let net = NetClient::new(&settings.network, &settings.proxy, None, db).unwrap();
+
+    let endpoints = AuthEndpoints {
+        msa_authorize_url: format!("{}/authorize", server.uri()),
+        msa_token_url: format!("{}/token", server.uri()),
+        msa_device_code_url: format!("{}/devicecode", server.uri()),
+        xbox_user_auth_url: format!("{}/xbl", server.uri()),
+        xbox_xsts_auth_url: format!("{}/xsts", server.uri()),
+        mc_launcher_login_url: format!("{}/mc_login", server.uri()),
+        mc_entitlements_url: format!("{}/entitlements", server.uri()),
+        mc_profile_url: format!("{}/profile", server.uri()),
+    };
+    let auth = AuthService::with_endpoints(
+        paths.clone(),
+        secrets.clone(),
+        net,
+        "test-client-id".to_string(),
+        endpoints,
+    );
+
+    Mock::given(method("POST"))
+        .and(path("/devicecode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "device_code": "dev123",
+            "user_code": "ABCD-1234",
+            "verification_uri": "https://microsoft.com/link",
+            "expires_in": 300,
+            "interval": 1
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "msa-access-tok",
+            "refresh_token": "msa-refresh-tok"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/xbl"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Token": "xbl-tok",
+            "DisplayClaims": { "xui": [{ "uhs": "userhash123" }] }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/xsts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Token": "xsts-tok",
+            "DisplayClaims": { "xui": [{ "uhs": "userhash123" }] }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/mc_login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "mc-jwt-secret",
+            "expires_in": 86400
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/entitlements"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "items": [{ "name": "product_minecraft" }, { "name": "game_minecraft" }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/skin.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"PNGDATA".as_slice()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/profile"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "0123456789abcdef0123456789abcdef",
+            "name": "OnyxPlayer",
+            "skins": [{
+                "state": "ACTIVE",
+                "url": format!("{}/skin.png", server.uri()),
+                "variant": "SLIM"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+    let mut got_code = false;
+    let account = auth
+        .login_msa_device_code(
+            |c| {
+                assert_eq!(c.user_code, "ABCD-1234");
+                got_code = true;
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+
+    assert!(got_code);
+    assert_eq!(account.username, "OnyxPlayer");
+    assert_eq!(account.state, AccountState::Online);
+    assert!(account.owns_minecraft);
+    assert!(account.skin_path.as_deref().unwrap().ends_with(".png"));
+
+    // Confirm tokens are NOT in accounts.json.
+    let accounts_json = std::fs::read_to_string(paths.accounts_file()).unwrap();
+    assert!(!accounts_json.contains("mc-jwt-secret"));
+    assert!(!accounts_json.contains("msa-refresh-tok"));
+
+    // Confirm session resolves with real token.
+    let session = auth
+        .resolve_session(Some(&account.id), false, false)
+        .unwrap();
+    assert_eq!(session.access_token, "mc-jwt-secret");
+
+    // Test XErr 2148916233 handling on a fresh mock server.
+    let err_server = MockServer::start().await;
+    let err_endpoints = AuthEndpoints {
+        msa_authorize_url: format!("{}/authorize", err_server.uri()),
+        msa_token_url: format!("{}/token", err_server.uri()),
+        msa_device_code_url: format!("{}/devicecode", err_server.uri()),
+        xbox_user_auth_url: format!("{}/xbl", err_server.uri()),
+        xbox_xsts_auth_url: format!("{}/xsts", err_server.uri()),
+        mc_launcher_login_url: format!("{}/mc_login", err_server.uri()),
+        mc_entitlements_url: format!("{}/entitlements", err_server.uri()),
+        mc_profile_url: format!("{}/profile", err_server.uri()),
+    };
+    let err_net = NetClient::new(
+        &settings.network,
+        &settings.proxy,
+        None,
+        Database::open(&paths.database_file()).unwrap(),
+    )
+    .unwrap();
+    let err_auth = AuthService::with_endpoints(
+        paths,
+        secrets,
+        err_net,
+        "test-client-id".to_string(),
+        err_endpoints,
+    );
+
+    Mock::given(method("POST"))
+        .and(path("/devicecode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "device_code": "d2",
+            "user_code": "XERR-0001",
+            "verification_uri": "https://microsoft.com/link",
+            "expires_in": 300,
+            "interval": 1
+        })))
+        .mount(&err_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "tok",
+            "refresh_token": "ref"
+        })))
+        .mount(&err_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/xbl"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Token": "xbl",
+            "DisplayClaims": { "xui": [{ "uhs": "u1" }] }
+        })))
+        .mount(&err_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/xsts"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "XErr": 2148916233i64
+        })))
+        .mount(&err_server)
+        .await;
+
+    let xerr = err_auth
+        .login_msa_device_code(|_| {}, &cancel)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        xerr,
+        CoreError::Auth {
+            kind: AuthErrorKind::XErr { code: 2148916233 },
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn meta_gradle_rules_and_component_resolution() {
+    let spec = GradleSpecifier::parse("org.lwjgl:lwjgl-glfw:3.3.3:natives-windows@jar").unwrap();
+    assert_eq!(
+        spec.relative_path(),
+        "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3-natives-windows.jar"
+    );
+    assert!(GradleSpecifier::parse("invalid").is_err());
+
+    let rules = vec![
+        LibraryRule {
+            action: "allow".to_string(),
+            os: Some(LibraryOsRule {
+                name: Some("windows".to_string()),
+            }),
+        },
+        LibraryRule {
+            action: "disallow".to_string(),
+            os: Some(LibraryOsRule {
+                name: Some("windows-x86".to_string()),
+            }),
+        },
+    ];
+    assert!(library_allowed_on_windows(&rules, "x64"));
+    assert!(!library_allowed_on_windows(&rules, "x86"));
+
+    // End-to-end Meta SHA-256 cascade + topological order against wiremock.
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+    let meta = MetaService::with_base_url(core.paths.clone(), core.net.clone(), server.uri());
+
+    let lwjgl_ver_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "org.lwjgl3",
+        "name": "LWJGL 3",
+        "version": "3.3.3"
+    }))
+    .unwrap();
+    let lwjgl_ver_sha = hex::encode(Sha256::digest(&lwjgl_ver_json));
+
+    let lwjgl_idx_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "org.lwjgl3",
+        "name": "LWJGL 3",
+        "versions": [{ "version": "3.3.3", "recommended": true, "sha256": lwjgl_ver_sha }]
+    }))
+    .unwrap();
+    let lwjgl_idx_sha = hex::encode(Sha256::digest(&lwjgl_idx_json));
+
+    let mc_ver_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.minecraft",
+        "name": "Minecraft",
+        "version": "1.21.4",
+        "type": "release",
+        "mainClass": "net.minecraft.client.main.Main",
+        "compatibleJavaMajors": [21],
+        "requires": [{ "uid": "org.lwjgl3", "suggests": "3.3.3" }]
+    }))
+    .unwrap();
+    let mc_ver_sha = hex::encode(Sha256::digest(&mc_ver_json));
+
+    let mc_idx_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.minecraft",
+        "name": "Minecraft",
+        "versions": [
+            { "version": "1.21.4", "type": "release", "releaseTime": "2024-12-03T00:00:00Z", "recommended": true, "sha256": mc_ver_sha },
+            { "version": "24w45a", "type": "snapshot", "releaseTime": "2024-11-06T00:00:00Z", "recommended": false, "sha256": "abc" }
+        ]
+    }))
+    .unwrap();
+    let mc_idx_sha = hex::encode(Sha256::digest(&mc_idx_json));
+
+    let root_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "packages": [
+            { "uid": "net.minecraft", "name": "Minecraft", "sha256": mc_idx_sha },
+            { "uid": "org.lwjgl3", "name": "LWJGL 3", "sha256": lwjgl_idx_sha }
+        ]
+    }))
+    .unwrap();
+
+    for (p, body) in [
+        ("/index.json", root_json),
+        ("/net.minecraft/index.json", mc_idx_json),
+        ("/net.minecraft/1.21.4.json", mc_ver_json),
+        ("/org.lwjgl3/index.json", lwjgl_idx_json),
+        ("/org.lwjgl3/3.3.3.json", lwjgl_ver_json),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+    }
+
+    let cancel = CancellationToken::new();
+    let releases = meta.list_minecraft_versions(false, &cancel).await.unwrap();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].id, "1.21.4");
+
+    let all = meta.list_minecraft_versions(true, &cancel).await.unwrap();
+    assert_eq!(all.len(), 2);
+
+    let components = meta
+        .resolve_components("1.21.4", LoaderKind::Vanilla, None, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(components.len(), 2);
+    assert_eq!(components[0].uid, "org.lwjgl3");
+    assert_eq!(components[1].uid, "net.minecraft");
+}
+
+#[test]
+fn java_version_parsing_release_fast_path_and_selection() {
+    assert_eq!(parse_java_major("1.8.0_402"), Some(8));
+    assert_eq!(parse_java_major("17.0.10"), Some(17));
+    assert_eq!(parse_java_major("21"), Some(21));
+
+    let dir = TempDir::new().unwrap();
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let javaw = bin_dir.join("javaw.exe");
+    std::fs::write(&javaw, b"stub").unwrap();
+    std::fs::write(
+        dir.path().join("release"),
+        "JAVA_VERSION=\"21.0.5\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nOS_ARCH=\"amd64\"\n",
+    )
+    .unwrap();
+
+    let fast = inspect_release_file(&javaw, JavaSource::Managed).expect("fast path");
+    assert_eq!(fast.major, 21);
+    assert_eq!(fast.vendor, "Eclipse Adoptium");
+    assert_eq!(fast.arch, JavaArch::X64);
+
+    let j8 = JavaInstallation {
+        path: "C:\\java8\\bin\\javaw.exe".to_string(),
+        version: "1.8.0_402".to_string(),
+        major: 8,
+        vendor: "Temurin".to_string(),
+        arch: JavaArch::X64,
+        source: JavaSource::Registry,
+        is_valid: true,
+    };
+    let chosen = select_compatible_java(&[j8.clone(), fast.clone()], &[21], &Default::default(), None);
+    assert_eq!(chosen.unwrap().major, 21);
+}
+
+#[test]
+fn instance_crud_inheritance_and_groups() {
+    let (_dir, core) = setup_test_core();
+    let group = core
+        .instances
+        .upsert_group(InstanceGroup {
+            id: String::new(),
+            name: "Modded".to_string(),
+            collapsed: false,
+            order: 0,
+        })
+        .unwrap();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "Fabric 1.21".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: Some(group.id.clone()),
+            notes: Some("Main survival".to_string()),
+        })
+        .unwrap();
+
+    let global = core.get_settings().unwrap();
+    assert_eq!(inst.effective_memory(&global).max_mb, global.memory.max_mb);
+
+    let updated = core
+        .instances
+        .update(
+            &inst.id,
+            UpdateInstanceInput {
+                overrides: Some(InstanceOverrides {
+                    memory: Some(MemoryOverride {
+                        min_mb: 1024,
+                        max_mb: 8192,
+                    }),
+                    window: Some(WindowOverride {
+                        width: 1280,
+                        height: 720,
+                        maximized: false,
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(updated.effective_memory(&global).max_mb, 8192);
+    assert_eq!(updated.effective_window(&global).width, 1280);
+
+    // Deleting group unassigns instance group_id.
+    core.instances.delete_group(&group.id).unwrap();
+    assert_eq!(core.instances.get(&inst.id).unwrap().group_id, None);
+
+    // Deleting a running instance is rejected with Conflict.
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Running);
+    assert!(matches!(
+        core.instances.delete(&inst.id, false),
+        Err(CoreError::Conflict { .. })
+    ));
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Idle);
+    core.instances.delete(&inst.id, false).unwrap();
+    assert!(core.instances.list().unwrap().is_empty());
+}
+
+#[test]
+fn launch_jvm_builder_argfile_natives_and_logs() {
+    assert!(validate_custom_jvm_args(&["-XX:+UseG1GC".to_string()]).is_ok());
+    assert!(validate_custom_jvm_args(&["-Xmx4G".to_string()]).is_err());
+
+    let dir = TempDir::new().unwrap();
+    let (_core_dir, core) = setup_test_core();
+    let settings = core.get_settings().unwrap();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "Vanilla".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let profile = ResolvedLaunchProfile {
+        main_class: "net.minecraft.client.main.Main".to_string(),
+        minecraft_arguments: "--username ${auth_player_name} --version ${version_name}".to_string(),
+        addn_jvm_args: vec!["-DlibraryDirectory=${library_directory}".to_string()],
+        tweakers: vec![],
+        traits: HashSet::from(["feature:is_quick_play_multiplayer".to_string()]),
+        compatible_java_majors: vec![21],
+        main_jar: None,
+        libraries: vec![],
+        maven_files: vec![],
+        asset_index: None,
+        version_type: "release".to_string(),
+    };
+    let java = JavaInstallation {
+        path: "C:\\java21\\bin\\javaw.exe".to_string(),
+        version: "21.0.2".to_string(),
+        major: 21,
+        vendor: "Adoptium".to_string(),
+        arch: JavaArch::X64,
+        source: JavaSource::Managed,
+        is_valid: true,
+    };
+    let session = AuthSession {
+        player_name: "Steve".to_string(),
+        uuid: "1234".to_string(),
+        access_token: "secret-tok".to_string(),
+        user_type: "msa".to_string(),
+        session: "token:secret-tok:1234".to_string(),
+    };
+    let req = LaunchRequest {
+        instance_id: inst.id.clone(),
+        account_id: None,
+        mode: LaunchMode::Demo,
+        quick_play_server: Some("play.example.com:25565".to_string()),
+        quick_play_world: None,
+    };
+    let cp = vec![PathBuf::from("C:\\libs\\a.jar")];
+    let args = build_jvm_args(&JvmBuildContext {
+        instance: &inst,
+        settings: &settings,
+        profile: &profile,
+        java: &java,
+        session: &session,
+        request: &req,
+        game_root: dir.path(),
+        natives_dir: dir.path(),
+        libraries_dir: dir.path(),
+        assets_root: dir.path(),
+        game_assets_dir: dir.path(),
+        classpath_entries: &cp,
+    })
+    .unwrap();
+
+    assert!(args.contains(&"-Dminecraft.launcher.brand=Onyx".to_string()));
+    assert!(args.contains(&"--demo".to_string()));
+    assert!(args.contains(&"--quickPlayMultiplayer".to_string()));
+    assert!(args.contains(&"play.example.com:25565".to_string()));
+
+    // @argfile generation for Java 9+ when args exceed 16 KB.
+    let huge_args: Vec<String> = (0..600).map(|i| format!("-Dprop{i}=very-long-value-0123456789")).collect();
+    let argfile = dir.path().join("args.txt");
+    let (java9_args, created) = maybe_write_argfile(&huge_args, 21, &argfile).unwrap();
+    assert!(created.is_some());
+    assert!(java9_args[0].starts_with('@'));
+    let (java8_args, created8) = maybe_write_argfile(&huge_args, 8, &argfile).unwrap();
+    assert!(created8.is_none());
+    assert_eq!(java8_args.len(), huge_args.len());
+
+    // Natives extraction skips META-INF/ and excludes.
+    let jar_path = dir.path().join("natives.jar");
+    {
+        let file = std::fs::File::create(&jar_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("META-INF/MANIFEST.MF", opts).unwrap();
+        zip.write_all(b"manifest").unwrap();
+        zip.start_file("glfw.dll", opts).unwrap();
+        zip.write_all(b"DLLBYTES").unwrap();
+        zip.finish().unwrap();
+    }
+    let natives_out = dir.path().join("natives_out");
+    extract_natives_jar(&jar_path, &natives_out, &[]).unwrap();
+    assert!(natives_out.join("glfw.dll").is_file());
+    assert!(!natives_out.join("META-INF").exists());
+
+    // Log4j XML + plain-text parsing + sanitization + anonymization.
+    let mut parser = StreamLogParser::new(LogLevel::Info);
+    let xml = r#"<log4j:Event logger="net.minecraft" level="WARN" thread="Render thread"><log4j:Message><![CDATA[Low FPS]]></log4j:Message></log4j:Event>"#;
+    let parsed = parser.feed_line(xml).unwrap();
+    assert_eq!(parsed.0, LogLevel::Warn);
+    assert_eq!(parsed.1.as_deref(), Some("Render thread"));
+    assert_eq!(parsed.3, "Low FPS");
+
+    let sanitizer = LogSanitizer::new("token:abc:uid", "abc", "uid-999");
+    let clean = sanitizer.redact("Logging in with token:abc:uid and uid-999");
+    assert_eq!(clean, "Logging in with <SESSION ID> and <PROFILE ID>");
+
+    let anon = anonymize_log_text(r#"Path C:\Users\Daniel\AppData (Session ID is xyz) new refresh token: "secret""#);
+    assert!(anon.contains(r"C:\Users\<USER>\AppData"));
+    assert!(anon.contains("(Session ID is <SESSION ID>)"));
+    assert!(!anon.contains("secret"));
+
+    let mut ring = LogRingBuffer::new(2);
+    ring.push(LogLevel::Info, None, None, "one".to_string());
+    ring.push(LogLevel::Info, None, None, "two".to_string());
+    ring.push(LogLevel::Error, None, None, "three".to_string());
+    let recent = ring.recent(10);
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0].message, "two");
+    assert_eq!(recent[1].message, "three");
+}
+
+#[tokio::test]
+async fn modrinth_search_install_toggle_and_remove() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "Modded".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        InstanceService::new(core.paths.clone(), core.db.clone()),
+        server.uri(),
+    );
+
+    let jar_bytes = b"fake-sodium-jar-contents";
+    let sha512 = hex::encode(Sha512::digest(jar_bytes));
+
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "hits": [{
+                "project_id": "AANobbMI",
+                "slug": "sodium",
+                "title": "Sodium",
+                "description": "Fast renderer",
+                "icon_url": null,
+                "author": "jellysquid3",
+                "downloads": 50000000,
+                "categories": ["optimization"]
+            }],
+            "total_hits": 1,
+            "offset": 0,
+            "limit": 25
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/version/ver1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver1",
+            "project_id": "AANobbMI",
+            "name": "Sodium 0.6.0",
+            "version_number": "0.6.0",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/sodium-0.6.0.jar", server.uri()),
+                "filename": "sodium-0.6.0.jar",
+                "primary": true,
+                "size": jar_bytes.len(),
+                "hashes": { "sha512": sha512 }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/project/AANobbMI"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "title": "Sodium"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/sodium-0.6.0.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jar_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+    let search = content
+        .search_mods(
+            ModSearchQuery {
+                query: "sodium".to_string(),
+                minecraft_version: "1.21.4".to_string(),
+                loader: LoaderKind::Fabric,
+                offset: 0,
+                limit: 25,
+                sort: ModSearchSort::Relevance,
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(search.hits.len(), 1);
+    assert_eq!(search.hits[0].title, "Sodium");
+
+    let installed = content
+        .install_mod(&inst.id, "ver1", "t1", |_| {}, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(installed.file_name, "sodium-0.6.0.jar");
+    assert!(installed.enabled);
+
+    let mods_dir = core.paths.instance_game_root(&inst.id).join("mods");
+    assert!(mods_dir.join("sodium-0.6.0.jar").is_file());
+    // Ensure zero .pw.toml sidecars inside minecraft/mods/
+    assert!(!mods_dir.join(".index").exists());
+
+    // Toggle off -> renames to .disabled
+    let disabled = content
+        .toggle_mod(&inst.id, &installed.id, false)
+        .unwrap();
+    assert!(!disabled.enabled);
+    assert!(mods_dir.join("sodium-0.6.0.jar.disabled").is_file());
+    assert!(!mods_dir.join("sodium-0.6.0.jar").exists());
+
+    // Toggle back on
+    let reenabled = content.toggle_mod(&inst.id, &installed.id, true).unwrap();
+    assert!(reenabled.enabled);
+    assert!(mods_dir.join("sodium-0.6.0.jar").is_file());
+
+    // Remove deletes file and SQLite record
+    content.remove_mod(&inst.id, &installed.id).unwrap();
+    assert!(!mods_dir.join("sodium-0.6.0.jar").exists());
+    assert!(content.list_installed_mods(&inst.id).unwrap().is_empty());
+}

@@ -1,0 +1,234 @@
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::error::{CoreError, CoreResult};
+use crate::storage::atomic::{read_json_optional, write_json_atomic};
+
+pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySettings {
+    pub min_mb: u32,
+    pub max_mb: u32,
+    pub low_mem_warning: bool,
+}
+
+impl Default for MemorySettings {
+    fn default() -> Self {
+        Self {
+            min_mb: 512,
+            max_mb: 4096,
+            low_mem_warning: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSettings {
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+impl Default for WindowSettings {
+    fn default() -> Self {
+        Self {
+            width: 854,
+            height: 480,
+            maximized: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaSettings {
+    pub default_path: Option<String>,
+    pub auto_switch: bool,
+    pub auto_download: bool,
+    pub pinned_by_major: HashMap<u32, String>,
+    pub extra_jvm_args: Vec<String>,
+}
+
+impl Default for JavaSettings {
+    fn default() -> Self {
+        Self {
+            default_path: None,
+            auto_switch: true,
+            auto_download: true,
+            pinned_by_major: HashMap::new(),
+            extra_jvm_args: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsoleSettings {
+    pub show_on_launch: bool,
+    pub show_on_error: bool,
+    pub auto_close: bool,
+    pub max_lines: u32,
+}
+
+impl Default for ConsoleSettings {
+    fn default() -> Self {
+        Self {
+            show_on_launch: false,
+            show_on_error: true,
+            auto_close: false,
+            max_lines: 5000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSettings {
+    pub max_concurrent_downloads: u8,
+    #[specta(type = f64)]
+    pub request_timeout_secs: u64,
+    pub retry_limit: u8,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self {
+            max_concurrent_downloads: 6,
+            request_timeout_secs: 15,
+            retry_limit: 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyKind {
+    None,
+    System,
+    Http,
+    Socks5,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxySettings {
+    pub kind: ProxyKind,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    pub password_secret_key: Option<String>,
+    pub pass_to_jvm: bool,
+}
+
+impl Default for ProxySettings {
+    fn default() -> Self {
+        Self {
+            kind: ProxyKind::System,
+            host: None,
+            port: None,
+            username: None,
+            password_secret_key: None,
+            pass_to_jvm: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalSettings {
+    pub schema_version: u32,
+    pub memory: MemorySettings,
+    pub window: WindowSettings,
+    pub java: JavaSettings,
+    pub console: ConsoleSettings,
+    pub network: NetworkSettings,
+    pub proxy: ProxySettings,
+}
+
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        Self {
+            schema_version: SETTINGS_SCHEMA_VERSION,
+            memory: MemorySettings::default(),
+            window: WindowSettings::default(),
+            java: JavaSettings::default(),
+            console: ConsoleSettings::default(),
+            network: NetworkSettings::default(),
+            proxy: ProxySettings::default(),
+        }
+    }
+}
+
+impl GlobalSettings {
+    pub fn validate(&self) -> CoreResult<()> {
+        if self.memory.min_mb < 128 || self.memory.max_mb < 256 {
+            return Err(CoreError::validation(
+                Some("memory".to_string()),
+                "memory allocation must be at least 128 MB min and 256 MB max",
+            ));
+        }
+        if self.window.width == 0 || self.window.height == 0 {
+            return Err(CoreError::validation(
+                Some("window".to_string()),
+                "window width and height must be greater than zero",
+            ));
+        }
+        if self.network.max_concurrent_downloads == 0 || self.network.max_concurrent_downloads > 32
+        {
+            return Err(CoreError::validation(
+                Some("network.maxConcurrentDownloads".to_string()),
+                "maxConcurrentDownloads must be between 1 and 32",
+            ));
+        }
+        if self.network.request_timeout_secs == 0 {
+            return Err(CoreError::validation(
+                Some("network.requestTimeoutSecs".to_string()),
+                "requestTimeoutSecs must be greater than zero",
+            ));
+        }
+        if self.console.max_lines == 0 {
+            return Err(CoreError::validation(
+                Some("console.maxLines".to_string()),
+                "maxLines must be greater than zero",
+            ));
+        }
+        if matches!(self.proxy.kind, ProxyKind::Http | ProxyKind::Socks5)
+            && (self
+                .proxy
+                .host
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+                || self.proxy.port.unwrap_or(0) == 0)
+        {
+            return Err(CoreError::validation(
+                Some("proxy".to_string()),
+                "HTTP and SOCKS5 proxies require host and non-zero port",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn load_or_default(path: &Path) -> CoreResult<Self> {
+        match read_json_optional::<Self>(path)? {
+            Some(settings) => Ok(settings),
+            None => {
+                let default = Self::default();
+                write_json_atomic(path, &default)?;
+                Ok(default)
+            }
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> CoreResult<()> {
+        self.validate()?;
+        write_json_atomic(path, self)
+    }
+}

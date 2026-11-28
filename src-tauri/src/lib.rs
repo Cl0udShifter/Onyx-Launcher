@@ -1,9 +1,50 @@
 mod commands;
 
+use onyx_core::OnyxCore;
 use tauri_specta::{Builder, collect_commands};
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
-    Builder::<tauri::Wry>::new().commands(collect_commands![commands::get_app_info])
+    Builder::<tauri::Wry>::new().commands(collect_commands![
+        commands::get_app_info,
+        commands::settings_get,
+        commands::settings_update,
+        commands::auth_list_accounts,
+        commands::auth_set_active_account,
+        commands::auth_remove_account,
+        commands::auth_add_offline_account,
+        commands::auth_login_msa_loopback,
+        commands::auth_login_msa_device_code,
+        commands::auth_refresh_account,
+        commands::meta_list_minecraft_versions,
+        commands::meta_list_loader_versions,
+        commands::java_detect_all,
+        commands::java_validate_path,
+        commands::java_install_runtime,
+        commands::instance_list,
+        commands::instance_get,
+        commands::instance_create,
+        commands::instance_update,
+        commands::instance_delete,
+        commands::instance_open_folder,
+        commands::group_list,
+        commands::group_upsert,
+        commands::group_delete,
+        commands::launch_instance,
+        commands::launch_kill_instance,
+        commands::launch_get_recent_logs,
+        commands::launch_export_anonymized_log,
+        commands::task_cancel,
+        commands::content_search_mods,
+        commands::content_list_mod_versions,
+        commands::content_install_mod,
+        commands::content_list_installed_mods,
+        commands::content_toggle_mod,
+        commands::content_remove_mod,
+    ])
+}
+
+fn typescript_exporter() -> specta_typescript::Typescript {
+    specta_typescript::Typescript::default()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -13,14 +54,14 @@ pub fn run() {
     #[cfg(debug_assertions)]
     {
         builder
-            .export(
-                specta_typescript::Typescript::default(),
-                "../src/lib/bindings.ts",
-            )
+            .export(typescript_exporter(), "../src/lib/bindings.ts")
             .expect("failed to export TypeScript bindings");
     }
 
+    let core = OnyxCore::initialize(None).expect("failed to initialize OnyxCore");
+
     tauri::Builder::default()
+        .manage(core)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
@@ -37,10 +78,7 @@ mod tests {
     #[test]
     fn export_typescript_bindings() {
         specta_builder()
-            .export(
-                specta_typescript::Typescript::default(),
-                "../src/lib/bindings.ts",
-            )
+            .export(typescript_exporter(), "../src/lib/bindings.ts")
             .expect("failed to export TypeScript bindings");
     }
 }

@@ -18,3 +18,4 @@ specta.workspace = true
 specta-typescript = "=0.0.15"
 tauri = { version = "2", features = [] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+tokio-util = "0.7"

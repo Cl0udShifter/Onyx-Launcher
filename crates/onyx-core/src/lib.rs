@@ -8,18 +8,139 @@ pub mod meta;
 pub mod net;
 pub mod storage;
 
-pub use error::{CoreError, CoreResult};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+
+use tokio_util::sync::CancellationToken;
+
+pub use error::{AuthErrorKind, CoreError, CoreResult, JavaErrorKind};
+
+use auth::AuthService;
+use content::ContentService;
+use instance::InstanceService;
+use launch::LaunchService;
+use meta::MetaService;
+use net::NetClient;
+use storage::{DataPaths, Database, GlobalSettings, SecretStore};
 
 pub fn core_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[derive(Clone, Default)]
+pub struct TaskRegistry {
+    tokens: Arc<Mutex<HashMap<String, CancellationToken>>>,
+}
 
-    #[test]
-    fn exposes_crate_version() {
-        assert_eq!(core_version(), "0.1.0");
+impl TaskRegistry {
+    pub fn register(&self, task_id: &str) -> CancellationToken {
+        let token = CancellationToken::new();
+        if let Ok(mut guard) = self.tokens.lock() {
+            guard.insert(task_id.to_string(), token.clone());
+        }
+        token
+    }
+
+    pub fn cancel(&self, task_id: &str) -> CoreResult<()> {
+        let guard = self
+            .tokens
+            .lock()
+            .map_err(|_| CoreError::storage("task registry poisoned"))?;
+        let token = guard
+            .get(task_id)
+            .ok_or_else(|| CoreError::not_found("task", task_id))?;
+        token.cancel();
+        Ok(())
+    }
+
+    pub fn finish(&self, task_id: &str) {
+        if let Ok(mut guard) = self.tokens.lock() {
+            guard.remove(task_id);
+        }
+    }
+}
+
+/// Top-level facade exposing all Onyx Core services without any UI/Tauri coupling.
+#[derive(Clone)]
+pub struct OnyxCore {
+    pub paths: DataPaths,
+    pub db: Database,
+    pub secrets: SecretStore,
+    settings: Arc<RwLock<GlobalSettings>>,
+    pub net: NetClient,
+    pub auth: AuthService,
+    pub meta: MetaService,
+    pub instances: InstanceService,
+    pub launch: LaunchService,
+    pub content: ContentService,
+    pub tasks: TaskRegistry,
+}
+
+impl OnyxCore {
+    pub fn initialize(cli_data_dir: Option<PathBuf>) -> CoreResult<Self> {
+        let paths = DataPaths::resolve(cli_data_dir)?;
+        Self::from_paths(paths)
+    }
+
+    pub fn from_paths(paths: DataPaths) -> CoreResult<Self> {
+        let db = Database::open(&paths.database_file())?;
+        let secrets = SecretStore::new(paths.secrets_file());
+        let settings = GlobalSettings::load_or_default(&paths.settings_file())?;
+        let proxy_password = settings
+            .proxy
+            .password_secret_key
+            .as_deref()
+            .and_then(|k| secrets.get(k).ok().flatten());
+
+        let net = NetClient::new(
+            &settings.network,
+            &settings.proxy,
+            proxy_password.as_deref(),
+            db.clone(),
+        )?;
+        let auth = AuthService::new(paths.clone(), secrets.clone(), net.clone());
+        let meta = MetaService::new(paths.clone(), net.clone());
+        let instances = InstanceService::new(paths.clone(), db.clone());
+        let launch = LaunchService::new(
+            paths.clone(),
+            db.clone(),
+            net.clone(),
+            auth.clone(),
+            meta.clone(),
+            instances.clone(),
+        );
+        let content = ContentService::new(paths.clone(), db.clone(), net.clone(), instances.clone());
+
+        Ok(Self {
+            paths,
+            db,
+            secrets,
+            settings: Arc::new(RwLock::new(settings)),
+            net,
+            auth,
+            meta,
+            instances,
+            launch,
+            content,
+            tasks: TaskRegistry::default(),
+        })
+    }
+
+    pub fn get_settings(&self) -> CoreResult<GlobalSettings> {
+        self.settings
+            .read()
+            .map(|s| s.clone())
+            .map_err(|_| CoreError::storage("settings lock poisoned"))
+    }
+
+    pub fn update_settings(&self, new_settings: GlobalSettings) -> CoreResult<GlobalSettings> {
+        new_settings.save(&self.paths.settings_file())?;
+        let mut guard = self
+            .settings
+            .write()
+            .map_err(|_| CoreError::storage("settings lock poisoned"))?;
+        *guard = new_settings.clone();
+        Ok(new_settings)
     }
 }
