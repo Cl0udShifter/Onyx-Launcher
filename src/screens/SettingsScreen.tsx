@@ -1,14 +1,20 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowUpCircle,
   CheckCircle2,
   Copy,
+  Download,
+  ExternalLink,
   Globe,
   KeyRound,
   Loader2,
   MemoryStick,
   RefreshCw,
+  RotateCw,
   Save,
   ShieldCheck,
+  SkipForward,
   Terminal,
   Trash2,
   UserPlus,
@@ -18,19 +24,36 @@ import { api } from "../lib/api";
 import type {
   Account_Serialize,
   DeviceCodeChallenge,
+  DownloadedUpdate,
   GlobalSettings_Serialize,
   ProxyKind,
+  TaskProgressEvent_Serialize,
+  UpdateCheckResult_Serialize,
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
-import { createTaskId } from "../lib/format";
+import { createTaskId, formatBytes, formatRelativeUtc } from "../lib/format";
 import { ErrorBanner } from "../components/ErrorBanner";
 
-export type SettingsTab = "general" | "network" | "accounts";
+export type SettingsTab = "general" | "network" | "accounts" | "updates";
 
 interface SettingsScreenProps {
   initialTab?: SettingsTab;
   settings: GlobalSettings_Serialize | null;
   accounts: Account_Serialize[];
+  currentVersion: string;
+  updateCheck: UpdateCheckResult_Serialize | null;
+  checkingUpdate: boolean;
+  downloadedUpdate: DownloadedUpdate | null;
+  downloadingUpdate: boolean;
+  installingUpdate: boolean;
+  updateProgress: TaskProgressEvent_Serialize | null;
+  runningCount: number;
+  onCheckUpdates: (includePrerelease?: boolean | null) => void;
+  onDownloadUpdate: () => void;
+  onCancelUpdateDownload: () => void;
+  onInstallUpdate: () => void;
+  onSkipUpdateVersion: (version: string | null) => void;
+  onOpenUpdateModal: () => void;
   onSettingsSaved: (updated: GlobalSettings_Serialize) => void;
   onAccountsChanged: () => void;
   onNotify: (title: string, message?: string) => void;
@@ -40,6 +63,20 @@ export function SettingsScreen({
   initialTab = "general",
   settings,
   accounts,
+  currentVersion,
+  updateCheck,
+  checkingUpdate,
+  downloadedUpdate,
+  downloadingUpdate,
+  installingUpdate,
+  updateProgress,
+  runningCount,
+  onCheckUpdates,
+  onDownloadUpdate,
+  onCancelUpdateDownload,
+  onInstallUpdate,
+  onSkipUpdateVersion,
+  onOpenUpdateModal,
   onSettingsSaved,
   onAccountsChanged,
   onNotify,
@@ -178,10 +215,13 @@ export function SettingsScreen({
             { id: "general", label: "Memoria, Java & Console", icon: MemoryStick },
             { id: "network", label: "Rede & Proxy", icon: Globe },
             { id: "accounts", label: `Contas (${accounts.length})`, icon: UserRound },
+            { id: "updates", label: "Atualizacoes", icon: ArrowUpCircle },
           ] as { id: SettingsTab; label: string; icon: typeof MemoryStick }[]
         ).map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
+          const showBadge =
+            t.id === "updates" && Boolean(updateCheck?.updateAvailable && !updateCheck.skipped);
           return (
             <button
               key={t.id}
@@ -194,7 +234,12 @@ export function SettingsScreen({
               }`}
             >
               <Icon size={14} />
-              {t.label}
+              <span>{t.label}</span>
+              {showBadge ? (
+                <span className="font-mono-tech rounded bg-onyx-accent px-1 py-0.5 text-[9px] font-bold leading-none text-onyx-on-accent">
+                  NOVA
+                </span>
+              ) : null}
             </button>
           );
         })}
@@ -719,6 +764,276 @@ export function SettingsScreen({
               ))
             )}
           </div>
+        </div>
+      ) : null}
+
+      {tab === "updates" && draft ? (
+        <div className="max-w-3xl space-y-5">
+          {/* Status Card */}
+          <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-onyx-accent/40 bg-onyx-accent/14 text-onyx-accent">
+                  <ArrowUpCircle size={20} strokeWidth={1.8} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-onyx-ink">
+                      Onyx Launcher
+                    </span>
+                    <span className="font-mono-tech rounded border border-onyx-border bg-onyx-canvas px-1.5 py-0.5 text-[11px] text-onyx-ink">
+                      v{updateCheck?.currentVersion ?? currentVersion}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-onyx-muted">
+                    Ultima verificacao:{" "}
+                    {formatRelativeUtc(
+                      updateCheck?.checkedAtUtc ?? draft.updates.lastCheckedAtUtc,
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={checkingUpdate || downloadingUpdate}
+                onClick={() => onCheckUpdates(draft.updates.includePrerelease)}
+                className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border-strong bg-onyx-raised px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/50 disabled:opacity-50"
+              >
+                <RefreshCw size={13} className={checkingUpdate ? "spin-fast" : ""} />
+                {checkingUpdate ? "Verificando..." : "Verificar agora"}
+              </button>
+            </div>
+
+            {draft.updates.skippedVersion ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-onyx-border bg-onyx-canvas px-3 py-2 text-xs">
+                <span className="text-onyx-secondary">
+                  Versao ignorada atualmente:{" "}
+                  <span className="font-mono-tech text-onyx-ink">
+                    v{draft.updates.skippedVersion}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSkipUpdateVersion(null)}
+                  className="cursor-pointer text-xs font-medium text-onyx-accent hover:underline"
+                >
+                  Restaurar aviso
+                </button>
+              </div>
+            ) : null}
+
+            {updateCheck?.updateAvailable && updateCheck.release ? (
+              <div className="space-y-3 rounded-xl border border-onyx-accent/45 bg-onyx-canvas p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-onyx-ink">
+                        Nova versao disponivel: {updateCheck.release.name}
+                      </span>
+                      {updateCheck.release.isPrerelease ? (
+                        <span className="font-mono-tech rounded border border-status-warn/40 bg-status-warn/14 px-1.5 py-0.5 text-[10px] text-status-warn">
+                          PRE-RELEASE
+                        </span>
+                      ) : null}
+                      {updateCheck.release.sha256 ? (
+                        <span className="inline-flex items-center gap-1 rounded border border-onyx-accent/35 bg-onyx-accent/14 px-1.5 py-0.5 text-[10px] text-onyx-accent">
+                          <ShieldCheck size={10} />
+                          SHA-256
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="font-mono-tech mt-1 text-[11px] text-onyx-muted">
+                      {updateCheck.release.assetName}
+                      {updateCheck.release.assetSize
+                        ? ` (${formatBytes(updateCheck.release.assetSize)})`
+                        : ""}{" "}
+                      · {formatRelativeUtc(updateCheck.release.publishedAtUtc)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onOpenUpdateModal}
+                      className="anim-btn cursor-pointer rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1 text-xs text-onyx-secondary hover:text-onyx-ink"
+                    >
+                      Notas da versao
+                    </button>
+                    <a
+                      href={updateCheck.release.htmlUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-onyx-secondary hover:text-onyx-accent"
+                    >
+                      GitHub
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
+                </div>
+
+                {downloadingUpdate ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-2 text-onyx-ink">
+                        <Loader2 size={13} className="spin-fast text-onyx-accent" />
+                        {updateProgress?.message ?? "Baixando instalador..."}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onCancelUpdateDownload}
+                        className="cursor-pointer text-xs font-medium text-status-danger hover:underline"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-onyx-surface">
+                      <div
+                        className="h-full bg-onyx-accent transition-transform duration-200"
+                        style={{
+                          width: "100%",
+                          transform: `translateX(${
+                            (updateProgress &&
+                            updateProgress.total &&
+                            updateProgress.current !== null
+                              ? Math.min(
+                                  100,
+                                  Math.round((updateProgress.current / updateProgress.total) * 100),
+                                )
+                              : 10) - 100
+                          }%)`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-2">
+                      {downloadedUpdate &&
+                      downloadedUpdate.version === updateCheck.release.version ? (
+                        <button
+                          type="button"
+                          disabled={installingUpdate || runningCount > 0}
+                          onClick={onInstallUpdate}
+                          className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 py-1.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
+                        >
+                          {installingUpdate ? (
+                            <Loader2 size={13} className="spin-fast" />
+                          ) : (
+                            <RotateCw size={13} />
+                          )}
+                          Instalar e Reiniciar
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onDownloadUpdate}
+                          className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 py-1.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
+                        >
+                          <Download size={13} />
+                          Baixar Atualizacao
+                        </button>
+                      )}
+                      {!downloadedUpdate ? (
+                        <button
+                          type="button"
+                          onClick={() => onSkipUpdateVersion(updateCheck.release!.version)}
+                          className="anim-btn inline-flex cursor-pointer items-center gap-1 rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1.5 text-xs text-onyx-secondary hover:text-onyx-ink"
+                        >
+                          <SkipForward size={12} />
+                          Pular versao
+                        </button>
+                      ) : null}
+                    </div>
+                    {runningCount > 0 ? (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] text-status-warn">
+                        <AlertTriangle size={12} />
+                        Encerre o Minecraft para instalar
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5 rounded-xl border border-onyx-border bg-onyx-canvas px-3.5 py-3 text-xs text-onyx-secondary">
+                <CheckCircle2 size={15} className="shrink-0 text-onyx-accent" />
+                <span>
+                  {updateCheck
+                    ? "Onyx Launcher esta na versao mais recente disponivel."
+                    : "Clique em Verificar agora para consultar o GitHub Releases."}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Update Preferences Form */}
+          <form onSubmit={handleSaveSettings} className="space-y-4">
+            <div className="onyx-facet space-y-3.5 rounded-xl border border-onyx-border bg-onyx-surface p-4">
+              <div className="text-xs font-semibold text-onyx-ink">
+                Preferencias de Atualizacao
+              </div>
+              <div className="space-y-2.5 text-xs text-onyx-secondary">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={draft.updates.autoCheck}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        updates: { ...draft.updates, autoCheck: e.target.checked },
+                      })
+                    }
+                  />
+                  Verificar atualizacoes automaticamente ao abrir o launcher
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={draft.updates.includePrerelease}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        updates: { ...draft.updates, includePrerelease: e.target.checked },
+                      })
+                    }
+                  />
+                  Incluir versoes pre-release (beta / release candidate)
+                </label>
+              </div>
+              <label className="block max-w-xs space-y-1 pt-1">
+                <span className="text-[11px] text-onyx-muted">
+                  Intervalo minimo entre verificacoes automaticas
+                </span>
+                <select
+                  value={draft.updates.checkIntervalHours}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      updates: {
+                        ...draft.updates,
+                        checkIntervalHours: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 py-1.5 text-xs text-onyx-ink"
+                >
+                  <option value={6} className="bg-onyx-dock">A cada 6 horas</option>
+                  <option value={12} className="bg-onyx-dock">A cada 12 horas</option>
+                  <option value={24} className="bg-onyx-dock">A cada 24 horas</option>
+                  <option value={72} className="bg-onyx-dock">A cada 3 dias</option>
+                  <option value={168} className="bg-onyx-dock">Semanalmente</option>
+                </select>
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="anim-btn inline-flex cursor-pointer items-center gap-2 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
+            >
+              {saving ? <Loader2 size={14} className="spin-fast" /> : <Save size={14} />}
+              Salvar Preferencias de Atualizacao
+            </button>
+          </form>
         </div>
       ) : null}
     </div>

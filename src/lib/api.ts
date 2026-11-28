@@ -6,6 +6,7 @@ import {
   type AppInfo,
   type CreateInstanceInput_Deserialize,
   type DeviceCodeChallenge,
+  type DownloadedUpdate,
   type GlobalSettings_Deserialize,
   type GlobalSettings_Serialize,
   type InstalledMod_Serialize,
@@ -25,7 +26,9 @@ import {
   type ModVersionSummary,
   type TaskProgressEvent_Deserialize,
   type TaskProgressEvent_Serialize,
+  type UpdateCheckResult_Serialize,
   type UpdateInstanceInput_Deserialize,
+  type UpdateReleaseInfo_Deserialize,
 } from "./bindings";
 
 export interface CrashReportSummary {
@@ -1059,6 +1062,100 @@ export const api = {
       return;
     }
     mockInstalledMods[instanceId] = (mockInstalledMods[instanceId] ?? []).filter((m) => m.id !== contentId);
+  },
+
+  async updaterCheck(includePrerelease: boolean | null): Promise<UpdateCheckResult_Serialize> {
+    if (isTauriRuntime()) return commands.updaterCheck(includePrerelease);
+    await delay(260);
+    const usePre = includePrerelease ?? mockSettings.updates.includePrerelease;
+    const now = new Date().toISOString();
+    mockSettings = {
+      ...mockSettings,
+      updates: { ...mockSettings.updates, lastCheckedAtUtc: now },
+    };
+    const version = usePre ? "0.2.0-beta.1" : "0.2.0";
+    const skipped = mockSettings.updates.skippedVersion === version;
+    return {
+      currentVersion: "0.1.0",
+      updateAvailable: true,
+      skipped,
+      checkedAtUtc: now,
+      release: {
+        version,
+        tagName: `v${version}`,
+        name: `Onyx Launcher v${version}`,
+        notes:
+          "## Novidades\n- Atualizador in-app via GitHub Releases com verificacao SHA-256 em streaming.\n- Suporte a cache ETag na consulta de releases.\n- Correcoes de estabilidade no pipeline de launch em Windows.",
+        publishedAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
+        htmlUrl: `https://github.com/Cl0udShifter/Onyx-Launcher/releases/tag/v${version}`,
+        isPrerelease: usePre,
+        assetName: `Onyx-Launcher_${version}_x64-setup.exe`,
+        downloadUrl: `https://github.com/Cl0udShifter/Onyx-Launcher/releases/download/v${version}/Onyx-Launcher_${version}_x64-setup.exe`,
+        assetSize: 14_820_352,
+        sha256: "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      },
+    };
+  },
+
+  async updaterDownload(
+    release: UpdateReleaseInfo_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<DownloadedUpdate> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (ev) => onProgress({ ...ev, bytesPerSec: ev.bytesPerSec ?? null });
+      return commands.updaterDownload(release, taskId, ch);
+    }
+    const total = release.assetSize ?? 14_820_352;
+    for (const frac of [0.25, 0.55, 0.85, 1]) {
+      if (cancelledTasks.has(taskId)) throw { code: "CANCELLED" };
+      onProgress({
+        taskId,
+        kind: "updater_download",
+        step: frac < 1 ? "downloading" : "verifying_sha256",
+        current: Math.round(total * frac),
+        total,
+        bytesPerSec: 11_400_000,
+        message:
+          frac < 1
+            ? `Baixando ${release.assetName}...`
+            : "Validando assinatura SHA-256...",
+        state: frac === 1 ? "succeeded" : "running",
+      });
+      await delay(240);
+    }
+    return {
+      version: release.version,
+      installerPath: `C:\\Users\\Onyx\\AppData\\Roaming\\OnyxLauncher\\updates\\${release.version}\\${release.assetName}`,
+      sha256Verified: Boolean(release.sha256),
+    };
+  },
+
+  async updaterInstall(installerPath: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.updaterInstall(installerPath);
+      return;
+    }
+    if (mockInstances.some((i) => i.runState === "running" || i.runState === "preparing")) {
+      throw {
+        code: "CONFLICT",
+        details: {
+          message:
+            "Ha uma instancia de Minecraft em execucao. Encerre o jogo antes de aplicar a atualizacao.",
+        },
+      };
+    }
+    await delay(200);
+  },
+
+  async updaterSkipVersion(version: string | null): Promise<GlobalSettings_Serialize> {
+    if (isTauriRuntime()) return commands.updaterSkipVersion(version);
+    mockSettings = {
+      ...mockSettings,
+      updates: { ...mockSettings.updates, skippedVersion: version },
+    };
+    return structuredClone(mockSettings);
   },
 
   async listenInstanceStateChanged(handler: (ev: InstanceStateChangedEvent) => void): Promise<UnlistenFn> {

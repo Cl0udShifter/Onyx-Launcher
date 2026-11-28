@@ -20,6 +20,7 @@ interface KineticDockProps {
   onOpenCommandPalette: () => void;
   activeAccount: Account_Serialize | null;
   runningCount: number;
+  updateAvailable: boolean;
   onOpenAccounts: () => void;
 }
 
@@ -37,6 +38,7 @@ export function KineticDock({
   onOpenCommandPalette,
   activeAccount,
   runningCount,
+  updateAvailable,
   onOpenAccounts,
 }: KineticDockProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -128,6 +130,14 @@ export function KineticDock({
                       className="font-mono-tech absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-md border border-onyx-dock bg-status-running px-1 text-[10px] font-semibold text-onyx-canvas"
                     >
                       {runningCount}
+                    </span>
+                  ) : null}
+                  {item.id === "settings" && updateAvailable ? (
+                    <span
+                      aria-label="Atualizacao disponivel"
+                      className="font-mono-tech absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-md border border-onyx-dock bg-onyx-accent px-1 text-[10px] font-bold text-onyx-on-accent"
+                    >
+                      !
                     </span>
                   ) : null}
                 </button>

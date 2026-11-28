@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { ArrowUpCircle, Plus, Search } from "lucide-react";
 import { api, type CrashReportSummary } from "./lib/api";
 import type {
   Account_Serialize,
+  DownloadedUpdate,
   GlobalSettings_Serialize,
   InstanceGroup,
   InstanceSummary_Serialize,
   LaunchMode,
   LogEntry_Serialize,
   TaskProgressEvent_Serialize,
+  UpdateCheckResult_Serialize,
 } from "./lib/bindings";
-import { normalizeCoreError, type RecoveryAction } from "./lib/errors";
+import { normalizeCoreError, type ParsedCoreError, type RecoveryAction } from "./lib/errors";
 import { createTaskId } from "./lib/format";
 import { OnyxPixelWordmark } from "./components/BrandIcons";
 import { CommandPalette } from "./components/CommandPalette";
@@ -18,6 +20,7 @@ import { CreateInstanceModal } from "./components/CreateInstanceModal";
 import { InstanceDrawer } from "./components/InstanceDrawer";
 import { KineticDock, type AppRoute } from "./components/KineticDock";
 import { ToastHost, type ToastItem } from "./components/ToastHost";
+import { UpdateModal } from "./components/UpdateModal";
 import { ConsoleScreen } from "./screens/ConsoleScreen";
 import { JavaScreen } from "./screens/JavaScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
@@ -56,7 +59,17 @@ export function App() {
     Record<string, CrashReportSummary | null | undefined>
   >({});
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult_Serialize | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadedUpdate, setDownloadedUpdate] = useState<DownloadedUpdate | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<TaskProgressEvent_Serialize | null>(null);
+  const [updateError, setUpdateError] = useState<ParsedCoreError | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const launchTasksRef = useRef<Record<string, string>>({});
+  const updateTaskIdRef = useRef<string | null>(null);
 
   const pushToast = useCallback(
     (
@@ -93,19 +106,38 @@ export function App() {
     let active = true;
     setLoading(true);
     Promise.all([
+      api.getAppInfo(),
       api.instanceList(),
       api.groupList(),
       api.authListAccounts(),
       api.settingsGet(),
     ])
-      .then(([instList, grpList, accList, globalSettings]) => {
+      .then(([appInfo, instList, grpList, accList, globalSettings]) => {
         if (!active) return;
+        setAppVersion(appInfo.coreVersion);
         setInstances(instList);
         setGroups(grpList);
         setAccounts(accList);
         setSettings(globalSettings);
         if (instList[0]) {
           setConsoleInstanceId(instList[0].id);
+        }
+        // Background update check when autoCheck is enabled and interval elapsed
+        if (globalSettings.updates.autoCheck) {
+          const lastCheckedMs = globalSettings.updates.lastCheckedAtUtc
+            ? Date.parse(globalSettings.updates.lastCheckedAtUtc)
+            : 0;
+          const intervalMs = Math.max(1, globalSettings.updates.checkIntervalHours) * 3_600_000;
+          if (!lastCheckedMs || Date.now() - lastCheckedMs >= intervalMs) {
+            api
+              .updaterCheck(null)
+              .then((res) => {
+                if (active) setUpdateCheck(res);
+              })
+              .catch(() => {
+                // Silent failure on automatic background check
+              });
+          }
         }
         // Preload recent logs for crashed or running instances
         instList
@@ -329,6 +361,118 @@ export function App() {
     [groups.length, pushToast],
   );
 
+  const handleCheckUpdates = useCallback(
+    async (includePrerelease: boolean | null = null) => {
+      setCheckingUpdate(true);
+      setUpdateError(null);
+      try {
+        const res = await api.updaterCheck(includePrerelease);
+        setUpdateCheck(res);
+        if (res.updateAvailable && res.release) {
+          pushToast("info", `Atualizacao v${res.release.version} disponivel`);
+        } else {
+          pushToast("success", "Onyx Launcher atualizado", `Versao atual: v${res.currentVersion}`);
+        }
+      } catch (err) {
+        const parsed = normalizeCoreError(err);
+        setUpdateError(parsed);
+        pushToast("error", parsed.title, parsed.message, parsed.recovery);
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [pushToast],
+  );
+
+  const handleDownloadUpdate = useCallback(async () => {
+    const release = updateCheck?.release;
+    if (!release) return;
+    const taskId = createTaskId("upd");
+    updateTaskIdRef.current = taskId;
+    setDownloadingUpdate(true);
+    setUpdateProgress(null);
+    setUpdateError(null);
+    try {
+      const result = await api.updaterDownload(release, taskId, (ev) => {
+        setUpdateProgress(ev);
+      });
+      setDownloadedUpdate(result);
+      pushToast(
+        "success",
+        `Atualizacao v${result.version} baixada`,
+        result.sha256Verified ? "SHA-256 verificado." : "Pronta para instalar.",
+      );
+    } catch (err) {
+      const parsed = normalizeCoreError(err);
+      if (parsed.code !== "CANCELLED") {
+        setUpdateError(parsed);
+        pushToast("error", parsed.title, parsed.message);
+      } else {
+        pushToast("info", "Download da atualizacao cancelado");
+      }
+    } finally {
+      setDownloadingUpdate(false);
+      setUpdateProgress(null);
+      updateTaskIdRef.current = null;
+    }
+  }, [pushToast, updateCheck?.release]);
+
+  const handleCancelUpdateDownload = useCallback(async () => {
+    if (updateTaskIdRef.current) {
+      await api.taskCancel(updateTaskIdRef.current);
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!downloadedUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    try {
+      await api.updaterInstall(downloadedUpdate.installerPath);
+      pushToast("success", "Instalador iniciado", "O Onyx Launcher sera reiniciado.");
+    } catch (err) {
+      const parsed = normalizeCoreError(err);
+      setUpdateError(parsed);
+      pushToast("error", parsed.title, parsed.message);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }, [downloadedUpdate, pushToast]);
+
+  const handleSkipUpdateVersion = useCallback(
+    async (version: string | null) => {
+      setUpdateError(null);
+      try {
+        const updatedSettings = await api.updaterSkipVersion(version);
+        setSettings(updatedSettings);
+        setUpdateCheck((prev) =>
+          prev
+            ? {
+                ...prev,
+                skipped: Boolean(version && prev.release?.version === version),
+              }
+            : null,
+        );
+        if (version) {
+          setUpdateModalOpen(false);
+          pushToast("info", `Versao v${version} ignorada`);
+        } else {
+          pushToast("info", "Aviso de atualizacao restaurado");
+        }
+      } catch (err) {
+        const parsed = normalizeCoreError(err);
+        setUpdateError(parsed);
+        pushToast("error", parsed.title, parsed.message);
+      }
+    },
+    [pushToast],
+  );
+
+  const visibleUpdateRelease =
+    updateCheck?.updateAvailable && !updateCheck.skipped && updateCheck.release
+      ? updateCheck.release
+      : null;
+
   const headerInfo = ROUTE_TITLES[route];
 
   return (
@@ -340,6 +484,7 @@ export function App() {
         onOpenCommandPalette={() => setCmdOpen(true)}
         activeAccount={activeAccount}
         runningCount={runningCount}
+        updateAvailable={Boolean(visibleUpdateRelease)}
         onOpenAccounts={() => {
           setSettingsTab("accounts");
           setRoute("settings");
@@ -364,6 +509,17 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {visibleUpdateRelease ? (
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-accent/50 bg-onyx-accent/14 px-2.5 text-xs font-semibold text-onyx-accent hover:bg-onyx-accent/25"
+              >
+                <ArrowUpCircle size={14} />
+                <span className="font-mono-tech">v{visibleUpdateRelease.version}</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
@@ -448,6 +604,20 @@ export function App() {
               initialTab={settingsTab}
               settings={settings}
               accounts={accounts}
+              currentVersion={appVersion}
+              updateCheck={updateCheck}
+              checkingUpdate={checkingUpdate}
+              downloadedUpdate={downloadedUpdate}
+              downloadingUpdate={downloadingUpdate}
+              installingUpdate={installingUpdate}
+              updateProgress={updateProgress}
+              runningCount={runningCount}
+              onCheckUpdates={handleCheckUpdates}
+              onDownloadUpdate={handleDownloadUpdate}
+              onCancelUpdateDownload={handleCancelUpdateDownload}
+              onInstallUpdate={handleInstallUpdate}
+              onSkipUpdateVersion={handleSkipUpdateVersion}
+              onOpenUpdateModal={() => setUpdateModalOpen(true)}
               onSettingsSaved={(updated) => setSettings(updated)}
               onAccountsChanged={refreshAccounts}
               onNotify={(title, msg) => pushToast("success", title, msg)}
@@ -506,6 +676,33 @@ export function App() {
         onNavigate={(next) => setRoute(next)}
         onOpenCreateInstance={() => setCreateOpen(true)}
         onSwitchAccount={handleSwitchAccount}
+        updateAvailableVersion={visibleUpdateRelease?.version ?? null}
+        onOpenUpdates={() => {
+          if (visibleUpdateRelease) {
+            setUpdateModalOpen(true);
+          } else {
+            setSettingsTab("updates");
+            setRoute("settings");
+            handleCheckUpdates(null);
+          }
+        }}
+      />
+
+      <UpdateModal
+        open={updateModalOpen}
+        updateCheck={updateCheck}
+        downloaded={downloadedUpdate}
+        downloading={downloadingUpdate}
+        installing={installingUpdate}
+        progress={updateProgress}
+        runningCount={runningCount}
+        error={updateError}
+        onDismissError={() => setUpdateError(null)}
+        onClose={() => setUpdateModalOpen(false)}
+        onDownload={handleDownloadUpdate}
+        onCancelDownload={handleCancelUpdateDownload}
+        onInstall={handleInstallUpdate}
+        onSkipVersion={(ver) => handleSkipUpdateVersion(ver)}
       />
 
       <ToastHost toasts={toasts} onDismiss={dismissToast} onRecover={handleRecovery} />

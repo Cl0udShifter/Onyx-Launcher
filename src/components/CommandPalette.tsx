@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUpCircle,
   Cpu,
   FolderOpen,
   LayoutGrid,
@@ -26,6 +27,8 @@ interface CommandPaletteProps {
   onNavigate: (route: AppRoute) => void;
   onOpenCreateInstance: () => void;
   onSwitchAccount: (accountId: string) => void;
+  updateAvailableVersion?: string | null;
+  onOpenUpdates: () => void;
 }
 
 interface PaletteItem {
@@ -49,6 +52,8 @@ export function CommandPalette({
   onNavigate,
   onOpenCreateInstance,
   onSwitchAccount,
+  updateAvailableVersion,
+  onOpenUpdates,
 }: CommandPaletteProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -154,6 +159,19 @@ export function CommandPalette({
         },
       },
       {
+        id: "act_updates",
+        group: "Acoes",
+        label: updateAvailableVersion
+          ? `Atualizar Onyx Launcher para v${updateAvailableVersion}`
+          : "Verificar atualizacoes do Onyx Launcher",
+        meta: "GitHub Releases",
+        icon: ArrowUpCircle,
+        onSelect: () => {
+          onClose();
+          onOpenUpdates();
+        },
+      },
+      {
         id: "act_settings",
         group: "Acoes",
         label: "Abrir Configuracoes Globais",
@@ -200,6 +218,8 @@ export function CommandPalette({
     onNavigate,
     onOpenCreateInstance,
     onSwitchAccount,
+    updateAvailableVersion,
+    onOpenUpdates,
   ]);
 
   useEffect(() => {
