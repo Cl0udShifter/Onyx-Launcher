@@ -1,0 +1,20 @@
+[package]
+name = "onyx-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "onyx_launcher_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+onyx-core = { path = "../crates/onyx-core" }
+serde.workspace = true
+specta.workspace = true
+specta-typescript = "=0.0.15"
+tauri = { version = "2", features = [] }
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
