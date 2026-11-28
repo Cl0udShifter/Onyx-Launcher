@@ -1,0 +1,1059 @@
+import { Channel } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import {
+  commands,
+  type Account_Serialize,
+  type AppInfo,
+  type CreateInstanceInput_Deserialize,
+  type DeviceCodeChallenge,
+  type GlobalSettings_Deserialize,
+  type GlobalSettings_Serialize,
+  type InstalledMod_Serialize,
+  type InstanceGroup,
+  type InstanceManifest_Serialize,
+  type InstanceRunState,
+  type InstanceSummary_Serialize,
+  type JavaInstallation,
+  type LaunchRequest_Deserialize,
+  type LoaderKind,
+  type LoaderVersionSummary,
+  type LogEntry_Deserialize,
+  type LogEntry_Serialize,
+  type MinecraftVersionSummary,
+  type ModSearchQuery,
+  type ModSearchResponse_Serialize,
+  type ModVersionSummary,
+  type TaskProgressEvent_Deserialize,
+  type TaskProgressEvent_Serialize,
+  type UpdateInstanceInput_Deserialize,
+} from "./bindings";
+
+export interface CrashReportSummary {
+  exitCode: number | null;
+  latestCrashReportPath: string | null;
+  summaryLine: string | null;
+}
+
+export interface InstanceStateChangedEvent {
+  instanceId: string;
+  state: InstanceRunState;
+  crash: CrashReportSummary | null;
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/* ---------- Browser Preview Mock Store (never used inside Tauri desktop) ---------- */
+type StateListener = (payload: InstanceStateChangedEvent) => void;
+const mockListeners = new Set<StateListener>();
+const cancelledTasks = new Set<string>();
+const runningTimers = new Map<string, number>();
+
+function emitMockState(payload: InstanceStateChangedEvent) {
+  mockListeners.forEach((fn) => fn(payload));
+}
+
+let mockSettings: GlobalSettings_Serialize = {
+  schemaVersion: 1,
+  memory: { minMb: 1024, maxMb: 4096, lowMemWarning: true },
+  window: { width: 1280, height: 720, maximized: false },
+  java: {
+    defaultPath: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5\\bin\\javaw.exe",
+    autoSwitch: true,
+    autoDownload: true,
+    pinnedByMajor: {
+      21: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5\\bin\\javaw.exe",
+      8: "C:\\Program Files\\Eclipse Adoptium\\jre-8.0.432\\bin\\javaw.exe",
+    },
+    extraJvmArgs: ["-XX:+UseG1GC", "-XX:+UnlockExperimentalVMOptions"],
+  },
+  console: { showOnLaunch: false, showOnError: true, autoClose: false, maxLines: 5000 },
+  network: { maxConcurrentDownloads: 8, requestTimeoutSecs: 30, retryLimit: 3 },
+  proxy: { kind: "none", host: null, port: null, username: null, passwordSecretKey: null, passToJvm: false },
+};
+
+let mockAccounts: Account_Serialize[] = [
+  {
+    id: "8667ba71b85a4004af54457a9734eed7",
+    kind: "msa",
+    username: "Daniel_BR",
+    active: true,
+    state: "online",
+    ownsMinecraft: true,
+    canPlayMinecraft: true,
+    skinPath: null,
+    skinVariant: "classic",
+    lastError: null,
+  },
+  {
+    id: "1c7d8a3f90b13b2f8d4e1190aa77bc12",
+    kind: "offline",
+    username: "OnyxDev_Local",
+    active: false,
+    state: "offline",
+    ownsMinecraft: false,
+    canPlayMinecraft: true,
+    skinPath: null,
+    skinVariant: "slim",
+    lastError: null,
+  },
+];
+
+let mockGroups: InstanceGroup[] = [
+  { id: "grp_fav", name: "Favoritos", collapsed: false, order: 0 },
+  { id: "grp_modpacks", name: "Modpacks", collapsed: false, order: 1 },
+  { id: "grp_labs", name: "Testes", collapsed: false, order: 2 },
+];
+
+let mockInstances: (InstanceManifest_Serialize & { runState: InstanceRunState })[] = [
+  {
+    schemaVersion: 1,
+    id: "01JONYX001SURVIVAL1214",
+    name: "Survival SMP 1.21",
+    iconKey: "crystal",
+    notes: "Servidor survival principal com Sodium, Iris e otimizacoes de performance.",
+    groupId: "grp_fav",
+    minecraftVersion: "1.21.4",
+    loader: "fabric",
+    loaderVersion: "0.16.10",
+    components: [
+      { uid: "net.minecraft", version: "1.21.4", dependencyOnly: false, disabled: false },
+      { uid: "net.fabricmc.fabric-loader", version: "0.16.10", dependencyOnly: false, disabled: false },
+    ],
+    overrides: {
+      memory: null,
+      window: null,
+      javaPath: null,
+      ignoreJavaCompatibility: null,
+      jvmArgs: null,
+      env: null,
+      preLaunchCommand: null,
+      postExitCommand: null,
+      accountId: null,
+    },
+    createdAtUtc: new Date(Date.now() - 86400 * 1000 * 42).toISOString(),
+    lastLaunchedAtUtc: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
+    totalPlaytimeSecs: 512280,
+    runState: "idle",
+  },
+  {
+    schemaVersion: 1,
+    id: "01JONYX002CREATEASTRAL",
+    name: "Create: Astral Forge",
+    iconKey: "gear",
+    notes: "Automacao com Create + NeoForge e 6 GB de heap dedicados.",
+    groupId: "grp_modpacks",
+    minecraftVersion: "1.21.1",
+    loader: "neoForge",
+    loaderVersion: "21.1.92",
+    components: [
+      { uid: "net.minecraft", version: "1.21.1", dependencyOnly: false, disabled: false },
+      { uid: "net.neoforged", version: "21.1.92", dependencyOnly: false, disabled: false },
+    ],
+    overrides: {
+      memory: { minMb: 2048, maxMb: 6144 },
+      window: null,
+      javaPath: null,
+      ignoreJavaCompatibility: null,
+      jvmArgs: ["-XX:+UseZGC"],
+      env: null,
+      preLaunchCommand: null,
+      postExitCommand: null,
+      accountId: null,
+    },
+    createdAtUtc: new Date(Date.now() - 86400 * 1000 * 24).toISOString(),
+    lastLaunchedAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
+    totalPlaytimeSecs: 320640,
+    runState: "idle",
+  },
+  {
+    schemaVersion: 1,
+    id: "01JONYX003PVPCLASSIC89",
+    name: "PvP Classic Arena",
+    iconKey: "sword",
+    notes: "Instancia leve 1.8.9 com Java 8 dedicado.",
+    groupId: "grp_fav",
+    minecraftVersion: "1.8.9",
+    loader: "vanilla",
+    loaderVersion: null,
+    components: [{ uid: "net.minecraft", version: "1.8.9", dependencyOnly: false, disabled: false }],
+    overrides: {
+      memory: { minMb: 512, maxMb: 2048 },
+      window: null,
+      javaPath: "C:\\Program Files\\Eclipse Adoptium\\jre-8.0.432\\bin\\javaw.exe",
+      ignoreJavaCompatibility: null,
+      jvmArgs: null,
+      env: null,
+      preLaunchCommand: null,
+      postExitCommand: null,
+      accountId: null,
+    },
+    createdAtUtc: new Date(Date.now() - 86400 * 1000 * 120).toISOString(),
+    lastLaunchedAtUtc: new Date(Date.now() - 86400 * 1000 * 1).toISOString(),
+    totalPlaytimeSecs: 1118700,
+    runState: "idle",
+  },
+  {
+    schemaVersion: 1,
+    id: "01JONYX004REDSTONELAB",
+    name: "Snapshot Redstone Lab",
+    iconKey: "spark",
+    notes: "Laboratorio de snapshots experimentais.",
+    groupId: "grp_labs",
+    minecraftVersion: "25w08a",
+    loader: "quilt",
+    loaderVersion: "0.27.1",
+    components: [{ uid: "net.minecraft", version: "25w08a", dependencyOnly: false, disabled: false }],
+    overrides: {
+      memory: null,
+      window: null,
+      javaPath: null,
+      ignoreJavaCompatibility: null,
+      jvmArgs: null,
+      env: null,
+      preLaunchCommand: null,
+      postExitCommand: null,
+      accountId: null,
+    },
+    createdAtUtc: new Date(Date.now() - 86400 * 1000 * 6).toISOString(),
+    lastLaunchedAtUtc: new Date(Date.now() - 86400 * 1000 * 4).toISOString(),
+    totalPlaytimeSecs: 41520,
+    runState: "crashed",
+  },
+];
+
+let mockJavas: JavaInstallation[] = [
+  {
+    path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5\\bin\\javaw.exe",
+    version: "21.0.5+11-LTS",
+    major: 21,
+    vendor: "Eclipse Temurin",
+    arch: "x64",
+    source: "managed",
+    isValid: true,
+  },
+  {
+    path: "C:\\Program Files\\Eclipse Adoptium\\jdk-17.0.13\\bin\\javaw.exe",
+    version: "17.0.13+11-LTS",
+    major: 17,
+    vendor: "Eclipse Temurin",
+    arch: "x64",
+    source: "registry",
+    isValid: true,
+  },
+  {
+    path: "C:\\Program Files\\Eclipse Adoptium\\jre-8.0.432\\bin\\javaw.exe",
+    version: "1.8.0_432",
+    major: 8,
+    vendor: "Eclipse Temurin",
+    arch: "x64",
+    source: "managed",
+    isValid: true,
+  },
+];
+
+const mockInstalledMods: Record<string, InstalledMod_Serialize[]> = {
+  "01JONYX001SURVIVAL1214": [
+    {
+      id: "mod_1",
+      instanceId: "01JONYX001SURVIVAL1214",
+      projectId: "AANobbMI",
+      versionId: "v_sodium_065",
+      name: "Sodium",
+      version: "0.6.5+mc1.21.4",
+      fileName: "sodium-fabric-0.6.5+mc1.21.4.jar",
+      sha512: "9f82ab10c2391...",
+      enabled: true,
+      installedAtUtc: new Date(Date.now() - 86400 * 1000 * 10).toISOString(),
+    },
+    {
+      id: "mod_2",
+      instanceId: "01JONYX001SURVIVAL1214",
+      projectId: "YL57xq9U",
+      versionId: "v_iris_184",
+      name: "Iris Shaders",
+      version: "1.8.4+mc1.21.4",
+      fileName: "iris-fabric-1.8.4+mc1.21.4.jar",
+      sha512: "3d72fa11e4092...",
+      enabled: true,
+      installedAtUtc: new Date(Date.now() - 86400 * 1000 * 9).toISOString(),
+    },
+    {
+      id: "mod_3",
+      instanceId: "01JONYX001SURVIVAL1214",
+      projectId: "gvQqBUqZ",
+      versionId: "v_lithium_0147",
+      name: "Lithium",
+      version: "0.14.7+mc1.21.4",
+      fileName: "lithium-fabric-0.14.7+mc1.21.4.jar",
+      sha512: "7c11bc99a8124...",
+      enabled: true,
+      installedAtUtc: new Date(Date.now() - 86400 * 1000 * 7).toISOString(),
+    },
+    {
+      id: "mod_4",
+      instanceId: "01JONYX001SURVIVAL1214",
+      projectId: "mOgUt4GM",
+      versionId: "v_modmenu_130",
+      name: "Mod Menu",
+      version: "13.0.0",
+      fileName: "modmenu-13.0.0.jar",
+      sha512: "4a90de51b7710...",
+      enabled: false,
+      installedAtUtc: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+    },
+  ],
+};
+
+const mockLogsByInstance: Record<string, LogEntry_Serialize[]> = {
+  "01JONYX004REDSTONELAB": [
+    {
+      seq: 1,
+      timestampUtc: new Date(Date.now() - 60000).toISOString(),
+      level: "launcher",
+      thread: "onyx-core",
+      logger: "launch",
+      message: "Preparing launch pipeline for Snapshot Redstone Lab (25w08a / Quilt 0.27.1)",
+    },
+    {
+      seq: 2,
+      timestampUtc: new Date(Date.now() - 58000).toISOString(),
+      level: "info",
+      thread: "main",
+      logger: "QuiltLoader",
+      message: "Loading 12 mods on Java 21.0.5 x64 (-Xms1024M -Xmx4096M)",
+    },
+    {
+      seq: 3,
+      timestampUtc: new Date(Date.now() - 56000).toISOString(),
+      level: "warn",
+      thread: "Render thread",
+      logger: "Mixin",
+      message: "Experimental snapshot mapping mismatch detected in chunk renderer",
+    },
+    {
+      seq: 4,
+      timestampUtc: new Date(Date.now() - 55000).toISOString(),
+      level: "fatal",
+      thread: "Render thread",
+      logger: "Minecraft",
+      message: "Uncaught exception: java.lang.NoSuchMethodError in Quilt snapshot hook (exit code -1)",
+    },
+  ],
+};
+
+const mockCatalog = [
+  {
+    projectId: "AANobbMI",
+    slug: "sodium",
+    title: "Sodium",
+    description: "Modern rendering engine and client-side optimization mod for Minecraft.",
+    iconUrl: null,
+    author: "jellysquid3",
+    downloads: 42800000,
+    categories: ["optimization", "performance"],
+  },
+  {
+    projectId: "YL57xq9U",
+    slug: "iris",
+    title: "Iris Shaders",
+    description: "A modern shaders mod for Minecraft intended to be compatible with existing OptiFine shader packs.",
+    iconUrl: null,
+    author: "coderbot",
+    downloads: 28100000,
+    categories: ["graphics", "shaders"],
+  },
+  {
+    projectId: "gvQqBUqZ",
+    slug: "lithium",
+    title: "Lithium",
+    description: "No-compromises game logic and server optimization mod that improves tick time without altering vanilla mechanics.",
+    iconUrl: null,
+    author: "jellysquid3",
+    downloads: 31400000,
+    categories: ["optimization", "server"],
+  },
+  {
+    projectId: "P7dR8mSH",
+    slug: "fabric-api",
+    title: "Fabric API",
+    description: "Lightweight and modular API providing common hooks and intercompatibility measures utilized by Fabric mods.",
+    iconUrl: null,
+    author: "modmuss50",
+    downloads: 89400000,
+    categories: ["library"],
+  },
+  {
+    projectId: "uCdwusMi",
+    slug: "distant-horizons",
+    title: "Distant Horizons",
+    description: "Level-of-detail rendering system that lets you see further without destroying frame rates.",
+    iconUrl: null,
+    author: "James_Seibel",
+    downloads: 9600000,
+    categories: ["worldgen", "graphics"],
+  },
+  {
+    projectId: "LNytGWDc",
+    slug: "create",
+    title: "Create",
+    description: "Aesthetic kinetic machinery, contraptions, trains, and industrial automation.",
+    iconUrl: null,
+    author: "simibubi",
+    downloads: 36200000,
+    categories: ["technology", "decoration"],
+  },
+];
+
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function toSummary(inst: InstanceManifest_Serialize & { runState: InstanceRunState }): InstanceSummary_Serialize {
+  return {
+    id: inst.id,
+    name: inst.name,
+    iconKey: inst.iconKey,
+    groupId: inst.groupId,
+    minecraftVersion: inst.minecraftVersion,
+    loader: inst.loader,
+    loaderVersion: inst.loaderVersion,
+    lastLaunchedAtUtc: inst.lastLaunchedAtUtc,
+    totalPlaytimeSecs: inst.totalPlaytimeSecs,
+    runState: inst.runState,
+  };
+}
+
+export const api = {
+  async getAppInfo(): Promise<AppInfo> {
+    if (isTauriRuntime()) return commands.getAppInfo();
+    return { name: "Onyx Launcher", coreVersion: "0.1.0-preview" };
+  },
+
+  async settingsGet(): Promise<GlobalSettings_Serialize> {
+    if (isTauriRuntime()) return commands.settingsGet();
+    return structuredClone(mockSettings);
+  },
+
+  async settingsUpdate(settings: GlobalSettings_Deserialize): Promise<GlobalSettings_Serialize> {
+    if (isTauriRuntime()) return commands.settingsUpdate(settings);
+    mockSettings = {
+      ...settings,
+      java: { ...settings.java, defaultPath: settings.java.defaultPath ?? null },
+      proxy: {
+        kind: settings.proxy.kind,
+        host: settings.proxy.host ?? null,
+        port: settings.proxy.port ?? null,
+        username: settings.proxy.username ?? null,
+        passwordSecretKey: settings.proxy.passwordSecretKey ?? null,
+        passToJvm: settings.proxy.passToJvm,
+      },
+    };
+    return structuredClone(mockSettings);
+  },
+
+  async authListAccounts(): Promise<Account_Serialize[]> {
+    if (isTauriRuntime()) return commands.authListAccounts();
+    return structuredClone(mockAccounts);
+  },
+
+  async authSetActiveAccount(accountId: string): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.authSetActiveAccount(accountId);
+    let target: Account_Serialize | undefined;
+    mockAccounts = mockAccounts.map((acc) => {
+      const active = acc.id === accountId;
+      const updated = { ...acc, active };
+      if (active) target = updated;
+      return updated;
+    });
+    if (!target) throw { code: "NOT_FOUND", details: { entity: "Account", id: accountId } };
+    return structuredClone(target);
+  },
+
+  async authRemoveAccount(accountId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.authRemoveAccount(accountId);
+      return;
+    }
+    mockAccounts = mockAccounts.filter((a) => a.id !== accountId);
+    if (mockAccounts.length > 0 && !mockAccounts.some((a) => a.active)) {
+      mockAccounts[0].active = true;
+    }
+  },
+
+  async authAddOfflineAccount(username: string): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.authAddOfflineAccount(username);
+    const trimmed = username.trim();
+    if (trimmed.length < 3 || trimmed.length > 16 || !/^[a-zA-Z0-9_]+$/.test(trimmed)) {
+      throw {
+        code: "VALIDATION",
+        details: { field: "username", message: "Use 3 a 16 caracteres (letras, numeros e underline)." },
+      };
+    }
+    const created: Account_Serialize = {
+      id: `off_${Date.now().toString(16)}`,
+      kind: "offline",
+      username: trimmed,
+      active: mockAccounts.length === 0,
+      state: "offline",
+      ownsMinecraft: false,
+      canPlayMinecraft: true,
+      skinPath: null,
+      skinVariant: "classic",
+      lastError: null,
+    };
+    mockAccounts = [...mockAccounts, created];
+    return structuredClone(created);
+  },
+
+  async authLoginMsaLoopback(taskId: string): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.authLoginMsaLoopback(taskId);
+    await delay(900);
+    if (cancelledTasks.has(taskId)) throw { code: "CANCELLED" };
+    throw {
+      code: "AUTH",
+      details: {
+        kind: { type: "offlineFallback" },
+        message: "Login OAuth loopback requer o runtime desktop Tauri (execute via bun run tauri dev).",
+      },
+    };
+  },
+
+  async authLoginMsaDeviceCode(
+    taskId: string,
+    onCode: (challenge: DeviceCodeChallenge) => void,
+  ): Promise<Account_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<DeviceCodeChallenge>();
+      ch.onmessage = onCode;
+      return commands.authLoginMsaDeviceCode(taskId, ch);
+    }
+    onCode({
+      userCode: "ONYX-4829",
+      verificationUri: "https://microsoft.com/link",
+      expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+      intervalSecs: 5,
+    });
+    await delay(1400);
+    if (cancelledTasks.has(taskId)) throw { code: "CANCELLED" };
+    throw {
+      code: "AUTH",
+      details: {
+        kind: { type: "deviceCodeExpired" },
+        message: "Preview web: execute no aplicativo Tauri para autenticar com a Microsoft.",
+      },
+    };
+  },
+
+  async authRefreshAccount(accountId: string): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.authRefreshAccount(accountId);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "Account", id: accountId } };
+    await delay(300);
+    return structuredClone(acc);
+  },
+
+  async metaListMinecraftVersions(includeSnapshots: boolean): Promise<MinecraftVersionSummary[]> {
+    if (isTauriRuntime()) return commands.metaListMinecraftVersions(includeSnapshots);
+    const base: MinecraftVersionSummary[] = [
+      { id: "1.21.4", releaseType: "release", releaseTimeUtc: "2024-12-03T12:00:00Z", recommended: true },
+      { id: "1.21.1", releaseType: "release", releaseTimeUtc: "2024-08-08T12:00:00Z", recommended: false },
+      { id: "1.20.4", releaseType: "release", releaseTimeUtc: "2023-12-07T12:00:00Z", recommended: false },
+      { id: "1.20.1", releaseType: "release", releaseTimeUtc: "2023-06-12T12:00:00Z", recommended: false },
+      { id: "1.19.4", releaseType: "release", releaseTimeUtc: "2023-03-14T12:00:00Z", recommended: false },
+      { id: "1.16.5", releaseType: "release", releaseTimeUtc: "2021-01-15T12:00:00Z", recommended: false },
+      { id: "1.12.2", releaseType: "release", releaseTimeUtc: "2017-09-18T12:00:00Z", recommended: false },
+      { id: "1.8.9", releaseType: "release", releaseTimeUtc: "2015-12-09T12:00:00Z", recommended: false },
+    ];
+    if (includeSnapshots) {
+      base.unshift({ id: "25w08a", releaseType: "snapshot", releaseTimeUtc: "2025-02-19T12:00:00Z", recommended: false });
+    }
+    return base;
+  },
+
+  async metaListLoaderVersions(loader: LoaderKind, minecraftVersion: string): Promise<LoaderVersionSummary[]> {
+    if (isTauriRuntime()) return commands.metaListLoaderVersions(loader, minecraftVersion);
+    if (loader === "vanilla") return [];
+    if (loader === "fabric") {
+      return [
+        { loader, version: "0.16.10", stable: true, recommended: true },
+        { loader, version: "0.16.9", stable: true, recommended: false },
+      ];
+    }
+    if (loader === "neoForge") {
+      return [
+        { loader, version: "21.1.92", stable: true, recommended: true },
+        { loader, version: "21.1.85", stable: true, recommended: false },
+      ];
+    }
+    if (loader === "quilt") {
+      return [{ loader, version: "0.27.1", stable: true, recommended: true }];
+    }
+    return [{ loader, version: `${minecraftVersion}-47.3.0`, stable: true, recommended: true }];
+  },
+
+  async javaDetectAll(): Promise<JavaInstallation[]> {
+    if (isTauriRuntime()) return commands.javaDetectAll();
+    await delay(200);
+    return structuredClone(mockJavas);
+  },
+
+  async javaValidatePath(path: string): Promise<JavaInstallation> {
+    if (isTauriRuntime()) return commands.javaValidatePath(path);
+    const trimmed = path.trim();
+    if (!trimmed.toLowerCase().endsWith("java.exe") && !trimmed.toLowerCase().endsWith("javaw.exe")) {
+      throw {
+        code: "JAVA",
+        details: { kind: { type: "invalidBinary" }, message: "Informe o caminho completo para java.exe ou javaw.exe." },
+      };
+    }
+    const added: JavaInstallation = {
+      path: trimmed,
+      version: "21.0.6",
+      major: 21,
+      vendor: "Custom Runtime",
+      arch: "x64",
+      source: "custom",
+      isValid: true,
+    };
+    mockJavas = [added, ...mockJavas.filter((j) => j.path !== trimmed)];
+    return added;
+  },
+
+  async javaInstallRuntime(
+    major: number,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<JavaInstallation> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (ev) => onProgress({ ...ev, bytesPerSec: ev.bytesPerSec ?? null });
+      return commands.javaInstallRuntime(major, taskId, ch);
+    }
+    for (let p = 20; p <= 100; p += 20) {
+      if (cancelledTasks.has(taskId)) throw { code: "CANCELLED" };
+      onProgress({
+        taskId,
+        kind: "java_install",
+        step: p < 80 ? "downloading" : "extracting",
+        current: p,
+        total: 100,
+        bytesPerSec: 18_400_000,
+        message: p < 80 ? `Baixando Eclipse Temurin ${major}...` : `Extraindo runtime Java ${major}...`,
+        state: p === 100 ? "succeeded" : "running",
+      });
+      await delay(220);
+    }
+    const inst: JavaInstallation = {
+      path: `C:\\Users\\Onyx\\AppData\\Roaming\\OnyxLauncher\\java\\temurin-${major}\\bin\\javaw.exe`,
+      version: `${major}.0.6+7-LTS`,
+      major,
+      vendor: "Eclipse Temurin",
+      arch: "x64",
+      source: "managed",
+      isValid: true,
+    };
+    mockJavas = [inst, ...mockJavas.filter((j) => j.path !== inst.path)];
+    return inst;
+  },
+
+  async instanceList(): Promise<InstanceSummary_Serialize[]> {
+    if (isTauriRuntime()) return commands.instanceList();
+    return mockInstances.map(toSummary);
+  },
+
+  async instanceGet(id: string): Promise<InstanceManifest_Serialize> {
+    if (isTauriRuntime()) return commands.instanceGet(id);
+    const found = mockInstances.find((i) => i.id === id);
+    if (!found) throw { code: "NOT_FOUND", details: { entity: "Instance", id } };
+    const { runState: _r, ...manifest } = found;
+    return structuredClone(manifest);
+  },
+
+  async instanceCreate(input: CreateInstanceInput_Deserialize): Promise<InstanceManifest_Serialize> {
+    if (isTauriRuntime()) return commands.instanceCreate(input);
+    const name = input.name.trim();
+    if (!name) {
+      throw { code: "VALIDATION", details: { field: "name", message: "Informe um nome para a instancia." } };
+    }
+    const created: InstanceManifest_Serialize & { runState: InstanceRunState } = {
+      schemaVersion: 1,
+      id: `01JONYX${Date.now().toString(36).toUpperCase()}`,
+      name,
+      iconKey: input.iconKey ?? "crystal",
+      notes: input.notes ?? "",
+      groupId: input.groupId ?? null,
+      minecraftVersion: input.minecraftVersion,
+      loader: input.loader,
+      loaderVersion: input.loaderVersion ?? null,
+      components: [{ uid: "net.minecraft", version: input.minecraftVersion, dependencyOnly: false, disabled: false }],
+      overrides: {
+        memory: null,
+        window: null,
+        javaPath: null,
+        ignoreJavaCompatibility: null,
+        jvmArgs: null,
+        env: null,
+        preLaunchCommand: null,
+        postExitCommand: null,
+        accountId: null,
+      },
+      createdAtUtc: new Date().toISOString(),
+      lastLaunchedAtUtc: null,
+      totalPlaytimeSecs: 0,
+      runState: "idle",
+    };
+    mockInstances = [created, ...mockInstances];
+    const { runState: _r, ...manifest } = created;
+    return structuredClone(manifest);
+  },
+
+  async instanceUpdate(id: string, patch: UpdateInstanceInput_Deserialize): Promise<InstanceManifest_Serialize> {
+    if (isTauriRuntime()) return commands.instanceUpdate(id, patch);
+    const idx = mockInstances.findIndex((i) => i.id === id);
+    if (idx === -1) throw { code: "NOT_FOUND", details: { entity: "Instance", id } };
+    const cur = mockInstances[idx];
+    const nextOverrides = patch.overrides
+      ? {
+          memory: patch.overrides.memory ?? null,
+          window: patch.overrides.window ?? null,
+          javaPath: patch.overrides.javaPath ?? null,
+          ignoreJavaCompatibility: patch.overrides.ignoreJavaCompatibility ?? null,
+          jvmArgs: patch.overrides.jvmArgs ?? null,
+          env: patch.overrides.env ?? null,
+          preLaunchCommand: patch.overrides.preLaunchCommand ?? null,
+          postExitCommand: patch.overrides.postExitCommand ?? null,
+          accountId: patch.overrides.accountId ?? null,
+        }
+      : cur.overrides;
+
+    mockInstances[idx] = {
+      ...cur,
+      name: patch.name !== undefined && patch.name !== null ? patch.name : cur.name,
+      iconKey: patch.iconKey !== undefined && patch.iconKey !== null ? patch.iconKey : cur.iconKey,
+      notes: patch.notes !== undefined && patch.notes !== null ? patch.notes : cur.notes,
+      groupId: patch.groupId !== undefined ? patch.groupId : cur.groupId,
+      overrides: nextOverrides,
+    };
+    const { runState: _r, ...manifest } = mockInstances[idx];
+    return structuredClone(manifest);
+  },
+
+  async instanceDelete(id: string, moveToTrash: boolean): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.instanceDelete(id, moveToTrash);
+      return;
+    }
+    mockInstances = mockInstances.filter((i) => i.id !== id);
+  },
+
+  async instanceOpenFolder(id: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.instanceOpenFolder(id);
+      return;
+    }
+    await delay(120);
+  },
+
+  async groupList(): Promise<InstanceGroup[]> {
+    if (isTauriRuntime()) return commands.groupList();
+    return structuredClone(mockGroups);
+  },
+
+  async groupUpsert(group: InstanceGroup): Promise<InstanceGroup> {
+    if (isTauriRuntime()) return commands.groupUpsert(group);
+    const idx = mockGroups.findIndex((g) => g.id === group.id);
+    if (idx >= 0) mockGroups[idx] = group;
+    else mockGroups = [...mockGroups, group];
+    return structuredClone(group);
+  },
+
+  async groupDelete(id: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.groupDelete(id);
+      return;
+    }
+    mockGroups = mockGroups.filter((g) => g.id !== id);
+    mockInstances = mockInstances.map((i) => (i.groupId === id ? { ...i, groupId: null } : i));
+  },
+
+  async launchInstance(
+    req: LaunchRequest_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+    onLogs: (batch: LogEntry_Serialize[]) => void,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      const progressCh = new Channel<TaskProgressEvent_Deserialize>();
+      progressCh.onmessage = (ev) => onProgress({ ...ev, bytesPerSec: ev.bytesPerSec ?? null });
+      const logsCh = new Channel<LogEntry_Deserialize[]>();
+      logsCh.onmessage = (batch) =>
+        onLogs(batch.map((l) => ({ ...l, thread: l.thread ?? null, logger: l.logger ?? null })));
+      await commands.launchInstance(req, taskId, progressCh, logsCh);
+      return;
+    }
+
+    const inst = mockInstances.find((i) => i.id === req.instanceId);
+    if (!inst) throw { code: "NOT_FOUND", details: { entity: "Instance", id: req.instanceId } };
+
+    inst.runState = "preparing";
+    emitMockState({ instanceId: inst.id, state: "preparing", crash: null });
+
+    const steps = [
+      { step: "resolve_java", current: 25, msg: "Validando runtime Java..." },
+      { step: "verify_assets", current: 60, msg: "Verificando bibliotecas e assets..." },
+      { step: "extract_natives", current: 90, msg: "Extraindo nativos isolados..." },
+    ];
+
+    for (const s of steps) {
+      if (cancelledTasks.has(taskId)) {
+        inst.runState = "idle";
+        emitMockState({ instanceId: inst.id, state: "idle", crash: null });
+        throw { code: "CANCELLED" };
+      }
+      onProgress({
+        taskId,
+        kind: "launch",
+        step: s.step,
+        current: s.current,
+        total: 100,
+        bytesPerSec: 14_200_000,
+        message: s.msg,
+        state: "running",
+      });
+      await delay(320);
+    }
+
+    inst.runState = "running";
+    inst.lastLaunchedAtUtc = new Date().toISOString();
+    onProgress({
+      taskId,
+      kind: "launch",
+      step: "running",
+      current: 100,
+      total: 100,
+      bytesPerSec: null,
+      message: "Instancia em execucao",
+      state: "succeeded",
+    });
+    emitMockState({ instanceId: inst.id, state: "running", crash: null });
+
+    const initialLogs: LogEntry_Serialize[] = [
+      {
+        seq: Date.now(),
+        timestampUtc: new Date().toISOString(),
+        level: "launcher",
+        thread: "onyx-core",
+        logger: "launch",
+        message: `Starting ${inst.name} (MC ${inst.minecraftVersion} / ${inst.loader}) in ${req.mode} mode`,
+      },
+      {
+        seq: Date.now() + 1,
+        timestampUtc: new Date().toISOString(),
+        level: "info",
+        thread: "Render thread",
+        logger: "Minecraft",
+        message: `Setting user: ${mockAccounts.find((a) => a.active)?.username ?? "Player"} (token redacted)`,
+      },
+      {
+        seq: Date.now() + 2,
+        timestampUtc: new Date().toISOString(),
+        level: "info",
+        thread: "Render thread",
+        logger: "RenderSystem",
+        message: "OpenGL initialized successfully on LWJGL 3.3.3",
+      },
+    ];
+    mockLogsByInstance[inst.id] = [...(mockLogsByInstance[inst.id] ?? []), ...initialLogs];
+    onLogs(initialLogs);
+
+    const timer = window.setInterval(() => {
+      if (inst.runState !== "running") {
+        window.clearInterval(timer);
+        runningTimers.delete(inst.id);
+        return;
+      }
+      const line: LogEntry_Serialize = {
+        seq: Date.now(),
+        timestampUtc: new Date().toISOString(),
+        level: "info",
+        thread: "Server thread",
+        logger: "IntegratedServer",
+        message: "Chunk cache steady (TPS 20.0, heap usage nominal)",
+      };
+      mockLogsByInstance[inst.id] = [...(mockLogsByInstance[inst.id] ?? []), line];
+      onLogs([line]);
+    }, 6500);
+    runningTimers.set(inst.id, timer);
+  },
+
+  async launchKillInstance(instanceId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.launchKillInstance(instanceId);
+      return;
+    }
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    if (!inst) return;
+    const timer = runningTimers.get(instanceId);
+    if (timer) {
+      window.clearInterval(timer);
+      runningTimers.delete(instanceId);
+    }
+    inst.runState = "stopping";
+    emitMockState({ instanceId, state: "stopping", crash: null });
+    await delay(240);
+    inst.runState = "idle";
+    emitMockState({ instanceId, state: "idle", crash: null });
+  },
+
+  async launchGetRecentLogs(instanceId: string, limit: number): Promise<LogEntry_Serialize[]> {
+    if (isTauriRuntime()) return commands.launchGetRecentLogs(instanceId, limit);
+    return (mockLogsByInstance[instanceId] ?? []).slice(-limit);
+  },
+
+  async launchExportAnonymizedLog(instanceId: string): Promise<string> {
+    if (isTauriRuntime()) return commands.launchExportAnonymizedLog(instanceId);
+    const lines = mockLogsByInstance[instanceId] ?? [];
+    return lines.map((l) => `[${l.timestampUtc}] [${l.level.toUpperCase()}] ${l.message}`).join("\n");
+  },
+
+  async taskCancel(taskId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.taskCancel(taskId);
+      return;
+    }
+    cancelledTasks.add(taskId);
+  },
+
+  async contentSearchMods(query: ModSearchQuery): Promise<ModSearchResponse_Serialize> {
+    if (isTauriRuntime()) return commands.contentSearchMods(query);
+    await delay(180);
+    const q = query.query.trim().toLowerCase();
+    let hits = mockCatalog.filter(
+      (m) =>
+        !q ||
+        m.title.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        m.categories.some((c) => c.includes(q)),
+    );
+    if (query.sort === "downloads") {
+      hits = [...hits].sort((a, b) => (b.downloads ?? 0) - (a.downloads ?? 0));
+    }
+    return { hits, totalHits: hits.length, offset: query.offset, limit: query.limit };
+  },
+
+  async contentListModVersions(
+    projectId: string,
+    minecraftVersion: string,
+    loader: LoaderKind,
+  ): Promise<ModVersionSummary[]> {
+    if (isTauriRuntime()) return commands.contentListModVersions(projectId, minecraftVersion, loader);
+    const proj = mockCatalog.find((p) => p.projectId === projectId);
+    const slug = proj?.slug ?? projectId;
+    return [
+      {
+        versionId: `ver_${slug}_latest`,
+        projectId,
+        versionNumber: `1.4.2+mc${minecraftVersion}`,
+        name: `${proj?.title ?? slug} 1.4.2 (${loader})`,
+        releaseType: "release",
+        datePublishedUtc: new Date(Date.now() - 86400 * 1000 * 5).toISOString(),
+        fileName: `${slug}-${loader}-1.4.2+mc${minecraftVersion}.jar`,
+        fileSize: 1_840_220,
+        sha512: "e3b0c44298fc1c149afbf4c8996fb924",
+      },
+      {
+        versionId: `ver_${slug}_beta`,
+        projectId,
+        versionNumber: `1.5.0-beta.1+mc${minecraftVersion}`,
+        name: `${proj?.title ?? slug} 1.5.0 Beta (${loader})`,
+        releaseType: "beta",
+        datePublishedUtc: new Date(Date.now() - 86400 * 1000 * 1).toISOString(),
+        fileName: `${slug}-${loader}-1.5.0-beta.1+mc${minecraftVersion}.jar`,
+        fileSize: 1_912_480,
+        sha512: "a1f9c44298fc1c149afbf4c8996fb102",
+      },
+    ];
+  },
+
+  async contentInstallMod(
+    instanceId: string,
+    versionId: string,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<InstalledMod_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (ev) => onProgress({ ...ev, bytesPerSec: ev.bytesPerSec ?? null });
+      return commands.contentInstallMod(instanceId, versionId, taskId, ch);
+    }
+    for (const p of [35, 75, 100]) {
+      onProgress({
+        taskId,
+        kind: "mod_install",
+        step: p < 100 ? "downloading" : "verifying_sha512",
+        current: p,
+        total: 100,
+        bytesPerSec: 12_500_000,
+        message: p < 100 ? "Baixando arquivo do Modrinth..." : "Validando SHA-512...",
+        state: p === 100 ? "succeeded" : "running",
+      });
+      await delay(180);
+    }
+    const slug = versionId.split("_")[1] ?? "mod";
+    const proj = mockCatalog.find((p) => p.slug === slug);
+    const installed: InstalledMod_Serialize = {
+      id: `mod_${Date.now().toString(36)}`,
+      instanceId,
+      projectId: proj?.projectId ?? null,
+      versionId,
+      name: proj?.title ?? slug,
+      version: "1.4.2",
+      fileName: `${slug}-1.4.2.jar`,
+      sha512: "e3b0c44298fc1c149afbf4c8996fb924",
+      enabled: true,
+      installedAtUtc: new Date().toISOString(),
+    };
+    mockInstalledMods[instanceId] = [installed, ...(mockInstalledMods[instanceId] ?? [])];
+    return installed;
+  },
+
+  async contentListInstalledMods(instanceId: string): Promise<InstalledMod_Serialize[]> {
+    if (isTauriRuntime()) return commands.contentListInstalledMods(instanceId);
+    return structuredClone(mockInstalledMods[instanceId] ?? []);
+  },
+
+  async contentToggleMod(
+    instanceId: string,
+    contentId: string,
+    enabled: boolean,
+  ): Promise<InstalledMod_Serialize> {
+    if (isTauriRuntime()) return commands.contentToggleMod(instanceId, contentId, enabled);
+    const list = mockInstalledMods[instanceId] ?? [];
+    const target = list.find((m) => m.id === contentId);
+    if (!target) throw { code: "NOT_FOUND", details: { entity: "InstalledMod", id: contentId } };
+    target.enabled = enabled;
+    return structuredClone(target);
+  },
+
+  async contentRemoveMod(instanceId: string, contentId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.contentRemoveMod(instanceId, contentId);
+      return;
+    }
+    mockInstalledMods[instanceId] = (mockInstalledMods[instanceId] ?? []).filter((m) => m.id !== contentId);
+  },
+
+  async listenInstanceStateChanged(handler: (ev: InstanceStateChangedEvent) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<InstanceStateChangedEvent>("instance:state-changed", (event) => {
+        handler(event.payload);
+      });
+    }
+    mockListeners.add(handler);
+    return () => {
+      mockListeners.delete(handler);
+    };
+  },
+};
