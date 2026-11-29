@@ -4,11 +4,14 @@ import {
   commands,
   type Account_Serialize,
   type AppInfo,
+  type ContentInstallTarget_Deserialize,
+  type ContentQueueItem_Serialize,
   type CreateInstanceInput_Deserialize,
   type DeviceCodeChallenge,
   type DownloadedUpdate,
   type GlobalSettings_Deserialize,
   type GlobalSettings_Serialize,
+  type InstallModResult_Serialize,
   type InstalledMod_Serialize,
   type InstanceGroup,
   type InstanceManifest_Serialize,
@@ -21,15 +24,22 @@ import {
   type LogEntry_Deserialize,
   type LogEntry_Serialize,
   type MinecraftVersionSummary,
-  type ModSearchQuery,
+  type ModCategory,
+  type ModProjectDetail_Serialize,
+  type ModSearchQuery_Deserialize,
   type ModSearchResponse_Serialize,
-  type ModVersionSummary,
+  type ModVersionSummary_Serialize,
+  type ReleaseChannel,
   type TaskProgressEvent_Deserialize,
   type TaskProgressEvent_Serialize,
   type UpdateCheckResult_Serialize,
   type UpdateInstanceInput_Deserialize,
   type UpdateReleaseInfo_Deserialize,
 } from "./bindings";
+
+export interface ContentQueueUpdatedEvent {
+  items: ContentQueueItem_Serialize[];
+}
 
 export interface CrashReportSummary {
   exitCode: number | null;
@@ -49,12 +59,20 @@ export function isTauriRuntime(): boolean {
 
 /* ---------- Browser Preview Mock Store (never used inside Tauri desktop) ---------- */
 type StateListener = (payload: InstanceStateChangedEvent) => void;
+type QueueListener = (payload: ContentQueueUpdatedEvent) => void;
 const mockListeners = new Set<StateListener>();
+const mockQueueListeners = new Set<QueueListener>();
 const cancelledTasks = new Set<string>();
 const runningTimers = new Map<string, number>();
+let mockQueue: ContentQueueItem_Serialize[] = [];
 
 function emitMockState(payload: InstanceStateChangedEvent) {
   mockListeners.forEach((fn) => fn(payload));
+}
+
+function emitMockQueue() {
+  const snapshot = structuredClone(mockQueue);
+  mockQueueListeners.forEach((fn) => fn({ items: snapshot }));
 }
 
 let mockSettings: GlobalSettings_Serialize = {
@@ -945,31 +963,113 @@ export const api = {
     cancelledTasks.add(taskId);
   },
 
-  async contentSearchMods(query: ModSearchQuery): Promise<ModSearchResponse_Serialize> {
+  async contentSearchMods(query: ModSearchQuery_Deserialize): Promise<ModSearchResponse_Serialize> {
     if (isTauriRuntime()) return commands.contentSearchMods(query);
-    await delay(180);
+    await delay(140);
     const q = query.query.trim().toLowerCase();
-    let hits = mockCatalog.filter(
-      (m) =>
-        !q ||
-        m.title.toLowerCase().includes(q) ||
-        m.description.toLowerCase().includes(q) ||
-        m.categories.some((c) => c.includes(q)),
-    );
+    const cats = query.categories ?? [];
+    let hits = mockCatalog.filter((m) => {
+      if (
+        q &&
+        !m.title.toLowerCase().includes(q) &&
+        !m.description.toLowerCase().includes(q) &&
+        !m.categories.some((c) => c.includes(q))
+      ) {
+        return false;
+      }
+      if (cats.length > 0 && !cats.some((c) => m.categories.includes(c))) {
+        return false;
+      }
+      if (query.environment === "server" && (m.slug === "sodium" || m.slug === "iris")) {
+        return false;
+      }
+      if (query.environment === "client" && m.slug === "lithium") {
+        return false;
+      }
+      if (query.openSourceOnly && m.slug === "distant-horizons") {
+        return false;
+      }
+      return true;
+    });
     if (query.sort === "downloads") {
       hits = [...hits].sort((a, b) => (b.downloads ?? 0) - (a.downloads ?? 0));
+    } else if (query.sort === "newest") {
+      hits = [...hits].reverse();
     }
     return { hits, totalHits: hits.length, offset: query.offset, limit: query.limit };
+  },
+
+  async contentListCategories(): Promise<ModCategory[]> {
+    if (isTauriRuntime()) return commands.contentListCategories();
+    return [
+      { name: "optimization", iconSvg: "", header: "categories" },
+      { name: "graphics", iconSvg: "", header: "categories" },
+      { name: "shaders", iconSvg: "", header: "categories" },
+      { name: "technology", iconSvg: "", header: "categories" },
+      { name: "worldgen", iconSvg: "", header: "categories" },
+      { name: "library", iconSvg: "", header: "categories" },
+      { name: "decoration", iconSvg: "", header: "categories" },
+      { name: "server", iconSvg: "", header: "categories" },
+    ];
+  },
+
+  async contentGetProject(projectId: string): Promise<ModProjectDetail_Serialize> {
+    if (isTauriRuntime()) return commands.contentGetProject(projectId);
+    await delay(90);
+    const proj = mockCatalog.find((p) => p.projectId === projectId) ?? mockCatalog[0];
+    const isClientOnly = proj.slug === "sodium" || proj.slug === "iris";
+    return {
+      projectId: proj.projectId,
+      slug: proj.slug,
+      title: proj.title,
+      description: proj.description,
+      body: `## Sobre ${proj.title}\n\n${proj.description}\n\n### Principais recursos\n- **Alta performance** com sobrecarga minima de CPU e memoria.\n- **Compatibilidade verificada** com as versoes recentes do Minecraft e loaders modernos.\n- Instalacao automatica de dependencias \`required\` via Onyx Core.\n\n### Configuracao recomendada\n\`\`\`json\n{\n  "chunk_builder_threads": 4,\n  "always_defer_chunk_updates": true\n}\n\`\`\`\n\n> Dica: use as setas \`ArrowUp\` / \`ArrowDown\` para navegar pela lista e \`Enter\` para enfileirar o download em segundo plano.`,
+      iconUrl: proj.iconUrl,
+      categories: proj.categories,
+      clientSide: proj.slug === "lithium" ? "optional" : "required",
+      serverSide: isClientOnly ? "unsupported" : "required",
+      downloads: proj.downloads,
+      followers: Math.round((proj.downloads ?? 100000) / 140),
+      licenseId: proj.slug === "distant-horizons" ? "ARR" : "MIT",
+      licenseUrl: proj.slug === "distant-horizons" ? null : "https://opensource.org/licenses/MIT",
+      sourceUrl: `https://github.com/modrinth/${proj.slug}`,
+      issuesUrl: `https://github.com/modrinth/${proj.slug}/issues`,
+      wikiUrl: `https://wiki.modrinth.com/${proj.slug}`,
+      discordUrl: "https://discord.gg/modrinth",
+      publishedAtUtc: "2022-05-14T12:00:00Z",
+      updatedAtUtc: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+      gameVersions: ["1.21.4", "1.21.1", "1.20.4", "1.20.1"],
+      loaders: ["fabric", "neoforge", "quilt"],
+      gallery: [
+        {
+          url: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='100%25' height='100%25' fill='%2316161D'/><rect x='24' y='24' width='592' height='312' rx='14' fill='%231E1E27' stroke='%23343446'/><text x='50%25' y='48%25' fill='%23E0A958' font-family='sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>Preview Visual</text><text x='50%25' y='58%25' fill='%23A2A2B8' font-family='monospace' font-size='13' text-anchor='middle'>Modrinth Gallery Asset</text></svg>",
+          title: `${proj.title} em execucao`,
+          description: "Comparativo de renderizacao e taxa de quadros.",
+          featured: true,
+        },
+        {
+          url: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='100%25' height='100%25' fill='%23101015'/><rect x='24' y='24' width='592' height='312' rx='14' fill='%2316161D' stroke='%2323232F'/><text x='50%25' y='48%25' fill='%23F3F3F8' font-family='sans-serif' font-size='20' font-weight='bold' text-anchor='middle'>Painel de Opcoes</text><text x='50%25' y='58%25' fill='%236E6E85' font-family='monospace' font-size='13' text-anchor='middle'>Configuracoes integradas</text></svg>",
+          title: "Menu de configuracoes",
+          description: "Opcoes avancadas integradas ao jogo.",
+          featured: false,
+        },
+      ],
+      versionsCount: 42,
+    };
   },
 
   async contentListModVersions(
     projectId: string,
     minecraftVersion: string,
     loader: LoaderKind,
-  ): Promise<ModVersionSummary[]> {
+  ): Promise<ModVersionSummary_Serialize[]> {
     if (isTauriRuntime()) return commands.contentListModVersions(projectId, minecraftVersion, loader);
     const proj = mockCatalog.find((p) => p.projectId === projectId);
     const slug = proj?.slug ?? projectId;
+    const deps =
+      slug === "fabric-api"
+        ? []
+        : [{ projectId: "P7dR8mSH", versionId: null, dependencyType: "required" }];
     return [
       {
         versionId: `ver_${slug}_latest`,
@@ -981,6 +1081,7 @@ export const api = {
         fileName: `${slug}-${loader}-1.4.2+mc${minecraftVersion}.jar`,
         fileSize: 1_840_220,
         sha512: "e3b0c44298fc1c149afbf4c8996fb924",
+        dependencies: deps,
       },
       {
         versionId: `ver_${slug}_beta`,
@@ -992,8 +1093,143 @@ export const api = {
         fileName: `${slug}-${loader}-1.5.0-beta.1+mc${minecraftVersion}.jar`,
         fileSize: 1_912_480,
         sha512: "a1f9c44298fc1c149afbf4c8996fb102",
+        dependencies: deps,
       },
     ];
+  },
+
+  async contentInstallLatest(
+    instanceId: string,
+    projectId: string,
+    preferredChannel: ReleaseChannel | null,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<InstallModResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (ev) => onProgress({ ...ev, bytesPerSec: ev.bytesPerSec ?? null });
+      return commands.contentInstallLatest(instanceId, projectId, preferredChannel, taskId, ch);
+    }
+    const proj = mockCatalog.find((p) => p.projectId === projectId);
+    const primary = await api.contentInstallMod(
+      instanceId,
+      `ver_${proj?.slug ?? projectId}_latest`,
+      taskId,
+      onProgress,
+    );
+    return { primary, dependencies: [], skippedAlreadyInstalled: [] };
+  },
+
+  async contentEnqueueInstall(
+    instanceId: string,
+    title: string,
+    target: ContentInstallTarget_Deserialize,
+  ): Promise<ContentQueueItem_Serialize> {
+    if (isTauriRuntime()) return commands.contentEnqueueInstall(instanceId, title, target);
+    const projectId = target.projectId ?? null;
+    const versionId = target.kind === "exactVersion" ? target.versionId : null;
+    const existing = mockQueue.find(
+      (q) =>
+        q.instanceId === instanceId &&
+        (q.status === "queued" || q.status === "resolving" || q.status === "downloading") &&
+        ((projectId && q.projectId === projectId) || (versionId && q.versionId === versionId)),
+    );
+    if (existing) return structuredClone(existing);
+
+    const taskId = `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const item: ContentQueueItem_Serialize = {
+      taskId,
+      instanceId,
+      projectId,
+      versionId,
+      title,
+      status: "queued",
+      current: 0,
+      total: 100,
+      dependenciesCount: projectId === "P7dR8mSH" ? 0 : 1,
+      error: null,
+      updatedAtUtc: new Date().toISOString(),
+    };
+    mockQueue = [item, ...mockQueue];
+    emitMockQueue();
+
+    (async () => {
+      const update = (patch: Partial<ContentQueueItem_Serialize>) => {
+        mockQueue = mockQueue.map((q) =>
+          q.taskId === taskId ? { ...q, ...patch, updatedAtUtc: new Date().toISOString() } : q,
+        );
+        emitMockQueue();
+      };
+      await delay(220);
+      if (cancelledTasks.has(taskId)) {
+        update({ status: "cancelled" });
+        return;
+      }
+      update({ status: "resolving", current: 15 });
+      await delay(260);
+      if (cancelledTasks.has(taskId)) {
+        update({ status: "cancelled" });
+        return;
+      }
+      update({ status: "downloading", current: 55 });
+      await delay(320);
+      if (cancelledTasks.has(taskId)) {
+        update({ status: "cancelled" });
+        return;
+      }
+      const proj = mockCatalog.find((p) => p.projectId === projectId);
+      const installed: InstalledMod_Serialize = {
+        id: `mod_${Date.now().toString(36)}`,
+        instanceId,
+        projectId,
+        versionId: versionId ?? `ver_${proj?.slug ?? "mod"}_latest`,
+        name: title,
+        version: "1.4.2",
+        fileName: `${proj?.slug ?? title.toLowerCase().replace(/\s+/g, "-")}-1.4.2.jar`,
+        sha512: "e3b0c44298fc1c149afbf4c8996fb924",
+        enabled: true,
+        installedAtUtc: new Date().toISOString(),
+      };
+      const curList = mockInstalledMods[instanceId] ?? [];
+      if (!curList.some((m) => m.projectId && m.projectId === projectId)) {
+        mockInstalledMods[instanceId] = [installed, ...curList];
+      }
+      update({ status: "installed", current: 100 });
+    })();
+
+    return structuredClone(item);
+  },
+
+  async contentListInstallQueue(instanceId: string | null): Promise<ContentQueueItem_Serialize[]> {
+    if (isTauriRuntime()) return commands.contentListInstallQueue(instanceId);
+    const list = instanceId ? mockQueue.filter((q) => q.instanceId === instanceId) : mockQueue;
+    return structuredClone(list);
+  },
+
+  async contentClearFinishedQueue(instanceId: string | null): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.contentClearFinishedQueue(instanceId);
+      return;
+    }
+    mockQueue = mockQueue.filter((q) => {
+      if (instanceId && q.instanceId !== instanceId) return true;
+      return q.status === "queued" || q.status === "resolving" || q.status === "downloading";
+    });
+    emitMockQueue();
+  },
+
+  async listenContentQueueUpdated(
+    handler: (ev: ContentQueueUpdatedEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<ContentQueueUpdatedEvent>("content:queue-updated", (event) => {
+        handler(event.payload);
+      });
+    }
+    mockQueueListeners.add(handler);
+    return () => {
+      mockQueueListeners.delete(handler);
+    };
   },
 
   async contentInstallMod(

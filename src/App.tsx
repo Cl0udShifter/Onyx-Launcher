@@ -3,6 +3,7 @@ import { ArrowUpCircle, Plus, Search } from "lucide-react";
 import { api, type CrashReportSummary } from "./lib/api";
 import type {
   Account_Serialize,
+  ContentQueueItem_Serialize,
   DownloadedUpdate,
   GlobalSettings_Serialize,
   InstanceGroup,
@@ -68,6 +69,7 @@ export function App() {
   const [updateProgress, setUpdateProgress] = useState<TaskProgressEvent_Serialize | null>(null);
   const [updateError, setUpdateError] = useState<ParsedCoreError | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [contentQueue, setContentQueue] = useState<ContentQueueItem_Serialize[]>([]);
   const launchTasksRef = useRef<Record<string, string>>({});
   const updateTaskIdRef = useRef<string | null>(null);
 
@@ -193,6 +195,34 @@ export function App() {
       unlisten?.();
     };
   }, [settings?.console.showOnError]);
+
+  // Listen for Core content:queue-updated events and load initial queue
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+
+    api
+      .contentListInstallQueue(null)
+      .then((items) => {
+        if (active) setContentQueue(items);
+      })
+      .catch(() => {
+        // Ignore initial queue read error
+      });
+
+    api
+      .listenContentQueueUpdated((ev) => {
+        if (active) setContentQueue(ev.items);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   // Global Ctrl+K shortcut
   useEffect(() => {
@@ -544,7 +574,7 @@ export function App() {
         </header>
 
         {/* Scrollable Screen Area */}
-        <main className="min-h-0 flex-1 overflow-y-auto">
+        <main className={`min-h-0 flex-1 ${route === "modrinth" ? "overflow-hidden" : "overflow-y-auto"}`}>
           {route === "library" ? (
             <LibraryScreen
               instances={instances}
@@ -570,9 +600,24 @@ export function App() {
             <ModrinthScreen
               instances={instances}
               initialInstanceId={modrinthInstanceId}
-              onModInstalled={(modName, instName) =>
-                pushToast("success", `${modName} instalado`, `Adicionado em ${instName}.`)
-              }
+              queueItems={contentQueue}
+              onCancelQueueItem={async (taskId) => {
+                try {
+                  await api.taskCancel(taskId);
+                } catch (err) {
+                  const parsed = normalizeCoreError(err);
+                  pushToast("error", parsed.title, parsed.message);
+                }
+              }}
+              onClearFinishedQueue={async (instanceId) => {
+                try {
+                  await api.contentClearFinishedQueue(instanceId);
+                } catch (err) {
+                  const parsed = normalizeCoreError(err);
+                  pushToast("error", parsed.title, parsed.message);
+                }
+              }}
+              onNotify={(title, msg) => pushToast("success", title, msg)}
               onCreateInstance={() => setCreateOpen(true)}
             />
           ) : null}
