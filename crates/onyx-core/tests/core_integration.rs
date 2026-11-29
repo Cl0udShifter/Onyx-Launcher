@@ -1926,3 +1926,74 @@ fn content_queue_enqueue_does_not_panic_outside_tokio_runtime() {
     }
     assert_eq!(final_status, ContentQueueStatus::Failed);
 }
+
+#[test]
+fn content_syncs_externally_added_toggled_and_deleted_mods() {
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "HotwireTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let mods_dir = core.paths.instance_game_root(&inst.id).join("mods");
+    std::fs::create_dir_all(&mods_dir).unwrap();
+
+    // 1. Simulate Hotwire dropping a Fabric mod JAR directly into minecraft/mods/
+    let fabric_jar = mods_dir.join("hotwire-example-1.2.0.jar");
+    {
+        let f = std::fs::File::create(&fabric_jar).unwrap();
+        let mut zip = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("fabric.mod.json", opts).unwrap();
+        zip.write_all(br#"{"id":"hotwire_ex","name":"Hotwire Example","version":"1.2.0"}"#)
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    // 2. Simulate manually dropping a disabled NeoForge JAR with ${file.jarVersion}
+    let disabled_jar = mods_dir.join("manual-forge.jar.disabled");
+    {
+        let f = std::fs::File::create(&disabled_jar).unwrap();
+        let mut zip = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("META-INF/neoforge.mods.toml", opts).unwrap();
+        zip.write_all(b"[[mods]]\nmodId=\"manforge\"\ndisplayName=\"Manual Forge\"\nversion=\"${file.jarVersion}\"\n")
+            .unwrap();
+        zip.start_file("META-INF/MANIFEST.MF", opts).unwrap();
+        zip.write_all(b"Manifest-Version: 1.0\nImplementation-Version: 3.4.5\n")
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    let mods = core.content.list_installed_mods(&inst.id).unwrap();
+    assert_eq!(mods.len(), 2);
+
+    let hw = mods.iter().find(|m| m.file_name == "hotwire-example-1.2.0.jar").unwrap();
+    assert_eq!(hw.name, "Hotwire Example");
+    assert_eq!(hw.version.as_deref(), Some("1.2.0"));
+    assert!(hw.enabled);
+
+    let mf = mods.iter().find(|m| m.file_name == "manual-forge.jar").unwrap();
+    assert_eq!(mf.name, "Manual Forge");
+    assert_eq!(mf.version.as_deref(), Some("3.4.5"));
+    assert!(!mf.enabled);
+
+    // 3. Toggle an externally discovered mod via Onyx Core
+    let toggled = core.content.toggle_mod(&inst.id, &hw.id, false).unwrap();
+    assert!(!toggled.enabled);
+    assert!(mods_dir.join("hotwire-example-1.2.0.jar.disabled").is_file());
+
+    // 4. Delete a mod externally on disk -> pruned from list_installed_mods
+    std::fs::remove_file(&disabled_jar).unwrap();
+    let after_delete = core.content.list_installed_mods(&inst.id).unwrap();
+    assert_eq!(after_delete.len(), 1);
+    assert_eq!(after_delete[0].file_name, "hotwire-example-1.2.0.jar");
+}

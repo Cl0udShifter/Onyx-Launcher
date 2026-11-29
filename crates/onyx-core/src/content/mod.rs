@@ -697,6 +697,7 @@ impl ContentService {
     where
         F: FnMut(TaskProgressEvent) + Send,
     {
+        self.sync_local_mods(instance_id)?;
         let existing = self.db.list_content(instance_id, "mod")?;
         let installed_projects: HashSet<String> = existing
             .iter()
@@ -990,8 +991,92 @@ impl ContentService {
 
     pub fn list_installed_mods(&self, instance_id: &str) -> CoreResult<Vec<InstalledMod>> {
         let _ = self.instances.get(instance_id)?;
+        self.sync_local_mods(instance_id)?;
         let records = self.db.list_content(instance_id, "mod")?;
         Ok(records.into_iter().map(record_to_installed_mod).collect())
+    }
+
+    /// Reconciles `<instance>/minecraft/mods/` on disk with SQLite `content_index`,
+    /// discovering externally added `.jar`/`.jar.disabled` mods (e.g. Hotwire or manual drop),
+    /// updating externally toggled states, and pruning deleted files.
+    pub fn sync_local_mods(&self, instance_id: &str) -> CoreResult<()> {
+        let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
+        let existing = self.db.list_content(instance_id, "mod")?;
+
+        let mut disk_mods: HashMap<String, (String, PathBuf, bool)> = HashMap::new();
+        if mods_dir.is_dir() {
+            for entry in std::fs::read_dir(&mods_dir)?.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if raw_name.ends_with(".onyx.tmp") {
+                    continue;
+                }
+
+                let lower = raw_name.to_ascii_lowercase();
+                let (base_filename, enabled) = if lower.ends_with(".jar.disabled") {
+                    (&raw_name[..raw_name.len() - ".disabled".len()], false)
+                } else if lower.ends_with(".jar") {
+                    (raw_name, true)
+                } else {
+                    continue;
+                };
+
+                let key = base_filename.to_ascii_lowercase();
+                // If both enabled and disabled copies exist, prefer enabled.
+                if let Some((_, _, prev_enabled)) = disk_mods.get(&key)
+                    && *prev_enabled
+                    && !enabled
+                {
+                    continue;
+                }
+                disk_mods.insert(key, (base_filename.to_string(), path, enabled));
+            }
+        }
+
+        let mut tracked_keys: HashSet<String> = HashSet::new();
+        for mut rec in existing {
+            let key = rec.filename.to_ascii_lowercase();
+            if let Some((_, _, disk_enabled)) = disk_mods.get(&key) {
+                tracked_keys.insert(key);
+                if rec.enabled != *disk_enabled {
+                    rec.enabled = *disk_enabled;
+                    self.db.upsert_content(&rec)?;
+                }
+            } else {
+                // File was removed outside the launcher; prune stale index entry.
+                self.db.delete_content(instance_id, &rec.id)?;
+            }
+        }
+
+        for (key, (base_filename, path, enabled)) in disk_mods {
+            if tracked_keys.contains(&key) {
+                continue;
+            }
+            let (name, version) = inspect_mod_jar_metadata(&path, &base_filename);
+            let sha512 = compute_file_hash(&path, HashAlgorithm::Sha512).unwrap_or_default();
+            let rec = ContentIndexRecord {
+                id: Ulid::new().to_string(),
+                instance_id: instance_id.to_string(),
+                kind: "mod".to_string(),
+                provider: "local".to_string(),
+                project_id: None,
+                version_id: None,
+                name,
+                version,
+                filename: base_filename,
+                sha512,
+                enabled,
+                installed_at: Utc::now().to_rfc3339(),
+            };
+            self.db.upsert_content(&rec)?;
+        }
+
+        Ok(())
     }
 
     pub fn toggle_mod(
@@ -1162,6 +1247,149 @@ fn disabled_path_for(path: &std::path::Path) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(".disabled");
     PathBuf::from(os)
+}
+
+/// Extracts `(display_name, version)` from Fabric, Quilt, NeoForge, or Forge mod JARs,
+/// falling back to the filename stem when metadata is missing or unreadable.
+fn inspect_mod_jar_metadata(jar_path: &std::path::Path, base_filename: &str) -> (String, Option<String>) {
+    let fallback_name = base_filename
+        .strip_suffix(".jar")
+        .or_else(|| base_filename.strip_suffix(".JAR"))
+        .unwrap_or(base_filename)
+        .to_string();
+
+    let Ok(file) = std::fs::File::open(jar_path) else {
+        return (fallback_name, None);
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return (fallback_name, None);
+    };
+
+    // 1. Fabric: fabric.mod.json
+    if let Some(raw) = read_zip_text(&mut archive, "fabric.mod.json")
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        let name = val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .or_else(|| val.get("id").and_then(|v| v.as_str()))
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string)
+            .unwrap_or(fallback_name);
+        let version = val
+            .get("version")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string);
+        return (name, version);
+    }
+
+    // 2. Quilt: quilt.mod.json
+    if let Some(raw) = read_zip_text(&mut archive, "quilt.mod.json")
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(ql) = val.get("quilt_loader")
+    {
+        let name = ql
+            .get("metadata")
+            .and_then(|m| m.get("name"))
+            .and_then(|v| v.as_str())
+            .or_else(|| ql.get("id").and_then(|v| v.as_str()))
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string)
+            .unwrap_or(fallback_name);
+        let version = ql
+            .get("version")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string);
+        return (name, version);
+    }
+
+    // 3. NeoForge / Forge: META-INF/neoforge.mods.toml or META-INF/mods.toml
+    for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+        if let Some(raw) = read_zip_text(&mut archive, toml_path) {
+            let (name_opt, mut ver_opt) = parse_forge_mods_toml(&raw);
+            if ver_opt.as_deref() == Some("${file.jarVersion}") {
+                ver_opt = read_zip_text(&mut archive, "META-INF/MANIFEST.MF")
+                    .and_then(|m| parse_manifest_impl_version(&m));
+            }
+            if name_opt.is_some() || ver_opt.is_some() {
+                return (name_opt.unwrap_or(fallback_name), ver_opt);
+            }
+        }
+    }
+
+    (fallback_name, None)
+}
+
+fn read_zip_text(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<String> {
+    use std::io::Read;
+    let mut entry = archive.by_name(name).ok()?;
+    let mut buf = String::new();
+    entry.read_to_string(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn parse_forge_mods_toml(raw: &str) -> (Option<String>, Option<String>) {
+    let mut in_mods_block = false;
+    let mut display_name = None;
+    let mut mod_id = None;
+    let mut version = None;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            if trimmed == "[[mods]]" {
+                if in_mods_block {
+                    break;
+                }
+                in_mods_block = true;
+            } else if in_mods_block {
+                break;
+            }
+            continue;
+        }
+        if !in_mods_block {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            let val = v
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string();
+            if val.is_empty() {
+                continue;
+            }
+            match key {
+                "displayName" => display_name = Some(val),
+                "modId" => mod_id = Some(val),
+                "version" => version = Some(val),
+                _ => {}
+            }
+        }
+    }
+
+    (display_name.or(mod_id), version)
+}
+
+fn parse_manifest_impl_version(manifest: &str) -> Option<String> {
+    for line in manifest.lines() {
+        if let Some(rest) = line.strip_prefix("Implementation-Version:") {
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn record_to_installed_mod(r: ContentIndexRecord) -> InstalledMod {

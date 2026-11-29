@@ -96,6 +96,7 @@ export function ModrinthScreen({
   const [hits, setHits] = useState<ModProjectSummary_Serialize[]>([]);
   const [totalHits, setTotalHits] = useState<number>(0);
   const [loadingList, setLoadingList] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [installedMods, setInstalledMods] = useState<InstalledMod_Serialize[]>([]);
 
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
@@ -107,7 +108,11 @@ export function ModrinthScreen({
   const [error, setError] = useState<ParsedCoreError | null>(null);
 
   const catRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const searchEpochRef = useRef(0);
+  const loadingMoreRef = useRef(false);
 
   useEffect(() => {
     if (initialInstanceId) setTargetId(initialInstanceId);
@@ -170,11 +175,14 @@ export function ModrinthScreen({
     };
   }, [targetId, installedQueueCount]);
 
-  // Search mods when filters change
+  // Search mods when filters change (page 0)
   useEffect(() => {
     if (!targetInstance) return;
     let active = true;
+    const epoch = ++searchEpochRef.current;
+    loadingMoreRef.current = false;
     setLoadingList(true);
+    setLoadingMore(false);
     setError(null);
     const timer = window.setTimeout(() => {
       api
@@ -190,16 +198,17 @@ export function ModrinthScreen({
           openSourceOnly,
         })
         .then((res) => {
-          if (!active) return;
+          if (!active || searchEpochRef.current !== epoch) return;
           setHits(res.hits);
           setTotalHits(res.totalHits ?? res.hits.length);
           setSelectedIndex(0);
+          listScrollRef.current?.scrollTo({ top: 0 });
         })
         .catch((err) => {
-          if (active) setError(normalizeCoreError(err));
+          if (active && searchEpochRef.current === epoch) setError(normalizeCoreError(err));
         })
         .finally(() => {
-          if (active) setLoadingList(false);
+          if (active && searchEpochRef.current === epoch) setLoadingList(false);
         });
     }, 150);
 
@@ -217,6 +226,80 @@ export function ModrinthScreen({
     targetInstance?.minecraftVersion,
     targetInstance?.loader,
   ]);
+
+  const hasMore = hits.length > 0 && hits.length < totalHits;
+
+  const loadMoreHits = useCallback(() => {
+    if (!targetInstance || loadingList || loadingMoreRef.current || hits.length >= totalHits) {
+      return;
+    }
+    const epoch = searchEpochRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+
+    api
+      .contentSearchMods({
+        query,
+        minecraftVersion: targetInstance.minecraftVersion,
+        loader: targetInstance.loader,
+        offset: hits.length,
+        limit: 30,
+        sort,
+        categories: selectedCategories,
+        environment: environment === "all" ? null : environment,
+        openSourceOnly,
+      })
+      .then((res) => {
+        if (searchEpochRef.current !== epoch) return;
+        setTotalHits(res.totalHits ?? hits.length + res.hits.length);
+        if (res.hits.length === 0) {
+          setTotalHits(hits.length);
+          return;
+        }
+        setHits((prev) => {
+          const seen = new Set(prev.map((h) => h.projectId));
+          const uniqueNext = res.hits.filter((h) => !seen.has(h.projectId));
+          return uniqueNext.length > 0 ? [...prev, ...uniqueNext] : prev;
+        });
+      })
+      .catch((err) => {
+        if (searchEpochRef.current === epoch) setError(normalizeCoreError(err));
+      })
+      .finally(() => {
+        if (searchEpochRef.current === epoch) {
+          loadingMoreRef.current = false;
+          setLoadingMore(false);
+        }
+      });
+  }, [
+    targetInstance,
+    loadingList,
+    hits.length,
+    totalHits,
+    query,
+    sort,
+    selectedCategories,
+    environment,
+    openSourceOnly,
+  ]);
+
+  // Infinite scroll on the left mod list
+  useEffect(() => {
+    const root = listScrollRef.current;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!root || !sentinel || !hasMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMoreHits();
+        }
+      },
+      { root, rootMargin: "220px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loadMoreHits]);
 
   const selectedMod = hits[selectedIndex] ?? null;
 
@@ -293,6 +376,9 @@ export function ModrinthScreen({
         setSelectedIndex((prev) => {
           const next = Math.min(hits.length - 1, prev + 1);
           rowRefs.current[next]?.scrollIntoView({ block: "nearest" });
+          if (next >= hits.length - 5) {
+            loadMoreHits();
+          }
           return next;
         });
       } else if (e.key === "ArrowUp") {
@@ -313,7 +399,7 @@ export function ModrinthScreen({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hits, selectedIndex, enqueueMod, lightboxUrl]);
+  }, [hits, selectedIndex, enqueueMod, lightboxUrl, loadMoreHits]);
 
   const installedProjectIds = useMemo(
     () => new Set(installedMods.map((m) => m.projectId).filter(Boolean) as string[]),
@@ -557,7 +643,7 @@ export function ModrinthScreen({
             <span className="font-mono-tech">Setas + Enter</span>
           </div>
 
-          <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+          <div ref={listScrollRef} className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
             {loadingList ? (
               [0, 1, 2, 3, 4, 5].map((k) => (
                 <div
@@ -664,6 +750,20 @@ export function ModrinthScreen({
                 );
               })
             )}
+            {!loadingList && hits.length > 0 ? (
+              <div ref={loadMoreSentinelRef} className="py-3 text-center text-[11px] text-onyx-muted">
+                {loadingMore ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2 size={12} className="spin-fast text-onyx-accent" />
+                    Carregando mais mods...
+                  </span>
+                ) : hasMore ? (
+                  <span>Role para carregar mais ({hits.length} de {totalHits})</span>
+                ) : (
+                  <span>Fim dos resultados ({hits.length})</span>
+                )}
+              </div>
+            ) : null}
           </div>
         </section>
 
