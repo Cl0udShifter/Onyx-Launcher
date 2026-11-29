@@ -1,7 +1,12 @@
-use std::collections::HashMap;
+pub mod queue;
+
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio_util::sync::CancellationToken;
@@ -15,7 +20,22 @@ use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
 use crate::storage::{ContentIndexRecord, DataPaths, Database};
 
+pub use queue::{
+    ContentInstallQueue, ContentInstallTarget, ContentQueueItem, ContentQueueObserver,
+    ContentQueueStatus, ContentQueueUpdatedEvent,
+};
+
 pub const DEFAULT_MODRINTH_API_URL: &str = "https://api.modrinth.com/v2";
+
+const MAX_DEPENDENCY_DEPTH: usize = 20;
+const PROJECT_CACHE_TTL: Duration = Duration::from_secs(300);
+const CATEGORY_CACHE_TTL: Duration = Duration::from_secs(600);
+
+// Quilt compatibility overrides from Prism Launcher spec section 4.1.
+const FABRIC_API_PROJECT_ID: &str = "P7dR8mSH";
+const QFAPI_PROJECT_ID: &str = "qvIfYCYJ";
+const FABRIC_KOTLIN_PROJECT_ID: &str = "Ha28R6CL";
+const QKL_PROJECT_ID: &str = "lwVhp9o5";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +59,22 @@ impl ModSearchSort {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ModEnvironmentFilter {
+    Client,
+    Server,
+    Universal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ReleaseChannel {
+    Release,
+    Beta,
+    Alpha,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModSearchQuery {
@@ -48,6 +84,20 @@ pub struct ModSearchQuery {
     pub offset: u32,
     pub limit: u32,
     pub sort: ModSearchSort,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub environment: Option<ModEnvironmentFilter>,
+    #[serde(default)]
+    pub open_source_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModCategory {
+    pub name: String,
+    pub icon_svg: String,
+    pub header: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -76,6 +126,53 @@ pub struct ModSearchResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct ModGalleryImage {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub featured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModProjectDetail {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+    pub icon_url: Option<String>,
+    pub categories: Vec<String>,
+    pub client_side: String,
+    pub server_side: String,
+    #[specta(type = f64)]
+    pub downloads: u64,
+    #[specta(type = f64)]
+    pub followers: u64,
+    pub license_id: Option<String>,
+    pub license_url: Option<String>,
+    pub source_url: Option<String>,
+    pub issues_url: Option<String>,
+    pub wiki_url: Option<String>,
+    pub discord_url: Option<String>,
+    pub published_at_utc: String,
+    pub updated_at_utc: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub gallery: Vec<ModGalleryImage>,
+    pub versions_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModVersionDependency {
+    pub project_id: Option<String>,
+    pub version_id: Option<String>,
+    pub dependency_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ModVersionSummary {
     pub version_id: String,
     pub project_id: String,
@@ -87,6 +184,8 @@ pub struct ModVersionSummary {
     #[specta(type = f64)]
     pub file_size: u64,
     pub sha512: String,
+    #[serde(default)]
+    pub dependencies: Vec<ModVersionDependency>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -104,6 +203,17 @@ pub struct InstalledMod {
     pub installed_at_utc: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallModResult {
+    pub primary: InstalledMod,
+    pub dependencies: Vec<InstalledMod>,
+    pub skipped_already_installed: Vec<String>,
+}
+
+type ProjectCache = Arc<Mutex<HashMap<String, (Instant, ModProjectDetail)>>>;
+type CategoryCache = Arc<Mutex<Option<(Instant, Vec<ModCategory>)>>>;
+
 #[derive(Clone)]
 pub struct ContentService {
     paths: DataPaths,
@@ -111,6 +221,8 @@ pub struct ContentService {
     net: NetClient,
     instances: InstanceService,
     modrinth_base_url: String,
+    project_cache: ProjectCache,
+    category_cache: CategoryCache,
 }
 
 impl ContentService {
@@ -142,7 +254,164 @@ impl ContentService {
             net,
             instances,
             modrinth_base_url: modrinth_base_url.trim_end_matches('/').to_string(),
+            project_cache: Arc::new(Mutex::new(HashMap::new())),
+            category_cache: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub async fn list_categories(&self, cancel: &CancellationToken) -> CoreResult<Vec<ModCategory>> {
+        if let Ok(guard) = self.category_cache.lock()
+            && let Some((ts, cached)) = guard.as_ref()
+            && ts.elapsed() < CATEGORY_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+
+        #[derive(Deserialize)]
+        struct ApiCategory {
+            name: String,
+            #[serde(default)]
+            icon: String,
+            #[serde(default)]
+            header: String,
+            #[serde(default)]
+            project_type: String,
+        }
+
+        let url = format!("{}/tag/category", self.modrinth_base_url);
+        let raw: Vec<ApiCategory> = self.net.get_json(&url, cancel).await?;
+        let categories: Vec<ModCategory> = raw
+            .into_iter()
+            .filter(|c| c.project_type == "mod" && c.header == "categories")
+            .map(|c| ModCategory {
+                name: c.name,
+                icon_svg: c.icon,
+                header: c.header,
+            })
+            .collect();
+
+        if let Ok(mut guard) = self.category_cache.lock() {
+            *guard = Some((Instant::now(), categories.clone()));
+        }
+        Ok(categories)
+    }
+
+    pub async fn get_project(
+        &self,
+        project_id: &str,
+        cancel: &CancellationToken,
+    ) -> CoreResult<ModProjectDetail> {
+        let key = project_id.trim();
+        if key.is_empty() {
+            return Err(CoreError::validation(
+                Some("projectId".to_string()),
+                "projectId cannot be empty",
+            ));
+        }
+
+        if let Ok(guard) = self.project_cache.lock()
+            && let Some((ts, cached)) = guard.get(key)
+            && ts.elapsed() < PROJECT_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+
+        #[derive(Deserialize)]
+        struct ApiLicense {
+            id: Option<String>,
+            url: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct ApiGalleryItem {
+            url: String,
+            title: Option<String>,
+            description: Option<String>,
+            #[serde(default)]
+            featured: bool,
+        }
+        #[derive(Deserialize)]
+        struct ApiProjectDetail {
+            id: String,
+            slug: String,
+            title: String,
+            description: String,
+            #[serde(default)]
+            body: String,
+            icon_url: Option<String>,
+            #[serde(default)]
+            categories: Vec<String>,
+            #[serde(default)]
+            client_side: String,
+            #[serde(default)]
+            server_side: String,
+            #[serde(default)]
+            downloads: u64,
+            #[serde(default)]
+            followers: u64,
+            #[serde(default)]
+            license: Option<ApiLicense>,
+            source_url: Option<String>,
+            issues_url: Option<String>,
+            wiki_url: Option<String>,
+            discord_url: Option<String>,
+            #[serde(default)]
+            published: String,
+            #[serde(default)]
+            updated: String,
+            #[serde(default)]
+            game_versions: Vec<String>,
+            #[serde(default)]
+            loaders: Vec<String>,
+            #[serde(default)]
+            gallery: Vec<ApiGalleryItem>,
+            #[serde(default)]
+            versions: Vec<String>,
+        }
+
+        let url = format!("{}/project/{key}", self.modrinth_base_url);
+        let raw: ApiProjectDetail = self.net.get_json(&url, cancel).await?;
+        let detail = ModProjectDetail {
+            project_id: raw.id,
+            slug: raw.slug,
+            title: raw.title,
+            description: raw.description,
+            body: raw.body,
+            icon_url: raw.icon_url,
+            categories: raw.categories,
+            client_side: raw.client_side,
+            server_side: raw.server_side,
+            downloads: raw.downloads,
+            followers: raw.followers,
+            license_id: raw.license.as_ref().and_then(|l| l.id.clone()),
+            license_url: raw.license.and_then(|l| l.url),
+            source_url: raw.source_url,
+            issues_url: raw.issues_url,
+            wiki_url: raw.wiki_url,
+            discord_url: raw.discord_url,
+            published_at_utc: raw.published,
+            updated_at_utc: raw.updated,
+            game_versions: raw.game_versions,
+            loaders: raw.loaders,
+            gallery: raw
+                .gallery
+                .into_iter()
+                .map(|g| ModGalleryImage {
+                    url: g.url,
+                    title: g.title,
+                    description: g.description,
+                    featured: g.featured,
+                })
+                .collect(),
+            versions_count: raw.versions.len() as u32,
+        };
+
+        if let Ok(mut guard) = self.project_cache.lock() {
+            guard.insert(key.to_string(), (Instant::now(), detail.clone()));
+            if detail.project_id != key {
+                guard.insert(detail.project_id.clone(), (Instant::now(), detail.clone()));
+            }
+        }
+        Ok(detail)
     }
 
     pub async fn search_mods(
@@ -190,6 +459,44 @@ impl ContentService {
             );
         }
 
+        for cat in &query.categories {
+            let trimmed = cat.trim();
+            if !trimmed.is_empty() {
+                facets.push(vec![format!("categories:{trimmed}")]);
+            }
+        }
+
+        if let Some(env) = query.environment {
+            match env {
+                ModEnvironmentFilter::Client => {
+                    facets.push(vec![
+                        "client_side:required".to_string(),
+                        "client_side:optional".to_string(),
+                    ]);
+                }
+                ModEnvironmentFilter::Server => {
+                    facets.push(vec![
+                        "server_side:required".to_string(),
+                        "server_side:optional".to_string(),
+                    ]);
+                }
+                ModEnvironmentFilter::Universal => {
+                    facets.push(vec![
+                        "client_side:required".to_string(),
+                        "client_side:optional".to_string(),
+                    ]);
+                    facets.push(vec![
+                        "server_side:required".to_string(),
+                        "server_side:optional".to_string(),
+                    ]);
+                }
+            }
+        }
+
+        if query.open_source_only {
+            facets.push(vec!["open_source:true".to_string()]);
+        }
+
         let facets_json = serde_json::to_string(&facets)?;
         let limit = query.limit.clamp(1, 100);
         let mut url = Url::parse(&format!("{}/search", self.modrinth_base_url))
@@ -230,6 +537,436 @@ impl ContentService {
         loader: LoaderKind,
         cancel: &CancellationToken,
     ) -> CoreResult<Vec<ModVersionSummary>> {
+        let versions = self
+            .fetch_api_project_versions(project_id, minecraft_version, loader, cancel)
+            .await?;
+        let mut out = Vec::new();
+        for v in versions {
+            if let Some(file) = pick_primary_file(&v.files) {
+                let sha512 = file.hashes.get("sha512").cloned().unwrap_or_default();
+                out.push(ModVersionSummary {
+                    version_id: v.id,
+                    project_id: v.project_id,
+                    version_number: v.version_number,
+                    name: v.name,
+                    release_type: v.version_type,
+                    date_published_utc: v.date_published,
+                    file_name: file.filename.clone(),
+                    file_size: file.size,
+                    sha512,
+                    dependencies: v
+                        .dependencies
+                        .into_iter()
+                        .map(|d| ModVersionDependency {
+                            project_id: d.project_id,
+                            version_id: d.version_id,
+                            dependency_type: d.dependency_type,
+                        })
+                        .collect(),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Backwards-compatible installer returning the primary `InstalledMod` while also
+    /// resolving and downloading all required dependencies in parallel.
+    pub async fn install_mod<F>(
+        &self,
+        instance_id: &str,
+        version_id: &str,
+        task_id: &str,
+        on_progress: F,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstalledMod>
+    where
+        F: FnMut(TaskProgressEvent) + Send,
+    {
+        let res = self
+            .install_mod_with_deps(instance_id, version_id, task_id, on_progress, cancel)
+            .await?;
+        Ok(res.primary)
+    }
+
+    /// Installs a specific Modrinth `version_id` AND all transitive `required` dependencies in parallel.
+    pub async fn install_mod_with_deps<F>(
+        &self,
+        instance_id: &str,
+        version_id: &str,
+        task_id: &str,
+        mut on_progress: F,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstallModResult>
+    where
+        F: FnMut(TaskProgressEvent) + Send,
+    {
+        let instance = self.instances.get(instance_id)?;
+
+        on_progress(TaskProgressEvent {
+            task_id: task_id.to_string(),
+            kind: "content_install".to_string(),
+            step: "dependencies".to_string(),
+            current: 0,
+            total: 100,
+            bytes_per_sec: None,
+            message: "Resolving mod version and required dependencies".to_string(),
+            state: TaskState::Running,
+        });
+
+        let ver_url = format!("{}/version/{version_id}", self.modrinth_base_url);
+        let root_ver: ApiModVersion = self.net.get_json(&ver_url, cancel).await?;
+
+        self.install_resolved_tree(
+            &instance.id,
+            &instance.minecraft_version,
+            instance.loader,
+            root_ver,
+            task_id,
+            on_progress,
+            cancel,
+        )
+        .await
+    }
+
+    /// Picks the best compatible version for `(instance.minecraft_version, instance.loader)`
+    /// respecting `preferred_channel` (`release` > `beta` > `alpha`) and installs it with all required dependencies.
+    pub async fn install_latest_with_deps<F>(
+        &self,
+        instance_id: &str,
+        project_id: &str,
+        preferred_channel: Option<ReleaseChannel>,
+        task_id: &str,
+        mut on_progress: F,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstallModResult>
+    where
+        F: FnMut(TaskProgressEvent) + Send,
+    {
+        let instance = self.instances.get(instance_id)?;
+        let channel = preferred_channel.unwrap_or(ReleaseChannel::Release);
+
+        on_progress(TaskProgressEvent {
+            task_id: task_id.to_string(),
+            kind: "content_install".to_string(),
+            step: "dependencies".to_string(),
+            current: 0,
+            total: 100,
+            bytes_per_sec: None,
+            message: "Selecting best compatible version and resolving dependencies".to_string(),
+            state: TaskState::Running,
+        });
+
+        let versions = self
+            .fetch_api_project_versions(
+                project_id,
+                &instance.minecraft_version,
+                instance.loader,
+                cancel,
+            )
+            .await?;
+        let root_ver = pick_best_version(versions, channel).ok_or_else(|| {
+            CoreError::not_found(
+                "compatible_mod_version",
+                format!("{project_id} ({}, {:?})", instance.minecraft_version, instance.loader),
+            )
+        })?;
+
+        self.install_resolved_tree(
+            &instance.id,
+            &instance.minecraft_version,
+            instance.loader,
+            root_ver,
+            task_id,
+            on_progress,
+            cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn install_resolved_tree<F>(
+        &self,
+        instance_id: &str,
+        minecraft_version: &str,
+        loader: LoaderKind,
+        root_ver: ApiModVersion,
+        task_id: &str,
+        mut on_progress: F,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstallModResult>
+    where
+        F: FnMut(TaskProgressEvent) + Send,
+    {
+        let existing = self.db.list_content(instance_id, "mod")?;
+        let installed_projects: HashSet<String> = existing
+            .iter()
+            .filter_map(|r| r.project_id.clone())
+            .collect();
+        let installed_loose_names: HashSet<String> = existing
+            .iter()
+            .map(|r| loose_filename_key(&r.filename))
+            .collect();
+
+        let (dep_versions, skipped_already_installed) = self
+            .resolve_required_dependencies(
+                &root_ver,
+                minecraft_version,
+                loader,
+                &installed_projects,
+                &installed_loose_names,
+                cancel,
+            )
+            .await?;
+
+        let total_items = (1 + dep_versions.len()) as u64;
+        on_progress(TaskProgressEvent {
+            task_id: task_id.to_string(),
+            kind: "content_install".to_string(),
+            step: "download".to_string(),
+            current: 0,
+            total: total_items,
+            bytes_per_sec: None,
+            message: format!("Downloading {total_items} file(s)"),
+            state: TaskState::Running,
+        });
+
+        let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
+        std::fs::create_dir_all(&mods_dir)?;
+
+        let all_versions: Vec<ApiModVersion> = std::iter::once(root_ver)
+            .chain(dep_versions)
+            .collect();
+
+        // Download and index all files concurrently (bounded by NetClient's semaphore).
+        let download_futs = all_versions
+            .into_iter()
+            .map(|ver| self.download_and_index_single(instance_id, &mods_dir, ver, cancel));
+        let mut installed_all = try_join_all(download_futs).await?;
+
+        let primary = installed_all.remove(0);
+        let dependencies = installed_all;
+
+        on_progress(TaskProgressEvent {
+            task_id: task_id.to_string(),
+            kind: "content_install".to_string(),
+            step: "done".to_string(),
+            current: total_items,
+            total: total_items,
+            bytes_per_sec: None,
+            message: format!(
+                "Installed {} (+{} dependencies)",
+                primary.name,
+                dependencies.len()
+            ),
+            state: TaskState::Succeeded,
+        });
+
+        Ok(InstallModResult {
+            primary,
+            dependencies,
+            skipped_already_installed,
+        })
+    }
+
+    async fn resolve_required_dependencies(
+        &self,
+        root: &ApiModVersion,
+        minecraft_version: &str,
+        loader: LoaderKind,
+        installed_projects: &HashSet<String>,
+        installed_loose_names: &HashSet<String>,
+        cancel: &CancellationToken,
+    ) -> CoreResult<(Vec<ApiModVersion>, Vec<String>)> {
+        let mut resolved = Vec::new();
+        let mut skipped = Vec::new();
+        let mut visited_projects: HashSet<String> = HashSet::new();
+        let mut visited_versions: HashSet<String> = HashSet::new();
+        let mut seen_loose_names: HashSet<String> = installed_loose_names.clone();
+
+        visited_projects.insert(root.project_id.clone());
+        visited_versions.insert(root.id.clone());
+        if let Some(f) = pick_primary_file(&root.files) {
+            seen_loose_names.insert(loose_filename_key(&f.filename));
+        }
+
+        let mut queue: VecDeque<(Option<String>, Option<String>, usize)> = VecDeque::new();
+        for dep in &root.dependencies {
+            if dep.dependency_type == "required" {
+                queue.push_back((dep.project_id.clone(), dep.version_id.clone(), 1));
+            }
+        }
+
+        while let Some((dep_proj_opt, dep_ver_opt, depth)) = queue.pop_front() {
+            if cancel.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            if depth > MAX_DEPENDENCY_DEPTH {
+                continue;
+            }
+
+            if let Some(ref pid) = dep_proj_opt {
+                if visited_projects.contains(pid) {
+                    continue;
+                }
+                if installed_projects.contains(pid) {
+                    visited_projects.insert(pid.clone());
+                    skipped.push(pid.clone());
+                    continue;
+                }
+            }
+            if let Some(ref vid) = dep_ver_opt
+                && visited_versions.contains(vid)
+            {
+                continue;
+            }
+
+            // Quilt compatibility override (Fabric API -> QFAPI, FLK -> QKL) with fallback.
+            let mut resolved_ver: Option<ApiModVersion> = None;
+            if loader == LoaderKind::Quilt
+                && let Some(ref pid) = dep_proj_opt
+                && let Some(quilt_override_id) = quilt_override_project_id(pid)
+            {
+                if installed_projects.contains(quilt_override_id) {
+                    visited_projects.insert(pid.clone());
+                    visited_projects.insert(quilt_override_id.to_string());
+                    skipped.push(quilt_override_id.to_string());
+                    continue;
+                }
+                if visited_projects.contains(quilt_override_id) {
+                    visited_projects.insert(pid.clone());
+                    continue;
+                }
+                if let Ok(q_vers) = self
+                    .fetch_api_project_versions(
+                        quilt_override_id,
+                        minecraft_version,
+                        LoaderKind::Quilt,
+                        cancel,
+                    )
+                    .await
+                    && let Some(best_q) = pick_best_version(q_vers, ReleaseChannel::Release)
+                {
+                    visited_projects.insert(pid.clone());
+                    resolved_ver = Some(best_q);
+                }
+            }
+
+            if resolved_ver.is_none() {
+                resolved_ver = if let Some(ref vid) = dep_ver_opt {
+                    let url = format!("{}/version/{vid}", self.modrinth_base_url);
+                    Some(self.net.get_json::<ApiModVersion>(&url, cancel).await?)
+                } else if let Some(ref pid) = dep_proj_opt {
+                    let vers = self
+                        .fetch_api_project_versions(pid, minecraft_version, loader, cancel)
+                        .await?;
+                    pick_best_version(vers, ReleaseChannel::Release)
+                } else {
+                    None
+                };
+            }
+
+            let Some(ver) = resolved_ver else {
+                continue;
+            };
+
+            if installed_projects.contains(&ver.project_id) {
+                visited_projects.insert(ver.project_id.clone());
+                skipped.push(ver.project_id.clone());
+                continue;
+            }
+            if !visited_projects.insert(ver.project_id.clone())
+                || !visited_versions.insert(ver.id.clone())
+            {
+                continue;
+            }
+
+            if let Some(file) = pick_primary_file(&ver.files) {
+                let loose = loose_filename_key(&file.filename);
+                if !seen_loose_names.insert(loose) {
+                    skipped.push(ver.project_id.clone());
+                    continue;
+                }
+            }
+
+            for child in &ver.dependencies {
+                if child.dependency_type == "required" {
+                    queue.push_back((child.project_id.clone(), child.version_id.clone(), depth + 1));
+                }
+            }
+
+            resolved.push(ver);
+        }
+
+        Ok((resolved, skipped))
+    }
+
+    async fn download_and_index_single(
+        &self,
+        instance_id: &str,
+        mods_dir: &std::path::Path,
+        ver: ApiModVersion,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstalledMod> {
+        let file = pick_primary_file(&ver.files)
+            .ok_or_else(|| CoreError::not_found("modrinth_version_file", &ver.id))?;
+
+        let proj_title = self
+            .get_project(&ver.project_id, cancel)
+            .await
+            .map(|p| p.title)
+            .unwrap_or_else(|_| ver.name.clone());
+
+        let safe_filename = sanitize_filename(&file.filename)?;
+        let dest = mods_dir.join(&safe_filename);
+
+        let expected = file
+            .hashes
+            .get("sha512")
+            .map(|h| ExpectedChecksum {
+                algorithm: HashAlgorithm::Sha512,
+                hex_digest: h.clone(),
+            })
+            .or_else(|| {
+                file.hashes.get("sha1").map(|h| ExpectedChecksum {
+                    algorithm: HashAlgorithm::Sha1,
+                    hex_digest: h.clone(),
+                })
+            });
+
+        let clean_url = file.url.replace(' ', "%20");
+        self.net
+            .download_cached(&clean_url, &dest, expected.as_ref(), false, false, cancel, None)
+            .await?;
+
+        let sha512 = file.hashes.get("sha512").cloned().unwrap_or_else(|| {
+            compute_file_hash(&dest, HashAlgorithm::Sha512).unwrap_or_default()
+        });
+
+        let record = ContentIndexRecord {
+            id: Ulid::new().to_string(),
+            instance_id: instance_id.to_string(),
+            kind: "mod".to_string(),
+            provider: "modrinth".to_string(),
+            project_id: Some(ver.project_id),
+            version_id: Some(ver.id),
+            name: proj_title,
+            version: Some(ver.version_number),
+            filename: safe_filename,
+            sha512,
+            enabled: true,
+            installed_at: Utc::now().to_rfc3339(),
+        };
+        self.db.upsert_content(&record)?;
+        Ok(record_to_installed_mod(record))
+    }
+
+    async fn fetch_api_project_versions(
+        &self,
+        project_id: &str,
+        minecraft_version: &str,
+        loader: LoaderKind,
+        cancel: &CancellationToken,
+    ) -> CoreResult<Vec<ApiModVersion>> {
         let mut url = Url::parse(&format!(
             "{}/project/{project_id}/version",
             self.modrinth_base_url
@@ -248,146 +985,7 @@ impl ContentService {
             url.query_pairs_mut().append_pair("loaders", &l_json);
         }
 
-        let versions: Vec<ApiModVersion> = self.net.get_json(url.as_str(), cancel).await?;
-        let mut out = Vec::new();
-        for v in versions {
-            if let Some(file) = pick_primary_file(&v.files) {
-                let sha512 = file.hashes.get("sha512").cloned().unwrap_or_default();
-                out.push(ModVersionSummary {
-                    version_id: v.id,
-                    project_id: v.project_id,
-                    version_number: v.version_number,
-                    name: v.name,
-                    release_type: v.version_type,
-                    date_published_utc: v.date_published,
-                    file_name: file.filename.clone(),
-                    file_size: file.size,
-                    sha512,
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    pub async fn install_mod<F>(
-        &self,
-        instance_id: &str,
-        version_id: &str,
-        task_id: &str,
-        mut on_progress: F,
-        cancel: &CancellationToken,
-    ) -> CoreResult<InstalledMod>
-    where
-        F: FnMut(TaskProgressEvent) + Send,
-    {
-        // Ensure instance exists.
-        let _ = self.instances.get(instance_id)?;
-
-        on_progress(TaskProgressEvent {
-            task_id: task_id.to_string(),
-            kind: "content_install".to_string(),
-            step: "metadata".to_string(),
-            current: 0,
-            total: 100,
-            bytes_per_sec: None,
-            message: "Fetching mod version metadata".to_string(),
-            state: TaskState::Running,
-        });
-
-        let ver_url = format!("{}/version/{version_id}", self.modrinth_base_url);
-        let ver: ApiModVersion = self.net.get_json(&ver_url, cancel).await?;
-        let file = pick_primary_file(&ver.files).ok_or_else(|| {
-            CoreError::not_found("modrinth_version_file", version_id)
-        })?;
-
-        let proj_url = format!("{}/project/{}", self.modrinth_base_url, ver.project_id);
-        let proj_title = self
-            .net
-            .get_json::<ApiProjectTitle>(&proj_url, cancel)
-            .await
-            .map(|p| p.title)
-            .unwrap_or_else(|_| ver.name.clone());
-
-        let safe_filename = sanitize_filename(&file.filename)?;
-        let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
-        std::fs::create_dir_all(&mods_dir)?;
-        let dest = mods_dir.join(&safe_filename);
-
-        let expected = file
-            .hashes
-            .get("sha512")
-            .map(|h| ExpectedChecksum {
-                algorithm: HashAlgorithm::Sha512,
-                hex_digest: h.clone(),
-            })
-            .or_else(|| {
-                file.hashes.get("sha1").map(|h| ExpectedChecksum {
-                    algorithm: HashAlgorithm::Sha1,
-                    hex_digest: h.clone(),
-                })
-            });
-
-        let clean_url = file.url.replace(' ', "%20");
-        let task_id_owned = task_id.to_string();
-        let mut chunk_cb = |downloaded: u64, total: Option<u64>| {
-            on_progress(TaskProgressEvent {
-                task_id: task_id_owned.clone(),
-                kind: "content_install".to_string(),
-                step: "download".to_string(),
-                current: downloaded,
-                total: total.unwrap_or(file.size).max(1),
-                bytes_per_sec: None,
-                message: format!("Downloading {safe_filename}"),
-                state: TaskState::Running,
-            });
-        };
-
-        self.net
-            .download_cached(
-                &clean_url,
-                &dest,
-                expected.as_ref(),
-                false,
-                false,
-                cancel,
-                Some(&mut chunk_cb),
-            )
-            .await?;
-
-        let sha512 = file
-            .hashes
-            .get("sha512")
-            .cloned()
-            .unwrap_or_else(|| compute_file_hash(&dest, HashAlgorithm::Sha512).unwrap_or_default());
-
-        let record = ContentIndexRecord {
-            id: Ulid::new().to_string(),
-            instance_id: instance_id.to_string(),
-            kind: "mod".to_string(),
-            provider: "modrinth".to_string(),
-            project_id: Some(ver.project_id),
-            version_id: Some(ver.id),
-            name: proj_title,
-            version: Some(ver.version_number),
-            filename: safe_filename,
-            sha512,
-            enabled: true,
-            installed_at: Utc::now().to_rfc3339(),
-        };
-        self.db.upsert_content(&record)?;
-
-        on_progress(TaskProgressEvent {
-            task_id: task_id.to_string(),
-            kind: "content_install".to_string(),
-            step: "done".to_string(),
-            current: 100,
-            total: 100,
-            bytes_per_sec: None,
-            message: "Mod installed".to_string(),
-            state: TaskState::Succeeded,
-        });
-
-        Ok(record_to_installed_mod(record))
+        self.net.get_json(url.as_str(), cancel).await
     }
 
     pub fn list_installed_mods(&self, instance_id: &str) -> CoreResult<Vec<InstalledMod>> {
@@ -449,7 +1047,7 @@ impl ContentService {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct ApiModVersion {
     id: String,
     project_id: String,
@@ -458,9 +1056,20 @@ struct ApiModVersion {
     version_type: String,
     date_published: String,
     files: Vec<ApiModFile>,
+    #[serde(default)]
+    dependencies: Vec<ApiModDependency>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+struct ApiModDependency {
+    #[serde(default)]
+    version_id: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+    dependency_type: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 struct ApiModFile {
     url: String,
     filename: String,
@@ -469,11 +1078,6 @@ struct ApiModFile {
     size: u64,
     #[serde(default)]
     hashes: HashMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct ApiProjectTitle {
-    title: String,
 }
 
 fn compatible_modrinth_loaders(loader: LoaderKind, mc_version: &str) -> Vec<&'static str> {
@@ -492,8 +1096,51 @@ fn compatible_modrinth_loaders(loader: LoaderKind, mc_version: &str) -> Vec<&'st
     }
 }
 
+fn quilt_override_project_id(fabric_project_id: &str) -> Option<&'static str> {
+    match fabric_project_id {
+        FABRIC_API_PROJECT_ID => Some(QFAPI_PROJECT_ID),
+        FABRIC_KOTLIN_PROJECT_ID => Some(QKL_PROJECT_ID),
+        _ => None,
+    }
+}
+
+fn channel_rank(version_type: &str, preferred: ReleaseChannel) -> u8 {
+    match preferred {
+        ReleaseChannel::Release => match version_type {
+            "release" => 0,
+            "beta" => 1,
+            _ => 2,
+        },
+        ReleaseChannel::Beta => match version_type {
+            "release" | "beta" => 0,
+            _ => 1,
+        },
+        ReleaseChannel::Alpha => 0,
+    }
+}
+
+fn pick_best_version(
+    mut versions: Vec<ApiModVersion>,
+    preferred: ReleaseChannel,
+) -> Option<ApiModVersion> {
+    versions.sort_by(|a, b| {
+        channel_rank(&a.version_type, preferred)
+            .cmp(&channel_rank(&b.version_type, preferred))
+            .then_with(|| b.date_published.cmp(&a.date_published))
+    });
+    versions.into_iter().find(|v| !v.files.is_empty())
+}
+
 fn pick_primary_file(files: &[ApiModFile]) -> Option<&ApiModFile> {
     files.iter().find(|f| f.primary).or_else(|| files.last())
+}
+
+fn loose_filename_key(filename: &str) -> String {
+    filename
+        .chars()
+        .filter(|c| !matches!(c, '-' | '+' | '.' | '_'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 fn sanitize_filename(name: &str) -> CoreResult<String> {

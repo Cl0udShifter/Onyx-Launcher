@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 pub use error::{AuthErrorKind, CoreError, CoreResult, JavaErrorKind};
 
 use auth::AuthService;
-use content::ContentService;
+use content::{ContentInstallQueue, ContentService};
 use instance::InstanceService;
 use launch::LaunchService;
 use meta::MetaService;
@@ -76,6 +76,7 @@ pub struct OnyxCore {
     pub instances: InstanceService,
     pub launch: LaunchService,
     pub content: ContentService,
+    pub content_queue: ContentInstallQueue,
     pub updater: UpdaterService,
     pub tasks: TaskRegistry,
 }
@@ -114,6 +115,7 @@ impl OnyxCore {
             instances.clone(),
         );
         let content = ContentService::new(paths.clone(), db.clone(), net.clone(), instances.clone());
+        let content_queue = ContentInstallQueue::new();
         let updater = UpdaterService::new(paths.clone(), net.clone(), instances.clone());
 
         Ok(Self {
@@ -127,6 +129,7 @@ impl OnyxCore {
             instances,
             launch,
             content,
+            content_queue,
             updater,
             tasks: TaskRegistry::default(),
         })

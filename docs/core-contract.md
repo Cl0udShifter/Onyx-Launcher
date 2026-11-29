@@ -131,12 +131,23 @@ Subtipos de erro:
 - `LogEntry`: `{ seq: u64, timestampUtc: String, level: LogLevel, thread: Option<String>, logger: Option<String>, message: String }`
 - `CrashReportSummary`: `{ exitCode: Option<i32>, latestCrashReportPath: Option<String>, summaryLine: Option<String> }`
 
-### 4.7 Conteúdo (Modrinth MVP)
-- `ModSearchQuery`: `{ query: String, minecraftVersion: String, loader: LoaderKind, offset: u32, limit: u32, sort: "relevance" | "downloads" | "follows" | "newest" | "updated" }`
+### 4.7 Conteúdo (Modrinth)
+- `ModEnvironmentFilter`: `"client" | "server" | "universal"`
+- `ReleaseChannel`: `"release" | "beta" | "alpha"`
+- `ModSearchQuery`: `{ query: String, minecraftVersion: String, loader: LoaderKind, offset: u32, limit: u32, sort: "relevance" | "downloads" | "follows" | "newest" | "updated", categories?: Vec<String>, environment?: Option<ModEnvironmentFilter>, openSourceOnly?: bool }`
+- `ModCategory`: `{ name: String, iconSvg: String, header: String }`
 - `ModProjectSummary`: `{ projectId: String, slug: String, title: String, description: String, iconUrl: Option<String>, author: String, downloads: u64, categories: Vec<String> }`
 - `ModSearchResponse`: `{ hits: Vec<ModProjectSummary>, totalHits: u64, offset: u32, limit: u32 }`
-- `ModVersionSummary`: `{ versionId: String, projectId: String, versionNumber: String, name: String, releaseType: "release" | "beta" | "alpha", datePublishedUtc: String, fileName: String, fileSize: u64, sha512: String }`
+- `ModGalleryImage`: `{ url: String, title: Option<String>, description: Option<String>, featured: bool }`
+- `ModProjectDetail`: `{ projectId: String, slug: String, title: String, description: String, body: String, iconUrl: Option<String>, categories: Vec<String>, clientSide: String, serverSide: String, downloads: u64, followers: u64, licenseId: Option<String>, licenseUrl: Option<String>, sourceUrl: Option<String>, issuesUrl: Option<String>, wikiUrl: Option<String>, discordUrl: Option<String>, publishedAtUtc: String, updatedAtUtc: String, gameVersions: Vec<String>, loaders: Vec<String>, gallery: Vec<ModGalleryImage>, versionsCount: u32 }`
+- `ModVersionDependency`: `{ projectId: Option<String>, versionId: Option<String>, dependencyType: "required" | "optional" | "incompatible" | "embedded" }`
+- `ModVersionSummary`: `{ versionId: String, projectId: String, versionNumber: String, name: String, releaseType: "release" | "beta" | "alpha", datePublishedUtc: String, fileName: String, fileSize: u64, sha512: String, dependencies: Vec<ModVersionDependency> }`
 - `InstalledMod`: `{ id: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, name: String, version: Option<String>, fileName: String, sha512: String, enabled: bool, installedAtUtc: String }`
+- `InstallModResult`: `{ primary: InstalledMod, dependencies: Vec<InstalledMod>, skippedAlreadyInstalled: Vec<String> }`
+- `ContentInstallTarget`: `{ kind: "latest", projectId: String, preferredChannel?: Option<ReleaseChannel> }` ou `{ kind: "exactVersion", versionId: String, projectId?: Option<String> }`
+- `ContentQueueStatus`: `"queued" | "resolving" | "downloading" | "installed" | "failed" | "cancelled"`
+- `ContentQueueItem`: `{ taskId: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, title: String, status: ContentQueueStatus, current: u64, total: u64, dependenciesCount: u32, error: Option<String>, updatedAtUtc: String }`
+- `ContentQueueUpdatedEvent`: `{ items: Vec<ContentQueueItem> }`
 
 ### 4.8 Atualizações In-App (GitHub Releases)
 - `UpdateReleaseInfo`: `{ version: String, tagName: String, name: String, notes: String, publishedAtUtc: String, htmlUrl: String, isPrerelease: bool, assetName: String, downloadUrl: String, assetSize: u64, sha256: Option<String> }`
@@ -188,10 +199,16 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `launch_export_anonymized_log(instance_id: String) -> String`
 - `task_cancel(task_id: String) -> ()`
 
-### Conteúdo (Modrinth MVP)
-- `content_search_mods(query: ModSearchQuery) -> ModSearchResponse`
-- `content_list_mod_versions(project_id: String, minecraft_version: String, loader: LoaderKind) -> Vec<ModVersionSummary>`
-- `content_install_mod(instance_id: String, version_id: String, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstalledMod`
+### Conteúdo (Modrinth)
+- `content_search_mods(query: ModSearchQuery) -> ModSearchResponse` (suporta filtros de `categories`, `environment` e `openSourceOnly`)
+- `content_list_categories() -> Vec<ModCategory>` (categorias de mods do Modrinth com cache em memória de 10 min)
+- `content_get_project(project_id: String) -> ModProjectDetail` (página completa do mod em Markdown, galeria, licença e links; cache em memória de 5 min para navegação instantânea)
+- `content_list_mod_versions(project_id: String, minecraft_version: String, loader: LoaderKind) -> Vec<ModVersionSummary>` (inclui `dependencies` por versão)
+- `content_install_mod(instance_id: String, version_id: String, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstalledMod` (instala a versão exata + todas as dependências `required` recursivas em paralelo, profundidade máx. 20, anti-ciclo, deduplicação e override Quilt/Fabric)
+- `content_install_latest(instance_id: String, project_id: String, preferred_channel: Option<ReleaseChannel>, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstallModResult` (escolhe automaticamente a melhor versão compatível e instala com dependências)
+- `content_enqueue_install(instance_id: String, title: String, target: ContentInstallTarget) -> ContentQueueItem` (enfileira download em segundo plano sem bloquear a UI; deduplica cliques/Enter repetidos; cancelável via `task_cancel(task_id)`)
+- `content_list_install_queue(instance_id: Option<String>) -> Vec<ContentQueueItem>`
+- `content_clear_finished_queue(instance_id: Option<String>) -> ()`
 - `content_list_installed_mods(instance_id: String) -> Vec<InstalledMod>`
 - `content_toggle_mod(instance_id: String, content_id: String, enabled: bool) -> InstalledMod`
 - `content_remove_mod(instance_id: String, content_id: String) -> ()`
@@ -208,4 +225,5 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - **Throttling de progresso**: `TaskProgressEvent` é emitido no máximo a cada 60 ms (ou na mudança de step/conclusão) para evitar saturação do IPC e re-renders no React.
 - **Eventos globais (Tauri Events)**:
   - `instance:state-changed` -> `{ instanceId: String, state: InstanceRunState, crash: Option<CrashReportSummary> }`
+  - `content:queue-updated` -> `ContentQueueUpdatedEvent` (`{ items: Vec<ContentQueueItem> }`)
 - **Limpeza garantida**: o pipeline de launch executa `finalize()` em ordem reversa tanto em sucesso quanto em falha/cancelamento, removendo `natives/<pid>/` e liberando o lock de uso da conta.

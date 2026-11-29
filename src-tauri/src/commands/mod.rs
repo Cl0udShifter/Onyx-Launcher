@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use onyx_core::auth::{Account, DeviceCodeChallenge};
 use onyx_core::content::{
-    InstalledMod, ModSearchQuery, ModSearchResponse, ModVersionSummary,
+    ContentInstallTarget, ContentQueueItem, ContentQueueObserver, ContentQueueUpdatedEvent,
+    InstallModResult, InstalledMod, ModCategory, ModProjectDetail, ModSearchQuery,
+    ModSearchResponse, ModVersionSummary, ReleaseChannel,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceManifest, InstanceSummary, UpdateInstanceInput,
@@ -49,6 +51,16 @@ impl LaunchObserver for TauriLaunchObserver {
 
     fn on_state_changed(&self, event: InstanceStateChangedEvent) {
         let _ = self.app.emit("instance:state-changed", event);
+    }
+}
+
+struct TauriContentQueueObserver {
+    app: AppHandle,
+}
+
+impl ContentQueueObserver for TauriContentQueueObserver {
+    fn on_queue_updated(&self, event: ContentQueueUpdatedEvent) {
+        let _ = self.app.emit("content:queue-updated", event);
     }
 }
 
@@ -426,6 +438,92 @@ pub fn content_remove_mod(
     content_id: String,
 ) -> CoreResult<()> {
     core.content.remove_mod(&instance_id, &content_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_list_categories(core: State<'_, OnyxCore>) -> CoreResult<Vec<ModCategory>> {
+    let cancel = CancellationToken::new();
+    core.content.list_categories(&cancel).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_get_project(
+    core: State<'_, OnyxCore>,
+    project_id: String,
+) -> CoreResult<ModProjectDetail> {
+    let cancel = CancellationToken::new();
+    core.content.get_project(&project_id, &cancel).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_install_latest(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    project_id: String,
+    preferred_channel: Option<ReleaseChannel>,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<InstallModResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .install_latest_with_deps(
+            &instance_id,
+            &project_id,
+            preferred_channel,
+            &task_id,
+            move |evt| {
+                let _ = on_progress.send(evt);
+            },
+            &cancel,
+        )
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_enqueue_install(
+    app: AppHandle,
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    title: String,
+    target: ContentInstallTarget,
+) -> CoreResult<ContentQueueItem> {
+    let observer = Arc::new(TauriContentQueueObserver { app });
+    core.content_queue.enqueue(
+        core.content.clone(),
+        core.tasks.clone(),
+        instance_id,
+        title,
+        target,
+        Some(observer),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_list_install_queue(
+    core: State<'_, OnyxCore>,
+    instance_id: Option<String>,
+) -> CoreResult<Vec<ContentQueueItem>> {
+    core.content_queue.list(instance_id.as_deref())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_clear_finished_queue(
+    app: AppHandle,
+    core: State<'_, OnyxCore>,
+    instance_id: Option<String>,
+) -> CoreResult<()> {
+    let observer = Arc::new(TauriContentQueueObserver { app });
+    core.content_queue
+        .clear_finished(instance_id.as_deref(), Some(observer))
 }
 
 #[tauri::command]

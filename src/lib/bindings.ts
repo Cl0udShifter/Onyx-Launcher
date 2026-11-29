@@ -34,12 +34,18 @@ export const commands = {
 	launchGetRecentLogs: (instanceId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<LogEntry_Serialize[]>("launch_get_recent_logs", { instanceId, limit }, options),
 	launchExportAnonymizedLog: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("launch_export_anonymized_log", { instanceId }, options),
 	taskCancel: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("task_cancel", { taskId }, options),
-	contentSearchMods: (query: ModSearchQuery, options?: InvokeOptions) => __TAURI_INVOKE<ModSearchResponse_Serialize>("content_search_mods", { query }, options),
-	contentListModVersions: (projectId: string, minecraftVersion: string, loader: LoaderKind, options?: InvokeOptions) => __TAURI_INVOKE<ModVersionSummary[]>("content_list_mod_versions", { projectId, minecraftVersion, loader }, options),
+	contentSearchMods: (query: ModSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ModSearchResponse_Serialize>("content_search_mods", { query }, options),
+	contentListModVersions: (projectId: string, minecraftVersion: string, loader: LoaderKind, options?: InvokeOptions) => __TAURI_INVOKE<ModVersionSummary_Serialize[]>("content_list_mod_versions", { projectId, minecraftVersion, loader }, options),
 	contentInstallMod: (instanceId: string, versionId: string, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize>("content_install_mod", { instanceId, versionId, taskId, onProgress }, options),
 	contentListInstalledMods: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize[]>("content_list_installed_mods", { instanceId }, options),
 	contentToggleMod: (instanceId: string, contentId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize>("content_toggle_mod", { instanceId, contentId, enabled }, options),
 	contentRemoveMod: (instanceId: string, contentId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_remove_mod", { instanceId, contentId }, options),
+	contentListCategories: (options?: InvokeOptions) => __TAURI_INVOKE<ModCategory[]>("content_list_categories", undefined, options),
+	contentGetProject: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ModProjectDetail_Serialize>("content_get_project", { projectId }, options),
+	contentInstallLatest: (instanceId: string, projectId: string, preferredChannel: ReleaseChannel | null, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstallModResult_Serialize>("content_install_latest", { instanceId, projectId, preferredChannel, taskId, onProgress }, options),
+	contentEnqueueInstall: (instanceId: string, title: string, target: ContentInstallTarget_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ContentQueueItem_Serialize>("content_enqueue_install", { instanceId, title, target }, options),
+	contentListInstallQueue: (instanceId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ContentQueueItem_Serialize[]>("content_list_install_queue", { instanceId }, options),
+	contentClearFinishedQueue: (instanceId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_clear_finished_queue", { instanceId }, options),
 	updaterCheck: (includePrerelease: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("updater_check", { includePrerelease }, options),
 	updaterDownload: (release: UpdateReleaseInfo_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DownloadedUpdate>("updater_download", { release, taskId, onProgress }, options),
 	updaterInstall: (installerPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("updater_install", { installerPath }, options),
@@ -101,6 +107,44 @@ export type ConsoleSettings = {
 	autoClose: boolean,
 	maxLines: number,
 };
+
+export type ContentInstallTarget = ContentInstallTarget_Serialize | ContentInstallTarget_Deserialize;
+
+export type ContentInstallTarget_Deserialize = { kind: "latest"; projectId: string; preferredChannel?: ReleaseChannel | null } | { kind: "exactVersion"; versionId: string; projectId?: string | null };
+
+export type ContentInstallTarget_Serialize = { kind: "latest"; projectId: string; preferredChannel: ReleaseChannel | null } | { kind: "exactVersion"; versionId: string; projectId: string | null };
+
+export type ContentQueueItem = ContentQueueItem_Serialize | ContentQueueItem_Deserialize;
+
+export type ContentQueueItem_Deserialize = {
+	taskId: string,
+	instanceId: string,
+	projectId?: string | null,
+	versionId?: string | null,
+	title: string,
+	status: ContentQueueStatus,
+	current: number | null,
+	total: number | null,
+	dependenciesCount: number,
+	error?: string | null,
+	updatedAtUtc: string,
+};
+
+export type ContentQueueItem_Serialize = {
+	taskId: string,
+	instanceId: string,
+	projectId: string | null,
+	versionId: string | null,
+	title: string,
+	status: ContentQueueStatus,
+	current: number | null,
+	total: number | null,
+	dependenciesCount: number,
+	error: string | null,
+	updatedAtUtc: string,
+};
+
+export type ContentQueueStatus = "queued" | "resolving" | "downloading" | "installed" | "failed" | "cancelled";
 
 export type CoreError = CoreError_Serialize | CoreError_Deserialize;
 
@@ -221,6 +265,20 @@ export type GlobalSettings_Serialize = {
 	network: NetworkSettings,
 	proxy: ProxySettings_Serialize,
 	updates: UpdateSettings_Serialize,
+};
+
+export type InstallModResult = InstallModResult_Serialize | InstallModResult_Deserialize;
+
+export type InstallModResult_Deserialize = {
+	primary: InstalledMod_Deserialize,
+	dependencies: InstalledMod_Deserialize[],
+	skippedAlreadyInstalled: string[],
+};
+
+export type InstallModResult_Serialize = {
+	primary: InstalledMod_Serialize,
+	dependencies: InstalledMod_Serialize[],
+	skippedAlreadyInstalled: string[],
 };
 
 export type InstalledMod = InstalledMod_Serialize | InstalledMod_Deserialize;
@@ -456,6 +514,84 @@ export type MinecraftVersionSummary = {
 	recommended: boolean,
 };
 
+export type ModCategory = {
+	name: string,
+	iconSvg: string,
+	header: string,
+};
+
+export type ModEnvironmentFilter = "client" | "server" | "universal";
+
+export type ModGalleryImage = ModGalleryImage_Serialize | ModGalleryImage_Deserialize;
+
+export type ModGalleryImage_Deserialize = {
+	url: string,
+	title?: string | null,
+	description?: string | null,
+	featured: boolean,
+};
+
+export type ModGalleryImage_Serialize = {
+	url: string,
+	title: string | null,
+	description: string | null,
+	featured: boolean,
+};
+
+export type ModProjectDetail = ModProjectDetail_Serialize | ModProjectDetail_Deserialize;
+
+export type ModProjectDetail_Deserialize = {
+	projectId: string,
+	slug: string,
+	title: string,
+	description: string,
+	body: string,
+	iconUrl?: string | null,
+	categories: string[],
+	clientSide: string,
+	serverSide: string,
+	downloads: number | null,
+	followers: number | null,
+	licenseId?: string | null,
+	licenseUrl?: string | null,
+	sourceUrl?: string | null,
+	issuesUrl?: string | null,
+	wikiUrl?: string | null,
+	discordUrl?: string | null,
+	publishedAtUtc: string,
+	updatedAtUtc: string,
+	gameVersions: string[],
+	loaders: string[],
+	gallery: ModGalleryImage_Deserialize[],
+	versionsCount: number,
+};
+
+export type ModProjectDetail_Serialize = {
+	projectId: string,
+	slug: string,
+	title: string,
+	description: string,
+	body: string,
+	iconUrl: string | null,
+	categories: string[],
+	clientSide: string,
+	serverSide: string,
+	downloads: number | null,
+	followers: number | null,
+	licenseId: string | null,
+	licenseUrl: string | null,
+	sourceUrl: string | null,
+	issuesUrl: string | null,
+	wikiUrl: string | null,
+	discordUrl: string | null,
+	publishedAtUtc: string,
+	updatedAtUtc: string,
+	gameVersions: string[],
+	loaders: string[],
+	gallery: ModGalleryImage_Serialize[],
+	versionsCount: number,
+};
+
 export type ModProjectSummary = ModProjectSummary_Serialize | ModProjectSummary_Deserialize;
 
 export type ModProjectSummary_Deserialize = {
@@ -480,13 +616,30 @@ export type ModProjectSummary_Serialize = {
 	categories: string[],
 };
 
-export type ModSearchQuery = {
+export type ModSearchQuery = ModSearchQuery_Serialize | ModSearchQuery_Deserialize;
+
+export type ModSearchQuery_Deserialize = {
 	query: string,
 	minecraftVersion: string,
 	loader: LoaderKind,
 	offset: number,
 	limit: number,
 	sort: ModSearchSort,
+	categories?: string[],
+	environment?: ModEnvironmentFilter | null,
+	openSourceOnly?: boolean,
+};
+
+export type ModSearchQuery_Serialize = {
+	query: string,
+	minecraftVersion: string,
+	loader: LoaderKind,
+	offset: number,
+	limit: number,
+	sort: ModSearchSort,
+	categories: string[],
+	environment: ModEnvironmentFilter | null,
+	openSourceOnly: boolean,
 };
 
 export type ModSearchResponse = ModSearchResponse_Serialize | ModSearchResponse_Deserialize;
@@ -507,7 +660,23 @@ export type ModSearchResponse_Serialize = {
 
 export type ModSearchSort = "relevance" | "downloads" | "follows" | "newest" | "updated";
 
-export type ModVersionSummary = {
+export type ModVersionDependency = ModVersionDependency_Serialize | ModVersionDependency_Deserialize;
+
+export type ModVersionDependency_Deserialize = {
+	projectId?: string | null,
+	versionId?: string | null,
+	dependencyType: string,
+};
+
+export type ModVersionDependency_Serialize = {
+	projectId: string | null,
+	versionId: string | null,
+	dependencyType: string,
+};
+
+export type ModVersionSummary = ModVersionSummary_Serialize | ModVersionSummary_Deserialize;
+
+export type ModVersionSummary_Deserialize = {
 	versionId: string,
 	projectId: string,
 	versionNumber: string,
@@ -517,6 +686,20 @@ export type ModVersionSummary = {
 	fileName: string,
 	fileSize: number | null,
 	sha512: string,
+	dependencies?: ModVersionDependency_Deserialize[],
+};
+
+export type ModVersionSummary_Serialize = {
+	versionId: string,
+	projectId: string,
+	versionNumber: string,
+	name: string,
+	releaseType: string,
+	datePublishedUtc: string,
+	fileName: string,
+	fileSize: number | null,
+	sha512: string,
+	dependencies: ModVersionDependency_Serialize[],
 };
 
 export type NetworkSettings = {
@@ -546,6 +729,8 @@ export type ProxySettings_Serialize = {
 	passwordSecretKey: string | null,
 	passToJvm: boolean,
 };
+
+export type ReleaseChannel = "release" | "beta" | "alpha";
 
 export type SkinVariant = "classic" | "slim";
 

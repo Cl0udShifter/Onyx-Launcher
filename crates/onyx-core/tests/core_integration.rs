@@ -5,7 +5,11 @@ use std::path::PathBuf;
 use onyx_core::auth::{
     AccountKind, AccountState, AuthEndpoints, AuthService, AuthSession, offline_uuid_v3,
 };
-use onyx_core::content::{ContentService, ModSearchQuery, ModSearchSort};
+use onyx_core::content::{
+    ContentInstallQueue, ContentInstallTarget, ContentQueueObserver, ContentQueueStatus,
+    ContentQueueUpdatedEvent, ContentService, ModEnvironmentFilter, ModSearchQuery, ModSearchSort,
+    ReleaseChannel,
+};
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceOverrides, InstanceRunState, InstanceService,
     MemoryOverride, UpdateInstanceInput, WindowOverride,
@@ -923,6 +927,9 @@ async fn modrinth_search_install_toggle_and_remove() {
                 offset: 0,
                 limit: 25,
                 sort: ModSearchSort::Relevance,
+                categories: vec![],
+                environment: None,
+                open_source_only: false,
             },
             &cancel,
         )
@@ -1480,4 +1487,409 @@ async fn updater_revalidates_etag_and_discovers_new_release_immediately() {
     let rel = second.release.expect("v0.1.3 release");
     assert_eq!(rel.version, "0.1.3");
     assert_eq!(rel.sha256.as_deref(), Some(installer_sha.as_str()));
+}
+
+#[tokio::test]
+async fn modrinth_recursive_exact_deps_quilt_override_and_cycle_guard() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    // Quilt instance to verify Fabric API -> QFAPI override + exact pinned deps + cycle protection.
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "QuiltDeps".to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            loader: LoaderKind::Quilt,
+            loader_version: Some("0.26.4".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+    );
+
+    let root_bytes = b"root-mod-jar";
+    let root_sha = hex::encode(Sha512::digest(root_bytes));
+    let pinned_bytes = b"pinned-dep-jar";
+    let pinned_sha = hex::encode(Sha512::digest(pinned_bytes));
+    let qfapi_bytes = b"qfapi-jar";
+    let qfapi_sha = hex::encode(Sha512::digest(qfapi_bytes));
+
+    // Root mod depends on:
+    // 1. Exact pinned dep `depA` version `ver_depA_exact` (required)
+    // 2. Fabric API `P7dR8mSH` (required, should be overridden to QFAPI `qvIfYCYJ` on Quilt!)
+    // 3. Optional mod `optB` (must NOT be downloaded)
+    Mock::given(method("GET"))
+        .and(path("/version/ver_root"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_root",
+            "project_id": "proj_root",
+            "name": "RootMod 1.0",
+            "version_number": "1.0.0",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/root.jar", server.uri()),
+                "filename": "root.jar",
+                "primary": true,
+                "size": root_bytes.len(),
+                "hashes": { "sha512": root_sha }
+            }],
+            "dependencies": [
+                { "project_id": "proj_depA", "version_id": "ver_depA_exact", "dependency_type": "required" },
+                { "project_id": "P7dR8mSH", "version_id": null, "dependency_type": "required" },
+                { "project_id": "proj_optB", "version_id": null, "dependency_type": "optional" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    // Pinned depA has a cyclic required dependency back to proj_root (must not loop!).
+    Mock::given(method("GET"))
+        .and(path("/version/ver_depA_exact"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_depA_exact",
+            "project_id": "proj_depA",
+            "name": "DepA Exact 2.1",
+            "version_number": "2.1.0",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/depA.jar", server.uri()),
+                "filename": "depA-2.1.0.jar",
+                "primary": true,
+                "size": pinned_bytes.len(),
+                "hashes": { "sha512": pinned_sha }
+            }],
+            "dependencies": [
+                { "project_id": "proj_root", "version_id": "ver_root", "dependency_type": "required" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    // QFAPI override versions: has a newer beta and an older release -> must prefer release!
+    Mock::given(method("GET"))
+        .and(path("/project/qvIfYCYJ/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "ver_qfapi_beta",
+                "project_id": "qvIfYCYJ",
+                "name": "QFAPI Beta",
+                "version_number": "9.0.0-beta.1",
+                "version_type": "beta",
+                "date_published": "2025-02-01T00:00:00Z",
+                "files": [{
+                    "url": format!("{}/cdn/qfapi-beta.jar", server.uri()),
+                    "filename": "qfapi-beta.jar",
+                    "primary": true,
+                    "size": 10,
+                    "hashes": { "sha512": "unused" }
+                }],
+                "dependencies": []
+            },
+            {
+                "id": "ver_qfapi_rel",
+                "project_id": "qvIfYCYJ",
+                "name": "QFAPI Release",
+                "version_number": "8.0.0",
+                "version_type": "release",
+                "date_published": "2025-01-15T00:00:00Z",
+                "files": [{
+                    "url": format!("{}/cdn/qfapi.jar", server.uri()),
+                    "filename": "qfapi-8.0.0.jar",
+                    "primary": true,
+                    "size": qfapi_bytes.len(),
+                    "hashes": { "sha512": qfapi_sha }
+                }],
+                "dependencies": []
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    for (pid, title) in [
+        ("proj_root", "RootMod"),
+        ("proj_depA", "DepA"),
+        ("qvIfYCYJ", "QFAPI"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/project/{pid}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": pid,
+                "slug": pid,
+                "title": title,
+                "description": "Desc",
+                "body": "# Markdown"
+            })))
+            .mount(&server)
+            .await;
+    }
+
+    for (p, bytes) in [
+        ("/cdn/root.jar", root_bytes.as_slice()),
+        ("/cdn/depA.jar", pinned_bytes.as_slice()),
+        ("/cdn/qfapi.jar", qfapi_bytes.as_slice()),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+    }
+
+    let cancel = CancellationToken::new();
+    let result = content
+        .install_mod_with_deps(&inst.id, "ver_root", "t-deps", |_| {}, &cancel)
+        .await
+        .unwrap();
+
+    assert_eq!(result.primary.file_name, "root.jar");
+    assert_eq!(result.dependencies.len(), 2);
+
+    let dep_ids: HashSet<String> = result
+        .dependencies
+        .iter()
+        .filter_map(|d| d.project_id.clone())
+        .collect();
+    assert!(dep_ids.contains("proj_depA"));
+    assert!(dep_ids.contains("qvIfYCYJ"));
+    assert!(!dep_ids.contains("P7dR8mSH"));
+    assert!(!dep_ids.contains("proj_optB"));
+
+    let mods_dir = core.paths.instance_game_root(&inst.id).join("mods");
+    assert!(mods_dir.join("root.jar").is_file());
+    assert!(mods_dir.join("depA-2.1.0.jar").is_file());
+    assert!(mods_dir.join("qfapi-8.0.0.jar").is_file());
+
+    // Installing again skips already-installed dependencies.
+    let second = content
+        .install_mod_with_deps(&inst.id, "ver_root", "t-deps-2", |_| {}, &cancel)
+        .await
+        .unwrap();
+    assert!(second.dependencies.is_empty());
+    assert!(second.skipped_already_installed.contains(&"proj_depA".to_string()));
+    assert!(second.skipped_already_installed.contains(&"qvIfYCYJ".to_string()));
+}
+
+#[tokio::test]
+async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "FastQueue".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+    );
+
+    // Categories endpoint hit only ONCE thanks to in-memory cache.
+    Mock::given(method("GET"))
+        .and(path("/tag/category"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "name": "optimization", "icon": "<svg/>", "header": "categories", "project_type": "mod" },
+            { "name": "shader-cat", "icon": "<svg/>", "header": "categories", "project_type": "shader" }
+        ])))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Project page endpoint hit only ONCE thanks to in-memory cache.
+    Mock::given(method("GET"))
+        .and(path("/project/AANobbMI"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "AANobbMI",
+            "slug": "sodium",
+            "title": "Sodium",
+            "description": "Fast renderer",
+            "body": "# Sodium\nFull markdown page.",
+            "icon_url": "https://cdn.modrinth.com/icon.png",
+            "categories": ["optimization"],
+            "client_side": "required",
+            "server_side": "unsupported",
+            "downloads": 50000000,
+            "followers": 90000,
+            "license": { "id": "LGPL-3.0-only", "url": "https://opensource.org" },
+            "source_url": "https://github.com/CaffeineMC/sodium",
+            "published": "2020-01-01T00:00:00Z",
+            "updated": "2025-01-01T00:00:00Z",
+            "game_versions": ["1.21.4"],
+            "loaders": ["fabric"],
+            "gallery": [{ "url": "https://cdn.modrinth.com/g1.png", "title": "FPS", "featured": true }],
+            "versions": ["v1", "v2"]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let jar_bytes = b"sodium-fast-jar";
+    let sha512 = hex::encode(Sha512::digest(jar_bytes));
+
+    Mock::given(method("GET"))
+        .and(path("/project/AANobbMI/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "ver_sod_1",
+                "project_id": "AANobbMI",
+                "name": "Sodium 0.6.5",
+                "version_number": "0.6.5",
+                "version_type": "release",
+                "date_published": "2025-02-01T00:00:00Z",
+                "files": [{
+                    "url": format!("{}/cdn/sodium-0.6.5.jar", server.uri()),
+                    "filename": "sodium-0.6.5.jar",
+                    "primary": true,
+                    "size": jar_bytes.len(),
+                    "hashes": { "sha512": sha512 }
+                }],
+                "dependencies": []
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/sodium-0.6.5.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jar_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "hits": [],
+            "total_hits": 0,
+            "offset": 0,
+            "limit": 25
+        })))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+
+    // Verify category filtering & caching.
+    let cats1 = content.list_categories(&cancel).await.unwrap();
+    let cats2 = content.list_categories(&cancel).await.unwrap();
+    assert_eq!(cats1.len(), 1);
+    assert_eq!(cats1[0].name, "optimization");
+    assert_eq!(cats2.len(), 1);
+
+    // Verify project detail & caching.
+    let detail1 = content.get_project("AANobbMI", &cancel).await.unwrap();
+    let detail2 = content.get_project("AANobbMI", &cancel).await.unwrap();
+    assert_eq!(detail1.body, "# Sodium\nFull markdown page.");
+    assert_eq!(detail1.gallery.len(), 1);
+    assert_eq!(detail1.versions_count, 2);
+    assert_eq!(detail2.title, "Sodium");
+
+    // Verify filtered search succeeds with categories, environment, and open_source_only.
+    let _ = content
+        .search_mods(
+            ModSearchQuery {
+                query: "sodium".to_string(),
+                minecraft_version: "1.21.4".to_string(),
+                loader: LoaderKind::Fabric,
+                offset: 0,
+                limit: 25,
+                sort: ModSearchSort::Downloads,
+                categories: vec!["optimization".to_string()],
+                environment: Some(ModEnvironmentFilter::Client),
+                open_source_only: true,
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+
+    // Verify non-blocking queue: immediate enqueue, duplicate deduplication, and background completion.
+    struct QueueSpy {
+        events: std::sync::Mutex<Vec<ContentQueueUpdatedEvent>>,
+    }
+    impl ContentQueueObserver for QueueSpy {
+        fn on_queue_updated(&self, event: ContentQueueUpdatedEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    let spy = std::sync::Arc::new(QueueSpy {
+        events: std::sync::Mutex::new(Vec::new()),
+    });
+    let queue = ContentInstallQueue::new();
+
+    let first_item = queue
+        .enqueue(
+            content.clone(),
+            core.tasks.clone(),
+            inst.id.clone(),
+            "Sodium".to_string(),
+            ContentInstallTarget::Latest {
+                project_id: "AANobbMI".to_string(),
+                preferred_channel: Some(ReleaseChannel::Release),
+            },
+            Some(spy.clone()),
+        )
+        .unwrap();
+
+    // Pressing Enter twice on the same mod deduplicates while active.
+    let dup_item = queue
+        .enqueue(
+            content.clone(),
+            core.tasks.clone(),
+            inst.id.clone(),
+            "Sodium".to_string(),
+            ContentInstallTarget::Latest {
+                project_id: "AANobbMI".to_string(),
+                preferred_channel: Some(ReleaseChannel::Release),
+            },
+            Some(spy.clone()),
+        )
+        .unwrap();
+    assert_eq!(first_item.task_id, dup_item.task_id);
+
+    // Wait briefly for background task to complete.
+    let mut final_status = ContentQueueStatus::Queued;
+    for _ in 0..40 {
+        let items = queue.list(Some(&inst.id)).unwrap();
+        if let Some(it) = items.iter().find(|i| i.task_id == first_item.task_id) {
+            final_status = it.status;
+            if !final_status.is_active() {
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(final_status, ContentQueueStatus::Installed);
+    assert!(!spy.events.lock().unwrap().is_empty());
+    assert!(core
+        .paths
+        .instance_game_root(&inst.id)
+        .join("mods")
+        .join("sodium-0.6.5.jar")
+        .is_file());
+
+    queue.clear_finished(Some(&inst.id), Some(spy)).unwrap();
+    assert!(queue.list(Some(&inst.id)).unwrap().is_empty());
 }

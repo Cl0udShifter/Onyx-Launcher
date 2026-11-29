@@ -1,0 +1,309 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use ulid::Ulid;
+
+use crate::TaskRegistry;
+use crate::content::{ContentService, ReleaseChannel};
+use crate::error::{CoreError, CoreResult};
+use crate::launch::TaskState;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ContentInstallTarget {
+    Latest {
+        #[serde(rename = "projectId")]
+        project_id: String,
+        #[serde(rename = "preferredChannel", default)]
+        preferred_channel: Option<ReleaseChannel>,
+    },
+    ExactVersion {
+        #[serde(rename = "versionId")]
+        version_id: String,
+        #[serde(rename = "projectId", default)]
+        project_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ContentQueueStatus {
+    Queued,
+    Resolving,
+    Downloading,
+    Installed,
+    Failed,
+    Cancelled,
+}
+
+impl ContentQueueStatus {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Queued | Self::Resolving | Self::Downloading)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentQueueItem {
+    pub task_id: String,
+    pub instance_id: String,
+    pub project_id: Option<String>,
+    pub version_id: Option<String>,
+    pub title: String,
+    pub status: ContentQueueStatus,
+    #[specta(type = f64)]
+    pub current: u64,
+    #[specta(type = f64)]
+    pub total: u64,
+    pub dependencies_count: u32,
+    pub error: Option<String>,
+    pub updated_at_utc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentQueueUpdatedEvent {
+    pub items: Vec<ContentQueueItem>,
+}
+
+pub trait ContentQueueObserver: Send + Sync {
+    fn on_queue_updated(&self, event: ContentQueueUpdatedEvent);
+}
+
+#[derive(Clone)]
+pub struct ContentInstallQueue {
+    items: Arc<Mutex<HashMap<String, ContentQueueItem>>>,
+    order: Arc<Mutex<Vec<String>>>,
+}
+
+impl Default for ContentInstallQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ContentInstallQueue {
+    pub fn new() -> Self {
+        Self {
+            items: Arc::new(Mutex::new(HashMap::new())),
+            order: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Enqueues a mod installation in the background and returns immediately.
+    /// Deduplicates if an active item for the same `(instance_id, project_id / version_id)` already exists.
+    pub fn enqueue(
+        &self,
+        content: ContentService,
+        tasks: TaskRegistry,
+        instance_id: String,
+        title: String,
+        target: ContentInstallTarget,
+        observer: Option<Arc<dyn ContentQueueObserver>>,
+    ) -> CoreResult<ContentQueueItem> {
+        let (project_id, version_id) = match &target {
+            ContentInstallTarget::Latest { project_id, .. } => (Some(project_id.clone()), None),
+            ContentInstallTarget::ExactVersion {
+                version_id,
+                project_id,
+            } => (project_id.clone(), Some(version_id.clone())),
+        };
+
+        // Deduplicate active queue items for the same mod on the same instance.
+        {
+            let guard = self
+                .items
+                .lock()
+                .map_err(|_| CoreError::storage("content queue mutex poisoned"))?;
+            if let Some(existing) = guard.values().find(|item| {
+                item.instance_id == instance_id
+                    && item.status.is_active()
+                    && ((project_id.is_some() && item.project_id == project_id)
+                        || (version_id.is_some() && item.version_id == version_id))
+            }) {
+                return Ok(existing.clone());
+            }
+        }
+
+        let task_id = format!("modq_{}", Ulid::new());
+        let item = ContentQueueItem {
+            task_id: task_id.clone(),
+            instance_id: instance_id.clone(),
+            project_id,
+            version_id,
+            title,
+            status: ContentQueueStatus::Queued,
+            current: 0,
+            total: 100,
+            dependencies_count: 0,
+            error: None,
+            updated_at_utc: Utc::now().to_rfc3339(),
+        };
+
+        {
+            let mut items = self
+                .items
+                .lock()
+                .map_err(|_| CoreError::storage("content queue mutex poisoned"))?;
+            let mut order = self
+                .order
+                .lock()
+                .map_err(|_| CoreError::storage("content queue order poisoned"))?;
+            items.insert(task_id.clone(), item.clone());
+            order.push(task_id.clone());
+        }
+        self.notify(&observer);
+
+        let queue = self.clone();
+        let cancel = tasks.register(&task_id);
+        let tid = task_id.clone();
+
+        tokio::spawn(async move {
+            queue.update_item(&tid, &observer, |it| {
+                it.status = ContentQueueStatus::Resolving;
+                it.updated_at_utc = Utc::now().to_rfc3339();
+            });
+
+            let q_prog = queue.clone();
+            let tid_prog = tid.clone();
+            let obs_prog = observer.clone();
+            let progress_cb = move |evt: crate::launch::TaskProgressEvent| {
+                q_prog.update_item(&tid_prog, &obs_prog, |it| {
+                    it.current = evt.current;
+                    it.total = evt.total.max(1);
+                    if evt.step == "download" {
+                        it.status = ContentQueueStatus::Downloading;
+                    } else if evt.step == "dependencies" {
+                        it.status = ContentQueueStatus::Resolving;
+                    } else if evt.state == TaskState::Succeeded {
+                        it.status = ContentQueueStatus::Installed;
+                    }
+                    it.updated_at_utc = Utc::now().to_rfc3339();
+                });
+            };
+
+            let res = match target {
+                ContentInstallTarget::Latest {
+                    project_id,
+                    preferred_channel,
+                } => {
+                    content
+                        .install_latest_with_deps(
+                            &instance_id,
+                            &project_id,
+                            preferred_channel,
+                            &tid,
+                            progress_cb,
+                            &cancel,
+                        )
+                        .await
+                }
+                ContentInstallTarget::ExactVersion { version_id, .. } => {
+                    content
+                        .install_mod_with_deps(&instance_id, &version_id, &tid, progress_cb, &cancel)
+                        .await
+                }
+            };
+
+            tasks.finish(&tid);
+
+            match res {
+                Ok(installed) => {
+                    queue.update_item(&tid, &observer, |it| {
+                        it.status = ContentQueueStatus::Installed;
+                        it.project_id = installed.primary.project_id.clone().or(it.project_id.clone());
+                        it.version_id = installed.primary.version_id.clone().or(it.version_id.clone());
+                        it.dependencies_count = installed.dependencies.len() as u32;
+                        it.current = it.total.max(1);
+                        it.error = None;
+                        it.updated_at_utc = Utc::now().to_rfc3339();
+                    });
+                }
+                Err(CoreError::Cancelled) => {
+                    queue.update_item(&tid, &observer, |it| {
+                        it.status = ContentQueueStatus::Cancelled;
+                        it.error = None;
+                        it.updated_at_utc = Utc::now().to_rfc3339();
+                    });
+                }
+                Err(err) => {
+                    queue.update_item(&tid, &observer, |it| {
+                        it.status = ContentQueueStatus::Failed;
+                        it.error = Some(err.to_string());
+                        it.updated_at_utc = Utc::now().to_rfc3339();
+                    });
+                }
+            }
+        });
+
+        Ok(item)
+    }
+
+    pub fn list(&self, instance_id: Option<&str>) -> CoreResult<Vec<ContentQueueItem>> {
+        let items = self
+            .items
+            .lock()
+            .map_err(|_| CoreError::storage("content queue mutex poisoned"))?;
+        let order = self
+            .order
+            .lock()
+            .map_err(|_| CoreError::storage("content queue order poisoned"))?;
+        Ok(order
+            .iter()
+            .filter_map(|id| items.get(id))
+            .filter(|it| instance_id.map(|iid| it.instance_id == iid).unwrap_or(true))
+            .cloned()
+            .collect())
+    }
+
+    pub fn clear_finished(
+        &self,
+        instance_id: Option<&str>,
+        observer: Option<Arc<dyn ContentQueueObserver>>,
+    ) -> CoreResult<()> {
+        {
+            let mut items = self
+                .items
+                .lock()
+                .map_err(|_| CoreError::storage("content queue mutex poisoned"))?;
+            let mut order = self
+                .order
+                .lock()
+                .map_err(|_| CoreError::storage("content queue order poisoned"))?;
+            items.retain(|_, it| {
+                let matches_inst = instance_id.map(|iid| it.instance_id == iid).unwrap_or(true);
+                !(matches_inst && !it.status.is_active())
+            });
+            order.retain(|id| items.contains_key(id));
+        }
+        self.notify(&observer);
+        Ok(())
+    }
+
+    fn update_item<F>(
+        &self,
+        task_id: &str,
+        observer: &Option<Arc<dyn ContentQueueObserver>>,
+        mutate: F,
+    ) where
+        F: FnOnce(&mut ContentQueueItem),
+    {
+        if let Ok(mut guard) = self.items.lock()
+            && let Some(item) = guard.get_mut(task_id)
+        {
+            mutate(item);
+        }
+        self.notify(observer);
+    }
+
+    fn notify(&self, observer: &Option<Arc<dyn ContentQueueObserver>>) {
+        if let Some(obs) = observer
+            && let Ok(items) = self.list(None)
+        {
+            obs.on_queue_updated(ContentQueueUpdatedEvent { items });
+        }
+    }
+}
