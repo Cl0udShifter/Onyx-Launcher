@@ -1130,3 +1130,181 @@ async fn updater_check_download_sha256_and_running_instance_guard() {
         .unwrap_err();
     assert!(matches!(invalid, CoreError::Validation { .. }));
 }
+
+#[tokio::test]
+async fn meta_fabric_resolves_intermediary_matching_minecraft_version() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+    let meta = MetaService::with_base_url(core.paths.clone(), core.net.clone(), server.uri());
+
+    let mc_ver_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.minecraft",
+        "name": "Minecraft",
+        "version": "26.3",
+        "type": "release",
+        "mainClass": "net.minecraft.client.main.Main",
+        "compatibleJavaMajors": [21]
+    }))
+    .unwrap();
+    let mc_ver_sha = hex::encode(Sha256::digest(&mc_ver_json));
+
+    let mc_idx_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.minecraft",
+        "name": "Minecraft",
+        "versions": [
+            { "version": "26.4-pre-2", "type": "snapshot", "sha256": "unused" },
+            { "version": "26.3", "type": "release", "recommended": true, "sha256": mc_ver_sha }
+        ]
+    }))
+    .unwrap();
+    let mc_idx_sha = hex::encode(Sha256::digest(&mc_idx_json));
+
+    let inter_26_3_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.fabricmc.intermediary",
+        "name": "Intermediary Mappings",
+        "version": "26.3",
+        "requires": [{ "uid": "net.minecraft", "equals": "26.3" }]
+    }))
+    .unwrap();
+    let inter_26_3_sha = hex::encode(Sha256::digest(&inter_26_3_json));
+
+    // Newer snapshot 26.4-pre-2 appears FIRST in intermediary index, reproducing the real Prism Meta layout.
+    let inter_idx_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.fabricmc.intermediary",
+        "name": "Intermediary Mappings",
+        "versions": [
+            {
+                "version": "26.4-pre-2",
+                "sha256": "unused",
+                "requires": [{ "uid": "net.minecraft", "equals": "26.4-pre-2" }]
+            },
+            {
+                "version": "26.3",
+                "sha256": inter_26_3_sha,
+                "requires": [{ "uid": "net.minecraft", "equals": "26.3" }]
+            }
+        ]
+    }))
+    .unwrap();
+    let inter_idx_sha = hex::encode(Sha256::digest(&inter_idx_json));
+
+    // Fabric Loader requires intermediary without equals/suggests.
+    let fabric_ver_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.fabricmc.fabric-loader",
+        "name": "Fabric Loader",
+        "version": "0.16.10",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "requires": [{ "uid": "net.fabricmc.intermediary" }]
+    }))
+    .unwrap();
+    let fabric_ver_sha = hex::encode(Sha256::digest(&fabric_ver_json));
+
+    let fabric_idx_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.fabricmc.fabric-loader",
+        "name": "Fabric Loader",
+        "versions": [
+            { "version": "0.16.10", "recommended": true, "sha256": fabric_ver_sha }
+        ]
+    }))
+    .unwrap();
+    let fabric_idx_sha = hex::encode(Sha256::digest(&fabric_idx_json));
+
+    let root_json = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "packages": [
+            { "uid": "net.minecraft", "name": "Minecraft", "sha256": mc_idx_sha },
+            { "uid": "net.fabricmc.intermediary", "name": "Intermediary", "sha256": inter_idx_sha },
+            { "uid": "net.fabricmc.fabric-loader", "name": "Fabric Loader", "sha256": fabric_idx_sha }
+        ]
+    }))
+    .unwrap();
+
+    for (p, body) in [
+        ("/index.json", root_json),
+        ("/net.minecraft/index.json", mc_idx_json),
+        ("/net.minecraft/26.3.json", mc_ver_json),
+        ("/net.fabricmc.intermediary/index.json", inter_idx_json),
+        ("/net.fabricmc.intermediary/26.3.json", inter_26_3_json),
+        ("/net.fabricmc.fabric-loader/index.json", fabric_idx_json),
+        ("/net.fabricmc.fabric-loader/0.16.10.json", fabric_ver_json),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+    }
+
+    let cancel = CancellationToken::new();
+    let components = meta
+        .resolve_components("26.3", LoaderKind::Fabric, Some("0.16.10"), &cancel)
+        .await
+        .unwrap();
+
+    let pairs: Vec<(&str, &str)> = components
+        .iter()
+        .map(|c| (c.uid.as_str(), c.version.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("net.minecraft", "26.3"),
+            ("net.fabricmc.intermediary", "26.3"),
+            ("net.fabricmc.fabric-loader", "0.16.10"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn msa_loopback_authorize_url_contains_scope_and_pkce() {
+    let (_dir, core) = setup_test_core();
+    let cancel = CancellationToken::new();
+    let cancel_clone = cancel.clone();
+
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let captured_clone = captured.clone();
+
+    let res = core
+        .auth
+        .login_msa_loopback(
+            Some(Box::new(move |url| {
+                *captured_clone.lock().unwrap() = url.to_string();
+                cancel_clone.cancel();
+            })),
+            &cancel,
+        )
+        .await;
+
+    assert!(matches!(res, Err(CoreError::Cancelled)));
+
+    let url_str = captured.lock().unwrap().clone();
+    let parsed = url::Url::parse(&url_str).expect("valid authorize url");
+    let params: std::collections::HashMap<String, String> = parsed
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+
+    assert_eq!(
+        params.get("scope").map(String::as_str),
+        Some("XboxLive.SignIn XboxLive.offline_access")
+    );
+    assert_eq!(params.get("response_type").map(String::as_str), Some("code"));
+    assert_eq!(
+        params.get("code_challenge_method").map(String::as_str),
+        Some("S256")
+    );
+    assert_eq!(
+        params.get("prompt").map(String::as_str),
+        Some("select_account")
+    );
+    assert!(params.contains_key("client_id"));
+    assert!(params.contains_key("redirect_uri"));
+    assert!(params.contains_key("state"));
+    assert!(params.contains_key("code_challenge"));
+}

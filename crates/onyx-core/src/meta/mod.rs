@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -493,10 +493,10 @@ impl MetaService {
         }
 
         let mut resolved: HashMap<String, VersionFile> = HashMap::new();
-        let mut queue: Vec<(String, String)> = requested;
+        let mut queue: VecDeque<(String, String)> = requested.into_iter().collect();
         let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
 
-        while let Some((uid, version)) = queue.pop() {
+        while let Some((uid, version)) = queue.pop_front() {
             if !seen_pairs.insert((uid.clone(), version.clone())) {
                 continue;
             }
@@ -532,15 +532,40 @@ impl MetaService {
                     sug.clone()
                 } else {
                     let dep_pkg = self.fetch_package_index(&req.uid, cancel).await?;
+                    let is_mc_compatible = |e: &&PackageVersionEntry| match e
+                        .requires
+                        .iter()
+                        .find(|r| r.uid == UID_MINECRAFT)
+                    {
+                        Some(mc_req) => mc_req
+                            .equals
+                            .as_deref()
+                            .map(|eq| eq == minecraft_version)
+                            .unwrap_or(true),
+                        None => true,
+                    };
                     dep_pkg
                         .versions
                         .iter()
+                        .filter(is_mc_compatible)
                         .find(|e| e.recommended)
-                        .or_else(|| dep_pkg.versions.first())
+                        .or_else(|| {
+                            dep_pkg
+                                .versions
+                                .iter()
+                                .filter(is_mc_compatible)
+                                .find(|e| e.version == minecraft_version)
+                        })
+                        .or_else(|| dep_pkg.versions.iter().find(is_mc_compatible))
                         .map(|e| e.version.clone())
-                        .ok_or_else(|| CoreError::not_found("meta_package", &req.uid))?
+                        .ok_or_else(|| {
+                            CoreError::not_found(
+                                format!("meta:{}", req.uid),
+                                format!("compatible with Minecraft {minecraft_version}"),
+                            )
+                        })?
                 };
-                queue.push((req.uid.clone(), dep_ver));
+                queue.push_back((req.uid.clone(), dep_ver));
             }
 
             resolved.insert(uid, vf);
