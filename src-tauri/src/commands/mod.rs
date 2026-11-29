@@ -487,7 +487,7 @@ pub async fn content_install_latest(
 
 #[tauri::command]
 #[specta::specta]
-pub fn content_enqueue_install(
+pub async fn content_enqueue_install(
     app: AppHandle,
     core: State<'_, OnyxCore>,
     instance_id: String,

@@ -161,7 +161,7 @@ impl ContentInstallQueue {
         let cancel = tasks.register(&task_id);
         let tid = task_id.clone();
 
-        tokio::spawn(async move {
+        let fut = async move {
             queue.update_item(&tid, &observer, |it| {
                 it.status = ContentQueueStatus::Resolving;
                 it.updated_at_utc = Utc::now().to_rfc3339();
@@ -237,7 +237,20 @@ impl ContentInstallQueue {
                     });
                 }
             }
-        });
+        };
+
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(fut);
+        } else {
+            std::thread::spawn(move || {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    rt.block_on(fut);
+                }
+            });
+        }
 
         Ok(item)
     }

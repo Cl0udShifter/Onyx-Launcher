@@ -1893,3 +1893,36 @@ async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
     queue.clear_finished(Some(&inst.id), Some(spy)).unwrap();
     assert!(queue.list(Some(&inst.id)).unwrap().is_empty());
 }
+
+#[test]
+fn content_queue_enqueue_does_not_panic_outside_tokio_runtime() {
+    let (_dir, core) = setup_test_core();
+    let item = core
+        .content_queue
+        .enqueue(
+            core.content.clone(),
+            core.tasks.clone(),
+            "nonexistent-instance".to_string(),
+            "Sodium".to_string(),
+            ContentInstallTarget::Latest {
+                project_id: "AANobbMI".to_string(),
+                preferred_channel: Some(ReleaseChannel::Release),
+            },
+            None,
+        )
+        .expect("enqueue outside Tokio runtime must not panic");
+
+    // Wait briefly for the background fallback runtime to mark the item failed (missing instance).
+    let mut final_status = item.status;
+    for _ in 0..40 {
+        let list = core.content_queue.list(Some("nonexistent-instance")).unwrap();
+        if let Some(found) = list.iter().find(|i| i.task_id == item.task_id) {
+            final_status = found.status;
+            if !final_status.is_active() {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(final_status, ContentQueueStatus::Failed);
+}
