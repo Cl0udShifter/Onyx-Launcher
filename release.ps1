@@ -127,8 +127,13 @@ try {
     if (-not (Test-Path $standaloneSrc)) {
         throw "Standalone binary not found at $standaloneSrc"
     }
-    Copy-Item -Force $standaloneSrc $standaloneDst
-    Write-Host "==> Updated local executable: $standaloneDst" -ForegroundColor Green
+    try {
+        Copy-Item -Force $standaloneSrc $standaloneDst
+        Write-Host "==> Updated local executable: $standaloneDst" -ForegroundColor Green
+    }
+    catch {
+        Write-Warning "Could not overwrite $standaloneDst (is Onyx-Launcher.exe currently running?). Continuing with release."
+    }
 
     $nsisDir = Join-Path $root "target\release\bundle\nsis"
     $installer = Get-ChildItem -Path $nsisDir -Filter "*_${targetVersion}_*-setup.exe" | Select-Object -First 1

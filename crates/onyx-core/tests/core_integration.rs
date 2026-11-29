@@ -1304,7 +1304,81 @@ async fn msa_loopback_authorize_url_contains_scope_and_pkce() {
         Some("select_account")
     );
     assert!(params.contains_key("client_id"));
-    assert!(params.contains_key("redirect_uri"));
+    let redirect = params.get("redirect_uri").expect("redirect_uri");
+    assert!(
+        redirect.starts_with("http://127.0.0.1:") && redirect.ends_with('/'),
+        "redirect_uri must use root loopback path '/': got {redirect}"
+    );
+    assert!(
+        !redirect.ends_with("/callback"),
+        "redirect_uri must not append /callback: got {redirect}"
+    );
     assert!(params.contains_key("state"));
     assert!(params.contains_key("code_challenge"));
+}
+
+#[tokio::test]
+async fn launch_pipeline_emits_live_preparation_logs() {
+    use onyx_core::launch::{
+        InstanceStateChangedEvent, LaunchObserver, LogEntry, TaskProgressEvent,
+    };
+
+    struct CapturingObserver {
+        logs: std::sync::Mutex<Vec<LogEntry>>,
+    }
+
+    impl LaunchObserver for CapturingObserver {
+        fn on_progress(&self, _event: TaskProgressEvent) {}
+        fn on_logs(&self, entries: Vec<LogEntry>) {
+            self.logs.lock().unwrap().extend(entries);
+        }
+        fn on_state_changed(&self, _event: InstanceStateChangedEvent) {}
+    }
+
+    let (_dir, core) = setup_test_core();
+    let acc = core.auth.add_offline_account("LogTester").unwrap();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "LogTestInst".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let observer = std::sync::Arc::new(CapturingObserver {
+        logs: std::sync::Mutex::new(Vec::new()),
+    });
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+
+    let _ = core
+        .launch
+        .launch_instance(
+            LaunchRequest {
+                instance_id: inst.id.clone(),
+                account_id: Some(acc.id),
+                mode: LaunchMode::Offline,
+                quick_play_server: None,
+                quick_play_world: None,
+            },
+            "task-logs-1".to_string(),
+            core.get_settings().unwrap(),
+            observer.clone(),
+            cancel,
+        )
+        .await;
+
+    let streamed = observer.logs.lock().unwrap();
+    assert!(
+        streamed.iter().any(|e| e.level == LogLevel::Launcher && e.message.contains("Preparing instance")),
+        "expected live Launcher log entry during preparation, got: {:?}",
+        *streamed
+    );
+    let stored = core.launch.get_recent_logs(&inst.id, 50).unwrap();
+    assert!(!stored.is_empty());
 }

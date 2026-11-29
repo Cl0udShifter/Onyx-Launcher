@@ -605,6 +605,13 @@ impl LaunchService {
             } else {
                 TaskState::Failed
             };
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Error,
+                "launch",
+                format!("Launch failed: {err}"),
+                &observer,
+            );
             progress.emit_force("failed", 0, 1, &err.to_string(), state);
             if self.instances.get_run_state(&instance.id) != InstanceRunState::Crashed {
                 self.set_state(&instance.id, InstanceRunState::Idle, None, &observer);
@@ -622,6 +629,17 @@ impl LaunchService {
         observer: &Arc<dyn LaunchObserver>,
         cancel: &CancellationToken,
     ) -> CoreResult<()> {
+        self.emit_launcher_log(
+            &instance.id,
+            LogLevel::Launcher,
+            "launch",
+            format!(
+                "Preparing instance '{}' (Minecraft {}, loader: {:?}, mode: {:?})",
+                instance.name, instance.minecraft_version, instance.loader, req.mode
+            ),
+            observer,
+        );
+
         // Step 1: Resolve account & acquire lock
         progress.emit_force("auth", 0, 6, "Resolving account session", TaskState::Running);
         let account_id_opt = req
@@ -633,6 +651,13 @@ impl LaunchService {
             req.mode == LaunchMode::Offline,
             req.mode == LaunchMode::Demo,
         )?;
+        self.emit_launcher_log(
+            &instance.id,
+            LogLevel::Launcher,
+            "auth",
+            format!("Using account '{}' ({})", session.player_name, session.user_type),
+            observer,
+        );
         let sanitizer = LogSanitizer::new(&session.session, &session.access_token, &session.uuid);
         let locked_account_id = session.uuid.clone();
         self.auth.acquire_account_lock(&locked_account_id)?;
@@ -658,6 +683,13 @@ impl LaunchService {
                 "Resolving Minecraft and loader components",
                 TaskState::Running,
             );
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Launcher,
+                "meta",
+                "Resolving Minecraft and loader metadata...",
+                observer,
+            );
             let version_files = self
                 .meta
                 .resolve_components(
@@ -668,26 +700,92 @@ impl LaunchService {
                 )
                 .await?;
             let profile = merge_version_files(&version_files)?;
+            let comp_summary = version_files
+                .iter()
+                .map(|c| format!("{}@{}", c.uid, c.version))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Launcher,
+                "meta",
+                format!(
+                    "Resolved {} component(s): {} (mainClass: {})",
+                    version_files.len(),
+                    comp_summary,
+                    profile.main_class
+                ),
+                observer,
+            );
 
             // Step 4: Select or auto-install Java
             progress.emit_force("java", 2, 6, "Selecting compatible Java runtime", TaskState::Running);
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Launcher,
+                "java",
+                format!(
+                    "Checking Java runtime (required majors: {:?})...",
+                    profile.compatible_java_majors
+                ),
+                observer,
+            );
             let java = self
-                .resolve_java(instance, settings, &profile.compatible_java_majors, cancel)
+                .resolve_java(
+                    instance,
+                    settings,
+                    &profile.compatible_java_majors,
+                    observer,
+                    cancel,
+                )
                 .await?;
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Launcher,
+                "java",
+                format!(
+                    "Selected Java {} ({}, {:?}) at {}",
+                    java.version, java.vendor, java.arch, java.path
+                ),
+                observer,
+            );
 
             // Step 5: Download libraries & assets (or verify offline)
             progress.emit_force("libraries", 3, 6, "Preparing game libraries", TaskState::Running);
             let (classpath_entries, native_jars) = self
-                .prepare_libraries(&profile, &java, req.mode == LaunchMode::Offline, progress, cancel)
+                .prepare_libraries(
+                    &instance.id,
+                    &profile,
+                    &java,
+                    req.mode == LaunchMode::Offline,
+                    progress,
+                    observer,
+                    cancel,
+                )
                 .await?;
 
             progress.emit_force("assets", 4, 6, "Preparing game assets", TaskState::Running);
             let game_assets_dir = self
-                .prepare_assets(&profile, &game_root, req.mode == LaunchMode::Offline, progress, cancel)
+                .prepare_assets(
+                    &instance.id,
+                    &profile,
+                    &game_root,
+                    req.mode == LaunchMode::Offline,
+                    progress,
+                    observer,
+                    cancel,
+                )
                 .await?;
 
             // Step 6: Extract natives
             progress.emit_force("natives", 5, 6, "Extracting native libraries", TaskState::Running);
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Launcher,
+                "natives",
+                format!("Extracting {} native archive(s)...", native_jars.len()),
+                observer,
+            );
             for (jar, exclude) in &native_jars {
                 extract_natives_jar(jar, &natives_dir, exclude)?;
             }
@@ -719,6 +817,13 @@ impl LaunchService {
                 maybe_write_argfile(&full_args, java.major, &argfile_path)?;
 
             progress.emit_force("launch", 6, 6, "Starting Minecraft process", TaskState::Succeeded);
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Launcher,
+                "launch",
+                format!("Launching {} (mainClass: {})", java.path, profile.main_class),
+                observer,
+            );
             self.set_state(&instance.id, InstanceRunState::Running, None, observer);
 
             // Spawn javaw.exe with clean environment + Onyx env vars
@@ -921,6 +1026,7 @@ impl LaunchService {
         instance: &InstanceManifest,
         settings: &GlobalSettings,
         required_majors: &[u32],
+        observer: &Arc<dyn LaunchObserver>,
         cancel: &CancellationToken,
     ) -> CoreResult<JavaInstallation> {
         let ignore_compat = instance.overrides.ignore_java_compatibility.unwrap_or(false);
@@ -960,12 +1066,31 @@ impl LaunchService {
         if settings.java.auto_download
             && let Some(&target_major) = required_majors.first()
         {
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Launcher,
+                "java",
+                format!("No local Java {target_major} found; downloading managed runtime..."),
+                observer,
+            );
+            let mut last_logged = 0u64;
             return install_managed_runtime(
                 target_major,
                 &self.net,
                 &self.paths,
                 self.meta.base_url(),
-                |_, _, _| {},
+                |current, total, msg| {
+                    if current == total || current.saturating_sub(last_logged) >= 25 {
+                        last_logged = current;
+                        self.emit_launcher_log(
+                            &instance.id,
+                            LogLevel::Launcher,
+                            "java",
+                            format!("{msg} ({current}/{total})"),
+                            observer,
+                        );
+                    }
+                },
                 cancel,
             )
             .await;
@@ -977,17 +1102,22 @@ impl LaunchService {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn prepare_libraries(
         &self,
+        instance_id: &str,
         profile: &ResolvedLaunchProfile,
         java: &JavaInstallation,
         offline: bool,
         progress: &mut ProgressThrottle,
+        observer: &Arc<dyn LaunchObserver>,
         cancel: &CancellationToken,
     ) -> CoreResult<(Vec<PathBuf>, Vec<(PathBuf, Vec<String>)>)> {
         let mut classpath = Vec::new();
         let mut native_jars = Vec::new();
         let mut missing_offline = Vec::new();
+        let mut downloaded_count = 0u64;
+        let mut cached_count = 0u64;
 
         let all_libs: Vec<(&Library, bool)> = profile
             .libraries
@@ -998,6 +1128,14 @@ impl LaunchService {
             .collect();
 
         let total = all_libs.len() as u64;
+        self.emit_launcher_log(
+            instance_id,
+            LogLevel::Launcher,
+            "libraries",
+            format!("Checking {total} libraries and natives..."),
+            observer,
+        );
+
         for (idx, (lib, add_to_cp)) in all_libs.into_iter().enumerate() {
             if !library_allowed_on_windows(&lib.rules, java.arch.rule_arch()) {
                 continue;
@@ -1027,6 +1165,16 @@ impl LaunchService {
                             s.relative_path()
                         });
                         let dest = self.paths.libraries_dir().join(&rel);
+                        let was_cached = dest.is_file();
+                        if !was_cached && !offline {
+                            self.emit_launcher_log(
+                                instance_id,
+                                LogLevel::Launcher,
+                                "libraries",
+                                format!("Downloading native: {rel}"),
+                                observer,
+                            );
+                        }
                         self.ensure_artifact(
                             &artifact.url,
                             &dest,
@@ -1036,6 +1184,11 @@ impl LaunchService {
                             cancel,
                         )
                         .await?;
+                        if was_cached {
+                            cached_count += 1;
+                        } else {
+                            downloaded_count += 1;
+                        }
                         let exclude = lib
                             .extract
                             .as_ref()
@@ -1048,6 +1201,16 @@ impl LaunchService {
 
             if let Some((url, rel, sha1)) = resolve_library_artifact(lib, &spec) {
                 let dest = self.paths.libraries_dir().join(&rel);
+                let was_cached = dest.is_file();
+                if !was_cached && !offline {
+                    self.emit_launcher_log(
+                        instance_id,
+                        LogLevel::Launcher,
+                        "libraries",
+                        format!("Downloading library: {rel}"),
+                        observer,
+                    );
+                }
                 self.ensure_artifact(
                     &url,
                     &dest,
@@ -1057,6 +1220,11 @@ impl LaunchService {
                     cancel,
                 )
                 .await?;
+                if was_cached {
+                    cached_count += 1;
+                } else {
+                    downloaded_count += 1;
+                }
                 if add_to_cp && !is_native {
                     classpath.push(dest);
                 }
@@ -1082,6 +1250,17 @@ impl LaunchService {
                 ),
             });
         }
+
+        self.emit_launcher_log(
+            instance_id,
+            LogLevel::Launcher,
+            "libraries",
+            format!(
+                "Libraries ready ({downloaded_count} downloaded, {cached_count} cached, {} classpath entries)",
+                classpath.len()
+            ),
+            observer,
+        );
 
         Ok((classpath, native_jars))
     }
@@ -1110,12 +1289,15 @@ impl LaunchService {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn prepare_assets(
         &self,
+        instance_id: &str,
         profile: &ResolvedLaunchProfile,
         game_root: &Path,
         offline: bool,
         progress: &mut ProgressThrottle,
+        observer: &Arc<dyn LaunchObserver>,
         cancel: &CancellationToken,
     ) -> CoreResult<PathBuf> {
         #[derive(Deserialize)]
@@ -1170,6 +1352,16 @@ impl LaunchService {
         let doc: AssetIndexDoc = serde_json::from_slice(&bytes)?;
         let total = doc.objects.len() as u64;
         let objects_root = self.paths.assets_dir().join("objects");
+        let mut downloaded_assets = 0u64;
+        let mut cached_assets = 0u64;
+
+        self.emit_launcher_log(
+            instance_id,
+            LogLevel::Launcher,
+            "assets",
+            format!("Checking asset index '{}' ({total} objects)...", idx_ref.id),
+            observer,
+        );
 
         for (idx, (rel_path, obj)) in doc.objects.iter().enumerate() {
             if obj.hash.len() < 2 {
@@ -1189,6 +1381,21 @@ impl LaunchService {
                 self.net
                     .download_cached(&url, &obj_path, Some(&check), true, true, cancel, None)
                     .await?;
+                downloaded_assets += 1;
+                if downloaded_assets == 1 || downloaded_assets.is_multiple_of(50) {
+                    self.emit_launcher_log(
+                        instance_id,
+                        LogLevel::Launcher,
+                        "assets",
+                        format!(
+                            "Downloading assets: {downloaded_assets} downloaded ({}/{total} checked)",
+                            idx + 1
+                        ),
+                        observer,
+                    );
+                }
+            } else {
+                cached_assets += 1;
             }
 
             if doc.r#virtual && obj_path.is_file() {
@@ -1225,6 +1432,14 @@ impl LaunchService {
             }
         }
 
+        self.emit_launcher_log(
+            instance_id,
+            LogLevel::Launcher,
+            "assets",
+            format!("Assets ready ({downloaded_assets} downloaded, {cached_assets} cached)"),
+            observer,
+        );
+
         if doc.r#virtual {
             Ok(self.paths.assets_dir().join("virtual").join(&idx_ref.id))
         } else if doc.map_to_resources {
@@ -1238,6 +1453,32 @@ impl LaunchService {
         if let Ok(mut guard) = self.logs.lock() {
             guard.insert(instance_id.to_string(), LogRingBuffer::new(max_lines));
         }
+    }
+
+    fn emit_launcher_log(
+        &self,
+        instance_id: &str,
+        level: LogLevel,
+        step: &str,
+        message: impl Into<String>,
+        observer: &Arc<dyn LaunchObserver>,
+    ) {
+        let msg = message.into();
+        let entry = if let Ok(mut guard) = self.logs.lock()
+            && let Some(buf) = guard.get_mut(instance_id)
+        {
+            buf.push(level, Some("Onyx".to_string()), Some(step.to_string()), msg)
+        } else {
+            LogEntry {
+                seq: 0,
+                timestamp_utc: Utc::now().to_rfc3339(),
+                level,
+                thread: Some("Onyx".to_string()),
+                logger: Some(step.to_string()),
+                message: msg,
+            }
+        };
+        observer.on_logs(vec![entry]);
     }
 
     fn set_state(

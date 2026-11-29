@@ -334,7 +334,7 @@ impl AuthService {
             CoreError::network(None, format!("failed to bind loopback OAuth port: {err}"))
         })?;
         let port = listener.local_addr()?.port();
-        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+        let redirect_uri = format!("http://127.0.0.1:{port}/");
 
         let (verifier, challenge) = generate_pkce_pair();
         let state = generate_random_urlsafe(16);
@@ -1167,61 +1167,73 @@ async fn wait_for_loopback_callback(
     listener: TcpListener,
     cancel: &CancellationToken,
 ) -> CoreResult<(String, String)> {
-    let (mut stream, _) = tokio::select! {
-        _ = cancel.cancelled() => return Err(CoreError::Cancelled),
-        res = listener.accept() => res.map_err(|err| CoreError::network(None, format!("loopback accept failed: {err}")))?,
-    };
+    loop {
+        let (mut stream, _) = tokio::select! {
+            _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+            res = listener.accept() => res.map_err(|err| CoreError::network(None, format!("loopback accept failed: {err}")))?,
+        };
 
-    let mut buf = [0u8; 4096];
-    let n = stream.read(&mut buf).await.unwrap_or(0);
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let first_line = request.lines().next().unwrap_or("");
-    let target = first_line.split_whitespace().nth(1).unwrap_or("/");
-    let parsed = Url::parse(&format!("http://127.0.0.1{target}")).map_err(|err| {
-        CoreError::Auth {
-            kind: AuthErrorKind::MsaCancelled,
-            message: format!("malformed OAuth callback: {err}"),
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).await.unwrap_or(0);
+        let request = String::from_utf8_lossy(&buf[..n]);
+        let first_line = request.lines().next().unwrap_or("");
+        let target = first_line.split_whitespace().nth(1).unwrap_or("/");
+        let parsed = Url::parse(&format!("http://127.0.0.1{target}")).map_err(|err| {
+            CoreError::Auth {
+                kind: AuthErrorKind::MsaCancelled,
+                message: format!("malformed OAuth callback: {err}"),
+            }
+        })?;
+
+        if parsed.path().eq_ignore_ascii_case("/favicon.ico") {
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = stream.shutdown().await;
+            continue;
         }
-    })?;
 
-    let mut code = None;
-    let mut state = None;
-    let mut error = None;
-    for (k, v) in parsed.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => state = Some(v.into_owned()),
-            "error" => error = Some(v.into_owned()),
-            _ => {}
+        let mut code = None;
+        let mut state = None;
+        let mut error = None;
+        for (k, v) in parsed.query_pairs() {
+            match k.as_ref() {
+                "code" => code = Some(v.into_owned()),
+                "state" => state = Some(v.into_owned()),
+                "error" => error = Some(v.into_owned()),
+                _ => {}
+            }
         }
-    }
 
-    let html = if error.is_none() && code.is_some() {
-        "<html><body><h2>Onyx Launcher</h2><p>Authentication complete. You can close this tab.</p></body></html>"
-    } else {
-        "<html><body><h2>Onyx Launcher</h2><p>Authentication was cancelled or failed. You can close this tab.</p></body></html>"
-    };
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        html.len(),
-        html
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
+        let html = if error.is_none() && code.is_some() {
+            "<html><body><h2>Onyx Launcher</h2><p>Authentication complete. You can close this tab.</p></body></html>"
+        } else {
+            "<html><body><h2>Onyx Launcher</h2><p>Authentication was cancelled or failed. You can close this tab.</p></body></html>"
+        };
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html.len(),
+            html
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+        let _ = stream.shutdown().await;
 
-    if let Some(err_code) = error {
-        return Err(CoreError::Auth {
-            kind: AuthErrorKind::MsaCancelled,
-            message: format!("Microsoft OAuth error: {err_code}"),
-        });
-    }
+        if let Some(err_code) = error {
+            return Err(CoreError::Auth {
+                kind: AuthErrorKind::MsaCancelled,
+                message: format!("Microsoft OAuth error: {err_code}"),
+            });
+        }
 
-    match (code, state) {
-        (Some(c), Some(s)) => Ok((c, s)),
-        _ => Err(CoreError::Auth {
-            kind: AuthErrorKind::MsaCancelled,
-            message: "OAuth callback missing code or state".to_string(),
-        }),
+        match (code, state) {
+            (Some(c), Some(s)) => return Ok((c, s)),
+            _ => {
+                return Err(CoreError::Auth {
+                    kind: AuthErrorKind::MsaCancelled,
+                    message: "OAuth callback missing code or state".to_string(),
+                });
+            }
+        }
     }
 }
 
