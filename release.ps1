@@ -143,7 +143,8 @@ try {
 
     $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLower()
     $sumsPath = Join-Path $nsisDir "SHA256SUMS.txt"
-    "$hash  $($installer.Name)" | Set-Content -NoNewline -Encoding ASCII $sumsPath
+    $ghAssetName = $installer.Name -replace ' ', '.'
+    "$hash  $ghAssetName" | Set-Content -NoNewline -Encoding ASCII $sumsPath
     Write-Host "==> Generated SHA256SUMS.txt ($hash)" -ForegroundColor Green
 
     $dirtyVersionFiles = git status --porcelain Cargo.toml package.json src-tauri/tauri.conf.json src/lib/bindings.ts

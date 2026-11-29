@@ -1382,3 +1382,102 @@ async fn launch_pipeline_emits_live_preparation_logs() {
     let stored = core.launch.get_recent_logs(&inst.id, 50).unwrap();
     assert!(!stored.is_empty());
 }
+
+#[tokio::test]
+async fn updater_revalidates_etag_and_discovers_new_release_immediately() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    let installer_bytes = b"fake-nsis-installer-v0.1.3";
+    let installer_sha = hex::encode(Sha256::digest(installer_bytes));
+    // Deliberately use space in SHA256SUMS.txt while GitHub asset name has dot.
+    let sums_txt = format!("{installer_sha}  Onyx Launcher_0.1.3_x64-setup.exe\n");
+
+    // 1st check: only v0.1.2 exists (returns ETag "etag-v12").
+    Mock::given(method("GET"))
+        .and(path("/repos/Cl0udShifter/Onyx-Launcher/releases"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"etag-v12\"")
+                .set_body_json(serde_json::json!([
+                    {
+                        "tag_name": "v0.1.2",
+                        "name": "Onyx Launcher v0.1.2",
+                        "draft": false,
+                        "prerelease": false,
+                        "assets": [{
+                            "name": "Onyx.Launcher_0.1.2_x64-setup.exe",
+                            "browser_download_url": format!("{}/dl/012.exe", server.uri()),
+                            "size": 100
+                        }]
+                    }
+                ])),
+        )
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    // 2nd check: must send If-None-Match: "etag-v12" and receive newly published v0.1.3.
+    Mock::given(method("GET"))
+        .and(path("/repos/Cl0udShifter/Onyx-Launcher/releases"))
+        .and(header("if-none-match", "\"etag-v12\""))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"etag-v13\"")
+                .set_body_json(serde_json::json!([
+                    {
+                        "tag_name": "v0.1.3",
+                        "name": "Onyx Launcher v0.1.3",
+                        "body": "Bug fixes",
+                        "draft": false,
+                        "prerelease": false,
+                        "assets": [
+                            {
+                                "name": "Onyx.Launcher_0.1.3_x64-setup.exe",
+                                "browser_download_url": format!("{}/dl/013.exe", server.uri()),
+                                "size": installer_bytes.len()
+                            },
+                            {
+                                "name": "SHA256SUMS.txt",
+                                "browser_download_url": format!("{}/dl/SHA256SUMS.txt", server.uri()),
+                                "size": sums_txt.len()
+                            }
+                        ]
+                    }
+                ])),
+        )
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/dl/SHA256SUMS.txt"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(sums_txt))
+        .mount(&server)
+        .await;
+
+    let updater = UpdaterService::with_config(
+        core.paths.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+        "Cl0udShifter/Onyx-Launcher".to_string(),
+        "0.1.2".to_string(),
+    );
+    let cancel = CancellationToken::new();
+
+    let first = updater
+        .check_for_updates(false, None, &cancel)
+        .await
+        .unwrap();
+    assert!(!first.update_available);
+
+    // Immediately re-checking must NOT be blocked by 7-day cache TTL.
+    let second = updater
+        .check_for_updates(false, None, &cancel)
+        .await
+        .unwrap();
+    assert!(second.update_available);
+    let rel = second.release.expect("v0.1.3 release");
+    assert_eq!(rel.version, "0.1.3");
+    assert_eq!(rel.sha256.as_deref(), Some(installer_sha.as_str()));
+}

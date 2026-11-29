@@ -82,8 +82,10 @@ pub fn parse_release_version(tag: &str) -> Option<Version> {
     Version::parse(trimmed).ok()
 }
 
-/// Parses a standard `SHA256SUMS.txt` file (`<hex>  <filename>` or `<hex> *<filename>`).
+/// Parses a standard `SHA256SUMS.txt` file (`<hex>  <filename>` or `<hex> *<filename>`),
+/// tolerating GitHub's space-to-dot normalization on uploaded release assets.
 pub fn parse_sha256sums(contents: &str, target_filename: &str) -> Option<String> {
+    let norm_target = target_filename.replace(' ', ".");
     for line in contents.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -93,7 +95,10 @@ pub fn parse_sha256sums(contents: &str, target_filename: &str) -> Option<String>
         let hash = parts.next()?;
         let rest = parts.collect::<Vec<_>>().join(" ");
         let fname = rest.trim_start_matches('*');
-        if fname.eq_ignore_ascii_case(target_filename) && hash.len() == 64 {
+        if (fname.eq_ignore_ascii_case(target_filename)
+            || fname.replace(' ', ".").eq_ignore_ascii_case(&norm_target))
+            && hash.len() == 64
+        {
             return Some(hash.to_ascii_lowercase());
         }
     }
@@ -171,7 +176,7 @@ impl UpdaterService {
         let url = format!("{}/repos/{}/releases?per_page=20", self.api_base_url, self.repo);
         let cache_file = self.paths.updates_dir().join("releases.json");
         self.net
-            .download_cached(&url, &cache_file, None, false, true, cancel, None)
+            .download_revalidated(&url, &cache_file, true, cancel)
             .await?;
 
         let raw = std::fs::read(&cache_file)?;

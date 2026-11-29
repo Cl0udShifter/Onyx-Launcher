@@ -144,6 +144,53 @@ impl NetClient {
         eternal: bool,
         allow_offline_fallback: bool,
         cancel: &CancellationToken,
+        on_chunk: Option<&mut (dyn FnMut(u64, Option<u64>) + Send)>,
+    ) -> CoreResult<()> {
+        self.download_cached_inner(
+            url,
+            dest,
+            expected,
+            eternal,
+            allow_offline_fallback,
+            false,
+            cancel,
+            on_chunk,
+        )
+        .await
+    }
+
+    /// Always sends conditional `If-None-Match` / `If-Modified-Since` headers to revalidate
+    /// against the remote server (e.g. GitHub Releases API) instead of serving a local TTL hit.
+    pub async fn download_revalidated(
+        &self,
+        url: &str,
+        dest: &Path,
+        allow_offline_fallback: bool,
+        cancel: &CancellationToken,
+    ) -> CoreResult<()> {
+        self.download_cached_inner(
+            url,
+            dest,
+            None,
+            false,
+            allow_offline_fallback,
+            true,
+            cancel,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn download_cached_inner(
+        &self,
+        url: &str,
+        dest: &Path,
+        expected: Option<&ExpectedChecksum>,
+        eternal: bool,
+        allow_offline_fallback: bool,
+        always_revalidate: bool,
+        cancel: &CancellationToken,
         mut on_chunk: Option<&mut (dyn FnMut(u64, Option<u64>) + Send)>,
     ) -> CoreResult<()> {
         if cancel.is_cancelled() {
@@ -154,7 +201,7 @@ impl NetClient {
         let now = Utc::now().timestamp();
 
         // Fast-path: valid local file with matching expected checksum or fresh cache entry.
-        if dest.exists() {
+        if dest.exists() && !always_revalidate {
             if let Some(check) = expected
                 && verify_file_checksum(dest, check)?
             {
