@@ -537,7 +537,6 @@ export function App() {
         route={route}
         inInstance={Boolean(activeInstance)}
         instanceTab={instanceTab}
-        instanceRunning={activeInstance?.runState === "running"}
         backLabel={dockBackLabel}
         onNavigateGlobal={(next) => {
           setBrowsingModrinth(false);

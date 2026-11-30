@@ -37,7 +37,6 @@ interface KineticDockProps {
   route: AppRoute;
   inInstance: boolean;
   instanceTab: InstanceTab;
-  instanceRunning: boolean;
   backLabel?: string;
   onNavigateGlobal: (route: AppRoute) => void;
   onSelectInstanceTab: (tab: InstanceTab) => void;
@@ -70,7 +69,6 @@ export function KineticDock({
   route,
   inInstance,
   instanceTab,
-  instanceRunning,
   backLabel = "Voltar para Biblioteca",
   onNavigateGlobal,
   onSelectInstanceTab,
@@ -192,14 +190,6 @@ export function KineticDock({
                       }`}
                     >
                       <Icon size={17} strokeWidth={1.75} />
-                      {item.id === "console" && instanceRunning ? (
-                        <span
-                          aria-label="Instancia rodando"
-                          className="font-mono-tech absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded bg-status-running px-0.5 text-[8px] font-bold text-onyx-canvas"
-                        >
-                          ON
-                        </span>
-                      ) : null}
                     </button>
                     {hoveredId === `inst_${item.id}` ? <DockTooltip label={item.label} /> : null}
                   </div>
