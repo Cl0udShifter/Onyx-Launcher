@@ -3,12 +3,14 @@ use std::sync::Arc;
 
 use onyx_core::auth::{Account, DeviceCodeChallenge};
 use onyx_core::content::{
-    ContentInstallTarget, ContentQueueItem, ContentQueueObserver, ContentQueueUpdatedEvent,
-    InstallModResult, InstalledMod, ModCategory, ModProjectDetail, ModSearchQuery,
-    ModSearchResponse, ModVersionSummary, ReleaseChannel,
+    ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
+    ContentQueueUpdatedEvent, InstallModResult, InstalledMod, LocalPackItem, ModCategory,
+    ModProjectDetail, ModSearchQuery, ModSearchResponse, ModVersionSummary, ReleaseChannel,
 };
 use onyx_core::instance::{
-    CreateInstanceInput, InstanceGroup, InstanceManifest, InstanceSummary, UpdateInstanceInput,
+    CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
+    InstanceSummary, LogFileKind, SavedServer, SavedServerInput, ScreenshotEntry,
+    UpdateInstanceInput, WorldBackupResult, WorldSummary,
 };
 use onyx_core::java::{
     JavaInstallation, JavaSource, detect_all_java, install_managed_runtime, validate_java_path,
@@ -594,4 +596,269 @@ pub fn updater_skip_version(
         .map(|v| v.trim().trim_start_matches(['v', 'V']).to_string())
         .filter(|v| !v.is_empty());
     core.update_settings(settings)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_get_overview(
+    core: State<'_, OnyxCore>,
+    id: String,
+) -> CoreResult<InstanceOverview> {
+    let settings = core.get_settings()?;
+    core.instances.get_overview(&id, &settings).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn launch_list_log_files(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+) -> CoreResult<Vec<InstanceLogFile>> {
+    core.instances.list_log_files(&instance_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn launch_read_log_file(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: LogFileKind,
+    file_name: String,
+    max_bytes: Option<u32>,
+) -> CoreResult<String> {
+    core.instances
+        .read_log_file(&instance_id, kind, &file_name, max_bytes)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_list(core: State<'_, OnyxCore>, instance_id: String) -> CoreResult<Vec<WorldSummary>> {
+    core.instances.list_worlds(&instance_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_open_folder(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    folder_name: String,
+) -> CoreResult<()> {
+    core.instances.open_world_folder(&instance_id, &folder_name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_backup(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    folder_name: String,
+) -> CoreResult<WorldBackupResult> {
+    core.instances.backup_world(&instance_id, &folder_name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_duplicate(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    folder_name: String,
+    new_folder_name: String,
+) -> CoreResult<WorldSummary> {
+    core.instances
+        .duplicate_world(&instance_id, &folder_name, &new_folder_name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_delete(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    folder_name: String,
+    move_to_trash: bool,
+) -> CoreResult<()> {
+    core.instances
+        .delete_world(&instance_id, &folder_name, move_to_trash)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn server_list(core: State<'_, OnyxCore>, instance_id: String) -> CoreResult<Vec<SavedServer>> {
+    core.instances.list_servers(&instance_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn server_upsert(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    index: Option<u32>,
+    input: SavedServerInput,
+) -> CoreResult<Vec<SavedServer>> {
+    core.instances.upsert_server(&instance_id, index, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn server_delete(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    index: u32,
+) -> CoreResult<Vec<SavedServer>> {
+    core.instances.delete_server(&instance_id, index)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn server_reorder(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    from_index: u32,
+    to_index: u32,
+) -> CoreResult<Vec<SavedServer>> {
+    core.instances
+        .reorder_server(&instance_id, from_index, to_index)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn screenshot_list(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+) -> CoreResult<Vec<ScreenshotEntry>> {
+    core.instances.list_screenshots(&instance_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn screenshot_rename(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    file_name: String,
+    new_name: String,
+) -> CoreResult<ScreenshotEntry> {
+    core.instances
+        .rename_screenshot(&instance_id, &file_name, &new_name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn screenshot_delete(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    file_name: String,
+    move_to_trash: bool,
+) -> CoreResult<()> {
+    core.instances
+        .delete_screenshot(&instance_id, &file_name, move_to_trash)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn screenshot_open_folder(core: State<'_, OnyxCore>, instance_id: String) -> CoreResult<()> {
+    core.instances.open_screenshots_folder(&instance_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn screenshot_open_file(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    file_name: String,
+) -> CoreResult<()> {
+    core.instances
+        .open_screenshot_file(&instance_id, &file_name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn screenshot_copy_to_clipboard(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    file_name: String,
+) -> CoreResult<()> {
+    core.instances
+        .copy_screenshot_to_clipboard(&instance_id, &file_name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_list_categories_for_kind(
+    core: State<'_, OnyxCore>,
+    kind: ContentKind,
+) -> CoreResult<Vec<ModCategory>> {
+    let cancel = CancellationToken::new();
+    core.content.list_categories_for_kind(kind, &cancel).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_list_versions_for_kind(
+    core: State<'_, OnyxCore>,
+    project_id: String,
+    minecraft_version: String,
+    loader: LoaderKind,
+    kind: ContentKind,
+) -> CoreResult<Vec<ModVersionSummary>> {
+    let cancel = CancellationToken::new();
+    core.content
+        .list_versions_for_kind(&project_id, &minecraft_version, loader, kind, &cancel)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_list_local_packs(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+) -> CoreResult<Vec<LocalPackItem>> {
+    core.content.list_local_packs(&instance_id, kind)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_toggle_local_pack(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+    file_name: String,
+    enabled: bool,
+) -> CoreResult<LocalPackItem> {
+    core.content
+        .toggle_local_pack(&instance_id, kind, &file_name, enabled)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_remove_local_pack(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+    file_name: String,
+    move_to_trash: bool,
+) -> CoreResult<()> {
+    core.content
+        .remove_local_pack(&instance_id, kind, &file_name, move_to_trash)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_import_local_pack(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+    source_path: String,
+) -> CoreResult<LocalPackItem> {
+    core.content
+        .import_local_pack(&instance_id, kind, Path::new(&source_path))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_open_folder(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+) -> CoreResult<()> {
+    core.content.open_content_folder(&instance_id, kind)
 }

@@ -1,16 +1,24 @@
+pub mod assets;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
+use chrono::{TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use ulid::Ulid;
 
 use crate::error::{CoreError, CoreResult};
+use crate::java::JavaInstallation;
 use crate::meta::{ComponentSpec, LoaderKind, UID_MINECRAFT};
 use crate::storage::{
     DataPaths, Database, GlobalSettings, MemorySettings, WindowSettings, read_json_optional,
     write_json_atomic,
+};
+
+pub use assets::{
+    InstanceLogFile, LogFileKind, SavedServer, SavedServerInput, ScreenshotEntry,
+    ServerResourcePackPolicy, WorldBackupResult, WorldGameMode, WorldSummary,
 };
 
 pub const INSTANCE_SCHEMA_VERSION: u32 = 1;
@@ -118,7 +126,71 @@ pub struct UpdateInstanceInput {
     pub icon_key: Option<String>,
     pub notes: Option<String>,
     pub group_id: Option<Option<String>>,
+    pub minecraft_version: Option<String>,
+    pub loader: Option<LoaderKind>,
+    pub loader_version: Option<Option<String>>,
     pub overrides: Option<InstanceOverrides>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceContentCounts {
+    pub mods_enabled: u32,
+    pub mods_total: u32,
+    pub worlds_count: u32,
+    pub servers_count: u32,
+    pub resourcepacks_count: u32,
+    pub shaderpacks_count: u32,
+    pub screenshots_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaytimeSessionDto {
+    pub id: String,
+    pub started_at_utc: String,
+    pub ended_at_utc: String,
+    #[specta(type = f64)]
+    pub duration_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceOverview {
+    pub manifest: InstanceManifest,
+    pub run_state: InstanceRunState,
+    pub counts: InstanceContentCounts,
+    #[specta(type = f64)]
+    pub disk_usage_bytes: u64,
+    pub recent_sessions: Vec<PlaytimeSessionDto>,
+    pub effective_memory: MemoryOverride,
+    pub memory_is_override: bool,
+    pub effective_java: Option<JavaInstallation>,
+    pub java_is_override: bool,
+    pub supports_quick_play: bool,
+}
+
+/// Returns true if the Minecraft version supports native `--quickPlaySingleplayer` / `--quickPlayMultiplayer` (1.20+ / 23w14a+).
+pub fn supports_quick_play(mc_version: &str) -> bool {
+    let v = mc_version.trim();
+    let parts: Vec<&str> = v.split('.').collect();
+    if parts.len() >= 2
+        && let (Ok(major), Ok(minor)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>())
+    {
+        return major > 1 || (major == 1 && minor >= 20);
+    }
+    if let Some((yr_s, rest)) = v.split_once('w')
+        && let Ok(yr) = yr_s.parse::<u32>()
+    {
+        let wk: u32 = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0);
+        return yr > 23 || (yr == 23 && wk >= 14);
+    }
+    false
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +335,122 @@ impl InstanceService {
         Ok(manifest)
     }
 
+    pub async fn get_overview(
+        &self,
+        id: &str,
+        global: &GlobalSettings,
+    ) -> CoreResult<InstanceOverview> {
+        let manifest = self.get(id)?;
+        let run_state = self.get_run_state(id);
+        let game_root = self.paths.instance_game_root(id);
+
+        // Mods count (from DB index + untracked .jar/.jar.disabled in mods/)
+        let db_mods = self.db.list_content(id, "mod").unwrap_or_default();
+        let mods_dir = game_root.join("mods");
+        let mut mods_total = 0u32;
+        let mut mods_enabled = 0u32;
+        if mods_dir.is_dir() {
+            for entry in std::fs::read_dir(&mods_dir)?.flatten() {
+                if !entry.path().is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.ends_with(".jar") {
+                    mods_total += 1;
+                    mods_enabled += 1;
+                } else if name.ends_with(".jar.disabled") {
+                    mods_total += 1;
+                }
+            }
+        } else {
+            mods_total = db_mods.len() as u32;
+            mods_enabled = db_mods.iter().filter(|m| m.enabled).count() as u32;
+        }
+
+        let worlds_count = self.list_worlds(id).map(|v| v.len() as u32).unwrap_or(0);
+        let servers_count = self.list_servers(id).map(|v| v.len() as u32).unwrap_or(0);
+        let resourcepacks_count = count_pack_entries(&game_root.join("resourcepacks"));
+        let shaderpacks_count = count_pack_entries(&game_root.join("shaderpacks"));
+        let screenshots_count = self
+            .list_screenshots(id)
+            .map(|v| v.len() as u32)
+            .unwrap_or(0);
+
+        let disk_usage_bytes = assets::dir_size_bytes(&self.paths.instance_dir(id));
+
+        let recent_sessions = self
+            .db
+            .list_recent_playtime_sessions(id, 10)?
+            .into_iter()
+            .map(|r| PlaytimeSessionDto {
+                id: r.id,
+                started_at_utc: Utc
+                    .timestamp_opt(r.started_at, 0)
+                    .single()
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                ended_at_utc: Utc
+                    .timestamp_opt(r.ended_at, 0)
+                    .single()
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default(),
+                duration_secs: r.duration_secs.max(0) as u64,
+            })
+            .collect();
+
+        let eff_mem = manifest.effective_memory(global);
+        let effective_memory = MemoryOverride {
+            min_mb: eff_mem.min_mb,
+            max_mb: eff_mem.max_mb,
+        };
+        let memory_is_override = manifest.overrides.memory.is_some();
+
+        let java_is_override = manifest.overrides.java_path.is_some();
+        let effective_java = if let Some(custom_path) = &manifest.overrides.java_path {
+            crate::java::validate_java_path(
+                std::path::Path::new(custom_path),
+                crate::java::JavaSource::Custom,
+            )
+            .await
+            .ok()
+        } else if let Some(default_path) = &global.java.default_path {
+            crate::java::validate_java_path(
+                std::path::Path::new(default_path),
+                crate::java::JavaSource::Custom,
+            )
+            .await
+            .ok()
+        } else {
+            crate::java::detect_all_java(&self.paths)
+                .await
+                .into_iter()
+                .find(|j| j.is_valid)
+        };
+
+        let quick_play = supports_quick_play(&manifest.minecraft_version);
+
+        Ok(InstanceOverview {
+            manifest,
+            run_state,
+            counts: InstanceContentCounts {
+                mods_enabled,
+                mods_total,
+                worlds_count,
+                servers_count,
+                resourcepacks_count,
+                shaderpacks_count,
+                screenshots_count,
+            },
+            disk_usage_bytes,
+            recent_sessions,
+            effective_memory,
+            memory_is_override,
+            effective_java,
+            java_is_override,
+            supports_quick_play: quick_play,
+        })
+    }
+
     pub fn create(&self, input: CreateInstanceInput) -> CoreResult<InstanceManifest> {
         let name = input.name.trim();
         if name.is_empty() {
@@ -364,6 +552,63 @@ impl InstanceService {
         }
         if let Some(group_opt) = patch.group_id {
             manifest.group_id = group_opt;
+        }
+        let changing_runtime_spec = patch.minecraft_version.is_some()
+            || patch.loader.is_some()
+            || patch.loader_version.is_some();
+        if changing_runtime_spec {
+            if matches!(
+                self.get_run_state(id),
+                InstanceRunState::Preparing | InstanceRunState::Running | InstanceRunState::Stopping
+            ) {
+                return Err(CoreError::Conflict {
+                    message: format!(
+                        "cannot change Minecraft version or loader while instance {id} is running"
+                    ),
+                });
+            }
+            if let Some(mc_ver) = patch.minecraft_version {
+                let trimmed = mc_ver.trim();
+                if trimmed.is_empty() {
+                    return Err(CoreError::validation(
+                        Some("minecraftVersion".to_string()),
+                        "minecraftVersion cannot be empty",
+                    ));
+                }
+                manifest.minecraft_version = trimmed.to_string();
+            }
+            if let Some(loader) = patch.loader {
+                manifest.loader = loader;
+                if loader == LoaderKind::Vanilla {
+                    manifest.loader_version = None;
+                }
+            }
+            if let Some(lv_opt) = patch.loader_version {
+                manifest.loader_version = lv_opt
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+            }
+            if manifest.loader != LoaderKind::Vanilla && manifest.loader_version.is_none() {
+                return Err(CoreError::validation(
+                    Some("loaderVersion".to_string()),
+                    "loaderVersion is required for non-vanilla loaders",
+                ));
+            }
+            let mut components = vec![ComponentSpec {
+                uid: UID_MINECRAFT.to_string(),
+                version: manifest.minecraft_version.clone(),
+                dependency_only: false,
+                disabled: false,
+            }];
+            if let (Some(uid), Some(ver)) = (manifest.loader.meta_uid(), &manifest.loader_version) {
+                components.push(ComponentSpec {
+                    uid: uid.to_string(),
+                    version: ver.clone(),
+                    dependency_only: false,
+                    disabled: false,
+                });
+            }
+            manifest.components = components;
         }
         if let Some(overrides) = patch.overrides {
             if let Some(mem) = &overrides.memory
@@ -512,4 +757,24 @@ impl InstanceService {
         }
         Ok(())
     }
+}
+
+fn count_pack_entries(dir: &std::path::Path) -> u32 {
+    if !dir.is_dir() {
+        return 0;
+    }
+    std::fs::read_dir(dir)
+        .ok()
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    !name.starts_with('.')
+                        && (e.path().is_dir()
+                            || name.ends_with(".zip")
+                            || name.ends_with(".zip.disabled"))
+                })
+                .count() as u32
+        })
+        .unwrap_or(0)
 }

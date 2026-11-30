@@ -293,4 +293,31 @@ impl Database {
         )?;
         Ok(total.max(0) as u64)
     }
+
+    pub fn list_recent_playtime_sessions(
+        &self,
+        instance_id: &str,
+        limit: usize,
+    ) -> CoreResult<Vec<PlaytimeSessionRecord>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, instance_id, started_at, ended_at, duration_secs
+             FROM playtime_sessions
+             WHERE instance_id = ?1
+             ORDER BY ended_at DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![instance_id, limit as i64], |r| {
+                Ok(PlaytimeSessionRecord {
+                    id: r.get(0)?,
+                    instance_id: r.get(1)?,
+                    started_at: r.get(2)?,
+                    ended_at: r.get(3)?,
+                    duration_secs: r.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
 }

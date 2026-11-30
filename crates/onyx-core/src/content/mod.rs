@@ -1,3 +1,4 @@
+pub mod packs;
 pub mod queue;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -20,10 +21,46 @@ use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
 use crate::storage::{ContentIndexRecord, DataPaths, Database};
 
+pub use packs::LocalPackItem;
 pub use queue::{
     ContentInstallQueue, ContentInstallTarget, ContentQueueItem, ContentQueueObserver,
     ContentQueueStatus, ContentQueueUpdatedEvent,
 };
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ContentKind {
+    #[default]
+    Mod,
+    Resourcepack,
+    Shader,
+}
+
+impl ContentKind {
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            Self::Mod => "mod",
+            Self::Resourcepack => "resourcepack",
+            Self::Shader => "shader",
+        }
+    }
+
+    pub fn as_modrinth_project_type(self) -> &'static str {
+        match self {
+            Self::Mod => "mod",
+            Self::Resourcepack => "resourcepack",
+            Self::Shader => "shader",
+        }
+    }
+
+    pub fn subdir(self) -> &'static str {
+        match self {
+            Self::Mod => "mods",
+            Self::Resourcepack => "resourcepacks",
+            Self::Shader => "shaderpacks",
+        }
+    }
+}
 
 pub const DEFAULT_MODRINTH_API_URL: &str = "https://api.modrinth.com/v2";
 
@@ -90,6 +127,8 @@ pub struct ModSearchQuery {
     pub environment: Option<ModEnvironmentFilter>,
     #[serde(default)]
     pub open_source_only: bool,
+    #[serde(default)]
+    pub kind: ContentKind,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -212,7 +251,7 @@ pub struct InstallModResult {
 }
 
 type ProjectCache = Arc<Mutex<HashMap<String, (Instant, ModProjectDetail)>>>;
-type CategoryCache = Arc<Mutex<Option<(Instant, Vec<ModCategory>)>>>;
+type CategoryCache = Arc<Mutex<HashMap<ContentKind, (Instant, Vec<ModCategory>)>>>;
 
 #[derive(Clone)]
 pub struct ContentService {
@@ -255,13 +294,21 @@ impl ContentService {
             instances,
             modrinth_base_url: modrinth_base_url.trim_end_matches('/').to_string(),
             project_cache: Arc::new(Mutex::new(HashMap::new())),
-            category_cache: Arc::new(Mutex::new(None)),
+            category_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     pub async fn list_categories(&self, cancel: &CancellationToken) -> CoreResult<Vec<ModCategory>> {
+        self.list_categories_for_kind(ContentKind::Mod, cancel).await
+    }
+
+    pub async fn list_categories_for_kind(
+        &self,
+        kind: ContentKind,
+        cancel: &CancellationToken,
+    ) -> CoreResult<Vec<ModCategory>> {
         if let Ok(guard) = self.category_cache.lock()
-            && let Some((ts, cached)) = guard.as_ref()
+            && let Some((ts, cached)) = guard.get(&kind)
             && ts.elapsed() < CATEGORY_CACHE_TTL
         {
             return Ok(cached.clone());
@@ -278,11 +325,12 @@ impl ContentService {
             project_type: String,
         }
 
+        let target_type = kind.as_modrinth_project_type();
         let url = format!("{}/tag/category", self.modrinth_base_url);
         let raw: Vec<ApiCategory> = self.net.get_json(&url, cancel).await?;
         let categories: Vec<ModCategory> = raw
             .into_iter()
-            .filter(|c| c.project_type == "mod" && c.header == "categories")
+            .filter(|c| c.project_type == target_type && c.header == "categories")
             .map(|c| ModCategory {
                 name: c.name,
                 icon_svg: c.icon,
@@ -291,7 +339,7 @@ impl ContentService {
             .collect();
 
         if let Ok(mut guard) = self.category_cache.lock() {
-            *guard = Some((Instant::now(), categories.clone()));
+            guard.insert(kind, (Instant::now(), categories.clone()));
         }
         Ok(categories)
     }
@@ -439,7 +487,10 @@ impl ContentService {
             categories: Vec<String>,
         }
 
-        let mut facets: Vec<Vec<String>> = vec![vec!["project_type:mod".to_string()]];
+        let mut facets: Vec<Vec<String>> = vec![vec![format!(
+            "project_type:{}",
+            query.kind.as_modrinth_project_type()
+        )]];
         if !query.minecraft_version.trim().is_empty() {
             let norm_ver = query
                 .minecraft_version
@@ -449,14 +500,16 @@ impl ContentService {
             facets.push(vec![format!("versions:{norm_ver}")]);
         }
 
-        let loader_facets = compatible_modrinth_loaders(query.loader, &query.minecraft_version);
-        if !loader_facets.is_empty() {
-            facets.push(
-                loader_facets
-                    .into_iter()
-                    .map(|l| format!("categories:{l}"))
-                    .collect(),
-            );
+        if query.kind == ContentKind::Mod {
+            let loader_facets = compatible_modrinth_loaders(query.loader, &query.minecraft_version);
+            if !loader_facets.is_empty() {
+                facets.push(
+                    loader_facets
+                        .into_iter()
+                        .map(|l| format!("categories:{l}"))
+                        .collect(),
+                );
+            }
         }
 
         for cat in &query.categories {
@@ -537,8 +590,26 @@ impl ContentService {
         loader: LoaderKind,
         cancel: &CancellationToken,
     ) -> CoreResult<Vec<ModVersionSummary>> {
+        self.list_versions_for_kind(project_id, minecraft_version, loader, ContentKind::Mod, cancel)
+            .await
+    }
+
+    pub async fn list_versions_for_kind(
+        &self,
+        project_id: &str,
+        minecraft_version: &str,
+        loader: LoaderKind,
+        kind: ContentKind,
+        cancel: &CancellationToken,
+    ) -> CoreResult<Vec<ModVersionSummary>> {
         let versions = self
-            .fetch_api_project_versions(project_id, minecraft_version, loader, cancel)
+            .fetch_api_project_versions_for_kind(
+                project_id,
+                minecraft_version,
+                loader,
+                kind,
+                cancel,
+            )
             .await?;
         let mut out = Vec::new();
         for v in versions {
@@ -594,6 +665,29 @@ impl ContentService {
         instance_id: &str,
         version_id: &str,
         task_id: &str,
+        on_progress: F,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstallModResult>
+    where
+        F: FnMut(TaskProgressEvent) + Send,
+    {
+        self.install_version_for_kind(
+            instance_id,
+            version_id,
+            ContentKind::Mod,
+            task_id,
+            on_progress,
+            cancel,
+        )
+        .await
+    }
+
+    pub async fn install_version_for_kind<F>(
+        &self,
+        instance_id: &str,
+        version_id: &str,
+        kind: ContentKind,
+        task_id: &str,
         mut on_progress: F,
         cancel: &CancellationToken,
     ) -> CoreResult<InstallModResult>
@@ -609,7 +703,7 @@ impl ContentService {
             current: 0,
             total: 100,
             bytes_per_sec: None,
-            message: "Resolving mod version and required dependencies".to_string(),
+            message: "Resolving version and required dependencies".to_string(),
             state: TaskState::Running,
         });
 
@@ -620,6 +714,7 @@ impl ContentService {
             &instance.id,
             &instance.minecraft_version,
             instance.loader,
+            kind,
             root_ver,
             task_id,
             on_progress,
@@ -634,6 +729,32 @@ impl ContentService {
         &self,
         instance_id: &str,
         project_id: &str,
+        preferred_channel: Option<ReleaseChannel>,
+        task_id: &str,
+        on_progress: F,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstallModResult>
+    where
+        F: FnMut(TaskProgressEvent) + Send,
+    {
+        self.install_latest_for_kind(
+            instance_id,
+            project_id,
+            ContentKind::Mod,
+            preferred_channel,
+            task_id,
+            on_progress,
+            cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn install_latest_for_kind<F>(
+        &self,
+        instance_id: &str,
+        project_id: &str,
+        kind: ContentKind,
         preferred_channel: Option<ReleaseChannel>,
         task_id: &str,
         mut on_progress: F,
@@ -657,17 +778,21 @@ impl ContentService {
         });
 
         let versions = self
-            .fetch_api_project_versions(
+            .fetch_api_project_versions_for_kind(
                 project_id,
                 &instance.minecraft_version,
                 instance.loader,
+                kind,
                 cancel,
             )
             .await?;
         let root_ver = pick_best_version(versions, channel).ok_or_else(|| {
             CoreError::not_found(
                 "compatible_mod_version",
-                format!("{project_id} ({}, {:?})", instance.minecraft_version, instance.loader),
+                format!(
+                    "{project_id} ({}, {:?}, {:?})",
+                    instance.minecraft_version, instance.loader, kind
+                ),
             )
         })?;
 
@@ -675,6 +800,7 @@ impl ContentService {
             &instance.id,
             &instance.minecraft_version,
             instance.loader,
+            kind,
             root_ver,
             task_id,
             on_progress,
@@ -689,6 +815,7 @@ impl ContentService {
         instance_id: &str,
         minecraft_version: &str,
         loader: LoaderKind,
+        kind: ContentKind,
         root_ver: ApiModVersion,
         task_id: &str,
         mut on_progress: F,
@@ -697,8 +824,10 @@ impl ContentService {
     where
         F: FnMut(TaskProgressEvent) + Send,
     {
-        self.sync_local_mods(instance_id)?;
-        let existing = self.db.list_content(instance_id, "mod")?;
+        if kind == ContentKind::Mod {
+            self.sync_local_mods(instance_id)?;
+        }
+        let existing = self.db.list_content(instance_id, kind.as_db_str())?;
         let installed_projects: HashSet<String> = existing
             .iter()
             .filter_map(|r| r.project_id.clone())
@@ -708,8 +837,8 @@ impl ContentService {
             .map(|r| loose_filename_key(&r.filename))
             .collect();
 
-        let (dep_versions, skipped_already_installed) = self
-            .resolve_required_dependencies(
+        let (dep_versions, skipped_already_installed) = if kind == ContentKind::Mod {
+            self.resolve_required_dependencies(
                 &root_ver,
                 minecraft_version,
                 loader,
@@ -717,7 +846,10 @@ impl ContentService {
                 &installed_loose_names,
                 cancel,
             )
-            .await?;
+            .await?
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         let total_items = (1 + dep_versions.len()) as u64;
         on_progress(TaskProgressEvent {
@@ -731,8 +863,8 @@ impl ContentService {
             state: TaskState::Running,
         });
 
-        let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
-        std::fs::create_dir_all(&mods_dir)?;
+        let target_dir = self.paths.instance_game_root(instance_id).join(kind.subdir());
+        std::fs::create_dir_all(&target_dir)?;
 
         let all_versions: Vec<ApiModVersion> = std::iter::once(root_ver)
             .chain(dep_versions)
@@ -741,7 +873,7 @@ impl ContentService {
         // Download and index all files concurrently (bounded by NetClient's semaphore).
         let download_futs = all_versions
             .into_iter()
-            .map(|ver| self.download_and_index_single(instance_id, &mods_dir, ver, cancel));
+            .map(|ver| self.download_and_index_single(instance_id, kind, &target_dir, ver, cancel));
         let mut installed_all = try_join_all(download_futs).await?;
 
         let primary = installed_all.remove(0);
@@ -904,7 +1036,8 @@ impl ContentService {
     async fn download_and_index_single(
         &self,
         instance_id: &str,
-        mods_dir: &std::path::Path,
+        kind: ContentKind,
+        target_dir: &std::path::Path,
         ver: ApiModVersion,
         cancel: &CancellationToken,
     ) -> CoreResult<InstalledMod> {
@@ -918,7 +1051,7 @@ impl ContentService {
             .unwrap_or_else(|_| ver.name.clone());
 
         let safe_filename = sanitize_filename(&file.filename)?;
-        let dest = mods_dir.join(&safe_filename);
+        let dest = target_dir.join(&safe_filename);
 
         let expected = file
             .hashes
@@ -946,7 +1079,7 @@ impl ContentService {
         let record = ContentIndexRecord {
             id: Ulid::new().to_string(),
             instance_id: instance_id.to_string(),
-            kind: "mod".to_string(),
+            kind: kind.as_db_str().to_string(),
             provider: "modrinth".to_string(),
             project_id: Some(ver.project_id),
             version_id: Some(ver.id),
@@ -968,22 +1101,42 @@ impl ContentService {
         loader: LoaderKind,
         cancel: &CancellationToken,
     ) -> CoreResult<Vec<ApiModVersion>> {
+        self.fetch_api_project_versions_for_kind(
+            project_id,
+            minecraft_version,
+            loader,
+            ContentKind::Mod,
+            cancel,
+        )
+        .await
+    }
+
+    async fn fetch_api_project_versions_for_kind(
+        &self,
+        project_id: &str,
+        minecraft_version: &str,
+        loader: LoaderKind,
+        kind: ContentKind,
+        cancel: &CancellationToken,
+    ) -> CoreResult<Vec<ApiModVersion>> {
         let mut url = Url::parse(&format!(
             "{}/project/{project_id}/version",
             self.modrinth_base_url
         ))
         .map_err(|err| CoreError::validation(None, format!("invalid project URL: {err}")))?;
 
-        let loaders = compatible_modrinth_loaders(loader, minecraft_version);
         url.query_pairs_mut()
             .append_pair("include_changelog", "false");
         if !minecraft_version.trim().is_empty() {
             let gv_json = serde_json::to_string(&[minecraft_version.trim()])?;
             url.query_pairs_mut().append_pair("game_versions", &gv_json);
         }
-        if !loaders.is_empty() {
-            let l_json = serde_json::to_string(&loaders)?;
-            url.query_pairs_mut().append_pair("loaders", &l_json);
+        if kind == ContentKind::Mod {
+            let loaders = compatible_modrinth_loaders(loader, minecraft_version);
+            if !loaders.is_empty() {
+                let l_json = serde_json::to_string(&loaders)?;
+                url.query_pairs_mut().append_pair("loaders", &l_json);
+            }
         }
 
         self.net.get_json(url.as_str(), cancel).await

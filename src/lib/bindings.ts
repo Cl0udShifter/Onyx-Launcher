@@ -22,6 +22,7 @@ export const commands = {
 	javaInstallRuntime: (major: number, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<JavaInstallation>("java_install_runtime", { major, taskId, onProgress }, options),
 	instanceList: (options?: InvokeOptions) => __TAURI_INVOKE<InstanceSummary_Serialize[]>("instance_list", undefined, options),
 	instanceGet: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<InstanceManifest_Serialize>("instance_get", { id }, options),
+	instanceGetOverview: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<InstanceOverview_Serialize>("instance_get_overview", { id }, options),
 	instanceCreate: (input: CreateInstanceInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<InstanceManifest_Serialize>("instance_create", { input }, options),
 	instanceUpdate: (id: string, patch: UpdateInstanceInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<InstanceManifest_Serialize>("instance_update", { id, patch }, options),
 	instanceDelete: (id: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_delete", { id, moveToTrash }, options),
@@ -33,19 +34,43 @@ export const commands = {
 	launchKillInstance: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("launch_kill_instance", { instanceId }, options),
 	launchGetRecentLogs: (instanceId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<LogEntry_Serialize[]>("launch_get_recent_logs", { instanceId, limit }, options),
 	launchExportAnonymizedLog: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("launch_export_anonymized_log", { instanceId }, options),
+	launchListLogFiles: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<InstanceLogFile[]>("launch_list_log_files", { instanceId }, options),
+	launchReadLogFile: (instanceId: string, kind: LogFileKind, fileName: string, maxBytes: number | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("launch_read_log_file", { instanceId, kind, fileName, maxBytes }, options),
 	taskCancel: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("task_cancel", { taskId }, options),
+	worldList: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldSummary_Serialize[]>("world_list", { instanceId }, options),
+	worldOpenFolder: (instanceId: string, folderName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_open_folder", { instanceId, folderName }, options),
+	worldBackup: (instanceId: string, folderName: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldBackupResult>("world_backup", { instanceId, folderName }, options),
+	worldDuplicate: (instanceId: string, folderName: string, newFolderName: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldSummary_Serialize>("world_duplicate", { instanceId, folderName, newFolderName }, options),
+	worldDelete: (instanceId: string, folderName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_delete", { instanceId, folderName, moveToTrash }, options),
+	serverList: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<SavedServer_Serialize[]>("server_list", { instanceId }, options),
+	serverUpsert: (instanceId: string, index: number | null, input: SavedServerInput, options?: InvokeOptions) => __TAURI_INVOKE<SavedServer_Serialize[]>("server_upsert", { instanceId, index, input }, options),
+	serverDelete: (instanceId: string, index: number, options?: InvokeOptions) => __TAURI_INVOKE<SavedServer_Serialize[]>("server_delete", { instanceId, index }, options),
+	serverReorder: (instanceId: string, fromIndex: number, toIndex: number, options?: InvokeOptions) => __TAURI_INVOKE<SavedServer_Serialize[]>("server_reorder", { instanceId, fromIndex, toIndex }, options),
+	screenshotList: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScreenshotEntry_Serialize[]>("screenshot_list", { instanceId }, options),
+	screenshotRename: (instanceId: string, fileName: string, newName: string, options?: InvokeOptions) => __TAURI_INVOKE<ScreenshotEntry_Serialize>("screenshot_rename", { instanceId, fileName, newName }, options),
+	screenshotDelete: (instanceId: string, fileName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("screenshot_delete", { instanceId, fileName, moveToTrash }, options),
+	screenshotOpenFolder: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("screenshot_open_folder", { instanceId }, options),
+	screenshotOpenFile: (instanceId: string, fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("screenshot_open_file", { instanceId, fileName }, options),
+	screenshotCopyToClipboard: (instanceId: string, fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("screenshot_copy_to_clipboard", { instanceId, fileName }, options),
 	contentSearchMods: (query: ModSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ModSearchResponse_Serialize>("content_search_mods", { query }, options),
 	contentListModVersions: (projectId: string, minecraftVersion: string, loader: LoaderKind, options?: InvokeOptions) => __TAURI_INVOKE<ModVersionSummary_Serialize[]>("content_list_mod_versions", { projectId, minecraftVersion, loader }, options),
+	contentListVersionsForKind: (projectId: string, minecraftVersion: string, loader: LoaderKind, kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<ModVersionSummary_Serialize[]>("content_list_versions_for_kind", { projectId, minecraftVersion, loader, kind }, options),
 	contentInstallMod: (instanceId: string, versionId: string, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize>("content_install_mod", { instanceId, versionId, taskId, onProgress }, options),
 	contentListInstalledMods: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize[]>("content_list_installed_mods", { instanceId }, options),
 	contentToggleMod: (instanceId: string, contentId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize>("content_toggle_mod", { instanceId, contentId, enabled }, options),
 	contentRemoveMod: (instanceId: string, contentId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_remove_mod", { instanceId, contentId }, options),
 	contentListCategories: (options?: InvokeOptions) => __TAURI_INVOKE<ModCategory[]>("content_list_categories", undefined, options),
+	contentListCategoriesForKind: (kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<ModCategory[]>("content_list_categories_for_kind", { kind }, options),
 	contentGetProject: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ModProjectDetail_Serialize>("content_get_project", { projectId }, options),
 	contentInstallLatest: (instanceId: string, projectId: string, preferredChannel: ReleaseChannel | null, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstallModResult_Serialize>("content_install_latest", { instanceId, projectId, preferredChannel, taskId, onProgress }, options),
 	contentEnqueueInstall: (instanceId: string, title: string, target: ContentInstallTarget_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ContentQueueItem_Serialize>("content_enqueue_install", { instanceId, title, target }, options),
 	contentListInstallQueue: (instanceId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ContentQueueItem_Serialize[]>("content_list_install_queue", { instanceId }, options),
 	contentClearFinishedQueue: (instanceId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_clear_finished_queue", { instanceId }, options),
+	contentListLocalPacks: (instanceId: string, kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<LocalPackItem_Serialize[]>("content_list_local_packs", { instanceId, kind }, options),
+	contentToggleLocalPack: (instanceId: string, kind: ContentKind, fileName: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LocalPackItem_Serialize>("content_toggle_local_pack", { instanceId, kind, fileName, enabled }, options),
+	contentRemoveLocalPack: (instanceId: string, kind: ContentKind, fileName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_remove_local_pack", { instanceId, kind, fileName, moveToTrash }, options),
+	contentImportLocalPack: (instanceId: string, kind: ContentKind, sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<LocalPackItem_Serialize>("content_import_local_pack", { instanceId, kind, sourcePath }, options),
+	contentOpenFolder: (instanceId: string, kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_open_folder", { instanceId, kind }, options),
 	updaterCheck: (includePrerelease: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("updater_check", { includePrerelease }, options),
 	updaterDownload: (release: UpdateReleaseInfo_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DownloadedUpdate>("updater_download", { release, taskId, onProgress }, options),
 	updaterInstall: (installerPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("updater_install", { installerPath }, options),
@@ -110,9 +135,11 @@ export type ConsoleSettings = {
 
 export type ContentInstallTarget = ContentInstallTarget_Serialize | ContentInstallTarget_Deserialize;
 
-export type ContentInstallTarget_Deserialize = { kind: "latest"; projectId: string; preferredChannel?: ReleaseChannel | null } | { kind: "exactVersion"; versionId: string; projectId?: string | null };
+export type ContentInstallTarget_Deserialize = { kind: "latest"; projectId: string; preferredChannel?: ReleaseChannel | null; contentKind?: ContentKind } | { kind: "exactVersion"; versionId: string; projectId?: string | null; contentKind?: ContentKind };
 
-export type ContentInstallTarget_Serialize = { kind: "latest"; projectId: string; preferredChannel: ReleaseChannel | null } | { kind: "exactVersion"; versionId: string; projectId: string | null };
+export type ContentInstallTarget_Serialize = { kind: "latest"; projectId: string; preferredChannel: ReleaseChannel | null; contentKind: ContentKind } | { kind: "exactVersion"; versionId: string; projectId: string | null; contentKind: ContentKind };
+
+export type ContentKind = "mod" | "resourcepack" | "shader";
 
 export type ContentQueueItem = ContentQueueItem_Serialize | ContentQueueItem_Deserialize;
 
@@ -309,11 +336,29 @@ export type InstalledMod_Serialize = {
 	installedAtUtc: string,
 };
 
+export type InstanceContentCounts = {
+	modsEnabled: number,
+	modsTotal: number,
+	worldsCount: number,
+	serversCount: number,
+	resourcepacksCount: number,
+	shaderpacksCount: number,
+	screenshotsCount: number,
+};
+
 export type InstanceGroup = {
 	id: string,
 	name: string,
 	collapsed: boolean,
 	order: number,
+};
+
+export type InstanceLogFile = {
+	kind: LogFileKind,
+	fileName: string,
+	sizeBytes: number | null,
+	modifiedAtUtc: string,
+	compressed: boolean,
 };
 
 export type InstanceManifest = InstanceManifest_Serialize | InstanceManifest_Deserialize;
@@ -376,6 +421,34 @@ export type InstanceOverrides_Serialize = {
 	preLaunchCommand: string | null,
 	postExitCommand: string | null,
 	accountId: string | null,
+};
+
+export type InstanceOverview = InstanceOverview_Serialize | InstanceOverview_Deserialize;
+
+export type InstanceOverview_Deserialize = {
+	manifest: InstanceManifest_Deserialize,
+	runState: InstanceRunState,
+	counts: InstanceContentCounts,
+	diskUsageBytes: number | null,
+	recentSessions: PlaytimeSessionDto[],
+	effectiveMemory: MemoryOverride,
+	memoryIsOverride: boolean,
+	effectiveJava?: JavaInstallation | null,
+	javaIsOverride: boolean,
+	supportsQuickPlay: boolean,
+};
+
+export type InstanceOverview_Serialize = {
+	manifest: InstanceManifest_Serialize,
+	runState: InstanceRunState,
+	counts: InstanceContentCounts,
+	diskUsageBytes: number | null,
+	recentSessions: PlaytimeSessionDto[],
+	effectiveMemory: MemoryOverride,
+	memoryIsOverride: boolean,
+	effectiveJava: JavaInstallation | null,
+	javaIsOverride: boolean,
+	supportsQuickPlay: boolean,
 };
 
 export type InstanceRunState = "idle" | "preparing" | "running" | "stopping" | "crashed";
@@ -474,6 +547,42 @@ export type LoaderVersionSummary = {
 	recommended: boolean,
 };
 
+export type LocalPackItem = LocalPackItem_Serialize | LocalPackItem_Deserialize;
+
+export type LocalPackItem_Deserialize = {
+	instanceId: string,
+	kind: ContentKind,
+	fileName: string,
+	name: string,
+	description?: string | null,
+	packFormat?: number | null,
+	iconBase64?: string | null,
+	sizeBytes: number | null,
+	isDirectory: boolean,
+	enabled: boolean,
+	projectId?: string | null,
+	versionId?: string | null,
+	version?: string | null,
+	modifiedAtUtc: string,
+};
+
+export type LocalPackItem_Serialize = {
+	instanceId: string,
+	kind: ContentKind,
+	fileName: string,
+	name: string,
+	description: string | null,
+	packFormat: number | null,
+	iconBase64: string | null,
+	sizeBytes: number | null,
+	isDirectory: boolean,
+	enabled: boolean,
+	projectId: string | null,
+	versionId: string | null,
+	version: string | null,
+	modifiedAtUtc: string,
+};
+
 export type LogEntry = LogEntry_Serialize | LogEntry_Deserialize;
 
 export type LogEntry_Deserialize = {
@@ -493,6 +602,8 @@ export type LogEntry_Serialize = {
 	logger: string | null,
 	message: string,
 };
+
+export type LogFileKind = "log" | "crashReport";
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal" | "launcher";
 
@@ -628,6 +739,7 @@ export type ModSearchQuery_Deserialize = {
 	categories?: string[],
 	environment?: ModEnvironmentFilter | null,
 	openSourceOnly?: boolean,
+	kind?: ContentKind,
 };
 
 export type ModSearchQuery_Serialize = {
@@ -640,6 +752,7 @@ export type ModSearchQuery_Serialize = {
 	categories: string[],
 	environment: ModEnvironmentFilter | null,
 	openSourceOnly: boolean,
+	kind: ContentKind,
 };
 
 export type ModSearchResponse = ModSearchResponse_Serialize | ModSearchResponse_Deserialize;
@@ -708,6 +821,13 @@ export type NetworkSettings = {
 	retryLimit: number,
 };
 
+export type PlaytimeSessionDto = {
+	id: string,
+	startedAtUtc: string,
+	endedAtUtc: string,
+	durationSecs: number | null,
+};
+
 export type ProxyKind = "none" | "system" | "http" | "socks5";
 
 export type ProxySettings = ProxySettings_Serialize | ProxySettings_Deserialize;
@@ -731,6 +851,52 @@ export type ProxySettings_Serialize = {
 };
 
 export type ReleaseChannel = "release" | "beta" | "alpha";
+
+export type SavedServer = SavedServer_Serialize | SavedServer_Deserialize;
+
+export type SavedServerInput = {
+	name: string,
+	ip: string,
+	resourcePackPolicy: ServerResourcePackPolicy,
+};
+
+export type SavedServer_Deserialize = {
+	index: number,
+	name: string,
+	ip: string,
+	iconBase64?: string | null,
+	resourcePackPolicy: ServerResourcePackPolicy,
+};
+
+export type SavedServer_Serialize = {
+	index: number,
+	name: string,
+	ip: string,
+	iconBase64: string | null,
+	resourcePackPolicy: ServerResourcePackPolicy,
+};
+
+export type ScreenshotEntry = ScreenshotEntry_Serialize | ScreenshotEntry_Deserialize;
+
+export type ScreenshotEntry_Deserialize = {
+	fileName: string,
+	path: string,
+	sizeBytes: number | null,
+	width?: number | null,
+	height?: number | null,
+	modifiedAtUtc: string,
+};
+
+export type ScreenshotEntry_Serialize = {
+	fileName: string,
+	path: string,
+	sizeBytes: number | null,
+	width: number | null,
+	height: number | null,
+	modifiedAtUtc: string,
+};
+
+export type ServerResourcePackPolicy = "prompt" | "enabled" | "disabled";
 
 export type SkinVariant = "classic" | "slim";
 
@@ -785,6 +951,9 @@ export type UpdateInstanceInput_Deserialize = {
 	iconKey?: string | null,
 	notes?: string | null,
 	groupId?: string | null,
+	minecraftVersion?: string | null,
+	loader?: LoaderKind | null,
+	loaderVersion?: string | null,
 	overrides?: InstanceOverrides_Deserialize | null,
 };
 
@@ -793,6 +962,9 @@ export type UpdateInstanceInput_Serialize = {
 	iconKey: string | null,
 	notes: string | null,
 	groupId: string | null,
+	minecraftVersion: string | null,
+	loader: LoaderKind | null,
+	loaderVersion: string | null,
 	overrides: InstanceOverrides_Serialize | null,
 };
 
@@ -854,4 +1026,45 @@ export type WindowSettings = {
 	width: number,
 	height: number,
 	maximized: boolean,
+};
+
+export type WorldBackupResult = {
+	folderName: string,
+	backupPath: string,
+	sizeBytes: number | null,
+	createdAtUtc: string,
+};
+
+export type WorldGameMode = "survival" | "creative" | "adventure" | "spectator" | "unknown";
+
+export type WorldSummary = WorldSummary_Serialize | WorldSummary_Deserialize;
+
+export type WorldSummary_Deserialize = {
+	folderName: string,
+	name: string,
+	gameMode: WorldGameMode,
+	hardcore: boolean,
+	allowCommands: boolean,
+	lastPlayedAtUtc?: string | null,
+	minecraftVersion?: string | null,
+	seed?: string | null,
+	sizeBytes: number | null,
+	iconBase64?: string | null,
+	corrupted: boolean,
+	supportsQuickPlay: boolean,
+};
+
+export type WorldSummary_Serialize = {
+	folderName: string,
+	name: string,
+	gameMode: WorldGameMode,
+	hardcore: boolean,
+	allowCommands: boolean,
+	lastPlayedAtUtc: string | null,
+	minecraftVersion: string | null,
+	seed: string | null,
+	sizeBytes: number | null,
+	iconBase64: string | null,
+	corrupted: boolean,
+	supportsQuickPlay: boolean,
 };

@@ -930,6 +930,7 @@ async fn modrinth_search_install_toggle_and_remove() {
                 categories: vec![],
                 environment: None,
                 open_source_only: false,
+                kind: Default::default(),
             },
             &cancel,
         )
@@ -1818,6 +1819,7 @@ async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
                 categories: vec!["optimization".to_string()],
                 environment: Some(ModEnvironmentFilter::Client),
                 open_source_only: true,
+                kind: Default::default(),
             },
             &cancel,
         )
@@ -1848,6 +1850,7 @@ async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
             ContentInstallTarget::Latest {
                 project_id: "AANobbMI".to_string(),
                 preferred_channel: Some(ReleaseChannel::Release),
+                content_kind: Default::default(),
             },
             Some(spy.clone()),
         )
@@ -1863,6 +1866,7 @@ async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
             ContentInstallTarget::Latest {
                 project_id: "AANobbMI".to_string(),
                 preferred_channel: Some(ReleaseChannel::Release),
+                content_kind: Default::default(),
             },
             Some(spy.clone()),
         )
@@ -1907,6 +1911,7 @@ fn content_queue_enqueue_does_not_panic_outside_tokio_runtime() {
             ContentInstallTarget::Latest {
                 project_id: "AANobbMI".to_string(),
                 preferred_channel: Some(ReleaseChannel::Release),
+                content_kind: Default::default(),
             },
             None,
         )
@@ -1996,4 +2001,460 @@ fn content_syncs_externally_added_toggled_and_deleted_mods() {
     let after_delete = core.content.list_installed_mods(&inst.id).unwrap();
     assert_eq!(after_delete.len(), 1);
     assert_eq!(after_delete[0].file_name, "hotwire-example-1.2.0.jar");
+}
+
+
+#[tokio::test]
+async fn instance_overview_and_version_loader_update_with_running_guard() {
+    use onyx_core::instance::{InstanceRunState, MemoryOverride, InstanceOverrides};
+    use onyx_core::storage::PlaytimeSessionRecord;
+
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "OverviewTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    core.db
+        .record_playtime(&PlaytimeSessionRecord {
+            id: "sess_1".to_string(),
+            instance_id: inst.id.clone(),
+            started_at: 1_700_000_000,
+            ended_at: 1_700_003_600,
+            duration_secs: 3600,
+        })
+        .unwrap();
+
+    // Update memory override + MC version while idle
+    let updated = core
+        .instances
+        .update(
+            &inst.id,
+            UpdateInstanceInput {
+                minecraft_version: Some("1.21.1".to_string()),
+                loader: Some(LoaderKind::NeoForge),
+                loader_version: Some(Some("21.1.92".to_string())),
+                overrides: Some(InstanceOverrides {
+                    memory: Some(MemoryOverride {
+                        min_mb: 1024,
+                        max_mb: 6144,
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(updated.minecraft_version, "1.21.1");
+    assert_eq!(updated.loader, LoaderKind::NeoForge);
+    assert_eq!(updated.loader_version.as_deref(), Some("21.1.92"));
+    assert_eq!(updated.components.len(), 2);
+
+    // Changing MC version while running must return CoreError::Conflict
+    core.instances.set_run_state(&inst.id, InstanceRunState::Running);
+    let err = core
+        .instances
+        .update(
+            &inst.id,
+            UpdateInstanceInput {
+                minecraft_version: Some("1.20.4".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Conflict { .. }));
+    core.instances.set_run_state(&inst.id, InstanceRunState::Idle);
+
+    let settings = core.get_settings().unwrap();
+    let overview = core.instances.get_overview(&inst.id, &settings).await.unwrap();
+    assert!(overview.supports_quick_play);
+    assert!(overview.memory_is_override);
+    assert_eq!(overview.effective_memory.max_mb, 6144);
+    assert_eq!(overview.recent_sessions.len(), 1);
+    assert_eq!(overview.recent_sessions[0].duration_secs, 3600);
+    assert!(overview.disk_usage_bytes > 0);
+}
+
+#[test]
+fn worlds_nbt_corrupted_fallback_backup_duplicate_and_delete() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use onyx_core::instance::WorldGameMode;
+    use onyx_core::storage::nbt::{NbtValue, write_nbt_raw};
+    use std::collections::BTreeMap;
+    use std::io::Write;
+
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "WorldsTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let saves = core.paths.instance_game_root(&inst.id).join("saves");
+    let valid_dir = saves.join("MySurvival");
+    let corrupt_dir = saves.join("BrokenWorld");
+    std::fs::create_dir_all(&valid_dir).unwrap();
+    std::fs::create_dir_all(&corrupt_dir).unwrap();
+
+    // Build valid gzipped level.dat
+    let mut version_map = BTreeMap::new();
+    version_map.insert("Name".to_string(), NbtValue::String("1.21.4".to_string()));
+    let mut data_map = BTreeMap::new();
+    data_map.insert("LevelName".to_string(), NbtValue::String("Survival Base".to_string()));
+    data_map.insert("GameType".to_string(), NbtValue::Int(0));
+    data_map.insert("hardcore".to_string(), NbtValue::Byte(1));
+    data_map.insert("LastPlayed".to_string(), NbtValue::Long(1_730_000_000_000));
+    data_map.insert("RandomSeed".to_string(), NbtValue::Long(424242));
+    data_map.insert("Version".to_string(), NbtValue::Compound(version_map));
+    let mut root = BTreeMap::new();
+    root.insert("Data".to_string(), NbtValue::Compound(data_map));
+    let raw = write_nbt_raw(&root).unwrap();
+    let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(&raw).unwrap();
+    std::fs::write(valid_dir.join("level.dat"), enc.finish().unwrap()).unwrap();
+    std::fs::write(valid_dir.join("icon.png"), b"\x89PNG\r\n\x1a\nfake").unwrap();
+
+    // Corrupted world
+    std::fs::write(corrupt_dir.join("level.dat"), b"not-valid-nbt").unwrap();
+
+    let list = core.instances.list_worlds(&inst.id).unwrap();
+    assert_eq!(list.len(), 2);
+    let ok_world = list.iter().find(|w| w.folder_name == "MySurvival").unwrap();
+    assert_eq!(ok_world.name, "Survival Base");
+    assert_eq!(ok_world.game_mode, WorldGameMode::Survival);
+    assert!(ok_world.hardcore);
+    assert_eq!(ok_world.minecraft_version.as_deref(), Some("1.21.4"));
+    assert_eq!(ok_world.seed.as_deref(), Some("424242"));
+    assert!(ok_world.icon_base64.is_some());
+    assert!(!ok_world.corrupted);
+    assert!(ok_world.supports_quick_play);
+
+    let bad_world = list.iter().find(|w| w.folder_name == "BrokenWorld").unwrap();
+    assert!(bad_world.corrupted);
+    assert_eq!(bad_world.name, "BrokenWorld");
+
+    // Backup to zip
+    let backup = core.instances.backup_world(&inst.id, "MySurvival").unwrap();
+    assert!(std::path::Path::new(&backup.backup_path).is_file());
+    assert!(backup.size_bytes > 0);
+
+    // Duplicate + Delete
+    let dup = core
+        .instances
+        .duplicate_world(&inst.id, "MySurvival", "MySurvivalCopy")
+        .unwrap();
+    assert_eq!(dup.folder_name, "MySurvivalCopy");
+    assert_eq!(core.instances.list_worlds(&inst.id).unwrap().len(), 3);
+
+    core.instances
+        .delete_world(&inst.id, "MySurvivalCopy", false)
+        .unwrap();
+    assert_eq!(core.instances.list_worlds(&inst.id).unwrap().len(), 2);
+}
+
+#[test]
+fn servers_dat_nbt_crud_reorder_and_running_guard() {
+    use onyx_core::instance::{InstanceRunState, SavedServerInput, ServerResourcePackPolicy};
+
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ServersTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    assert!(core.instances.list_servers(&inst.id).unwrap().is_empty());
+
+    let s1 = core
+        .instances
+        .upsert_server(
+            &inst.id,
+            None,
+            SavedServerInput {
+                name: "Hypixel".to_string(),
+                ip: "mc.hypixel.net".to_string(),
+                resource_pack_policy: ServerResourcePackPolicy::Enabled,
+            },
+        )
+        .unwrap();
+    assert_eq!(s1.len(), 1);
+
+    let s2 = core
+        .instances
+        .upsert_server(
+            &inst.id,
+            None,
+            SavedServerInput {
+                name: "Local SMP".to_string(),
+                ip: "127.0.0.1:25565".to_string(),
+                resource_pack_policy: ServerResourcePackPolicy::Disabled,
+            },
+        )
+        .unwrap();
+    assert_eq!(s2.len(), 2);
+
+    let reordered = core.instances.reorder_server(&inst.id, 1, 0).unwrap();
+    assert_eq!(reordered[0].name, "Local SMP");
+    assert_eq!(reordered[0].resource_pack_policy, ServerResourcePackPolicy::Disabled);
+    assert_eq!(reordered[1].name, "Hypixel");
+    assert_eq!(reordered[1].resource_pack_policy, ServerResourcePackPolicy::Enabled);
+
+    // Block mutation while running
+    core.instances.set_run_state(&inst.id, InstanceRunState::Running);
+    let err = core.instances.delete_server(&inst.id, 0).unwrap_err();
+    assert!(matches!(err, CoreError::Conflict { .. }));
+    core.instances.set_run_state(&inst.id, InstanceRunState::Idle);
+
+    let after_del = core.instances.delete_server(&inst.id, 0).unwrap();
+    assert_eq!(after_del.len(), 1);
+    assert_eq!(after_del[0].name, "Hypixel");
+}
+
+#[test]
+fn screenshots_png_ihdr_dimensions_rename_and_delete() {
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ScreensTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let dir = core.paths.instance_game_root(&inst.id).join("screenshots");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Minimal valid 24-byte PNG signature + IHDR with 1920x1080 dimensions
+    let mut png_header = Vec::new();
+    png_header.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    png_header.extend_from_slice(&13u32.to_be_bytes());
+    png_header.extend_from_slice(b"IHDR");
+    png_header.extend_from_slice(&1920u32.to_be_bytes());
+    png_header.extend_from_slice(&1080u32.to_be_bytes());
+    std::fs::write(dir.join("2026-11-30_18.00.00.png"), &png_header).unwrap();
+
+    let list = core.instances.list_screenshots(&inst.id).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].width, Some(1920));
+    assert_eq!(list[0].height, Some(1080));
+
+    let renamed = core
+        .instances
+        .rename_screenshot(&inst.id, "2026-11-30_18.00.00.png", "base-castle")
+        .unwrap();
+    assert_eq!(renamed.file_name, "base-castle.png");
+
+    core.instances
+        .delete_screenshot(&inst.id, "base-castle.png", false)
+        .unwrap();
+    assert!(core.instances.list_screenshots(&inst.id).unwrap().is_empty());
+}
+
+#[test]
+fn historical_logs_plain_gzip_and_redaction() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use onyx_core::instance::LogFileKind;
+    use std::io::Write;
+
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "LogsTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let logs_dir = core.paths.instance_game_root(&inst.id).join("logs");
+    let crash_dir = core.paths.instance_game_root(&inst.id).join("crash-reports");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    std::fs::create_dir_all(&crash_dir).unwrap();
+
+    std::fs::write(
+        logs_dir.join("latest.log"),
+        "[12:00:00] [main/INFO]: User dir C:\\Users\\Daniel\\AppData (Session ID is token:secret123)\n",
+    )
+    .unwrap();
+
+    let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(b"[11:00:00] [main/INFO]: Archived log line\n")
+        .unwrap();
+    std::fs::write(logs_dir.join("2026-11-29-1.log.gz"), enc.finish().unwrap()).unwrap();
+    std::fs::write(crash_dir.join("crash-2026.txt"), "---- Minecraft Crash Report ----\n").unwrap();
+
+    let files = core.instances.list_log_files(&inst.id).unwrap();
+    assert_eq!(files.len(), 3);
+
+    let latest = core
+        .instances
+        .read_log_file(&inst.id, LogFileKind::Log, "latest.log", None)
+        .unwrap();
+    assert!(latest.contains("C:\\Users\\<USER>\\AppData"));
+    assert!(latest.contains("(Session ID is <SESSION ID>)"));
+
+    let archived = core
+        .instances
+        .read_log_file(&inst.id, LogFileKind::Log, "2026-11-29-1.log.gz", None)
+        .unwrap();
+    assert!(archived.contains("Archived log line"));
+}
+
+#[tokio::test]
+async fn content_kind_resourcepacks_and_shaders_local_and_modrinth() {
+    use onyx_core::content::ContentKind;
+    use std::io::Write;
+
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "PacksTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    // 1. Local resourcepack zip with pack.mcmeta + toggle + remove
+    let rp_dir = core.paths.instance_game_root(&inst.id).join("resourcepacks");
+    std::fs::create_dir_all(&rp_dir).unwrap();
+    let rp_zip = rp_dir.join("Faithful.zip");
+    {
+        let f = std::fs::File::create(&rp_zip).unwrap();
+        let mut zip = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("pack.mcmeta", opts).unwrap();
+        zip.write_all(r#"{"pack":{"pack_format":46,"description":"§aClean 32x textures"}}"#.as_bytes())
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    let packs = core
+        .content
+        .list_local_packs(&inst.id, ContentKind::Resourcepack)
+        .unwrap();
+    assert_eq!(packs.len(), 1);
+    assert_eq!(packs[0].name, "Faithful");
+    assert_eq!(packs[0].pack_format, Some(46));
+    assert_eq!(packs[0].description.as_deref(), Some("Clean 32x textures"));
+    assert!(packs[0].enabled);
+
+    let disabled = core
+        .content
+        .toggle_local_pack(&inst.id, ContentKind::Resourcepack, "Faithful.zip", false)
+        .unwrap();
+    assert!(!disabled.enabled);
+    assert!(rp_dir.join("Faithful.zip.disabled").is_file());
+
+    // 2. Modrinth shader install goes into shaderpacks/ and indexes under kind = "shader"
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+    );
+    let shader_bytes = b"fake-shader-zip";
+    let shader_sha = hex::encode(Sha512::digest(shader_bytes));
+
+    Mock::given(method("GET"))
+        .and(path("/project/proj_shader/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+            "id": "ver_shader_1",
+            "project_id": "proj_shader",
+            "name": "Complementary 5.3",
+            "version_number": "5.3",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/complementary.zip", server.uri()),
+                "filename": "ComplementaryReimagined.zip",
+                "primary": true,
+                "size": shader_bytes.len(),
+                "hashes": { "sha512": shader_sha }
+            }],
+            "dependencies": []
+        }])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/project/proj_shader"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "proj_shader",
+            "slug": "complementary",
+            "title": "Complementary Shaders",
+            "description": "High quality shaders"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/cdn/complementary.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(shader_bytes.to_vec()))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+    content
+        .install_latest_for_kind(
+            &inst.id,
+            "proj_shader",
+            ContentKind::Shader,
+            None,
+            "t_shader",
+            |_| {},
+            &cancel,
+        )
+        .await
+        .unwrap();
+
+    let shaders = content
+        .list_local_packs(&inst.id, ContentKind::Shader)
+        .unwrap();
+    assert_eq!(shaders.len(), 1);
+    assert_eq!(shaders[0].name, "Complementary Shaders");
+    assert_eq!(shaders[0].project_id.as_deref(), Some("proj_shader"));
+    assert!(core
+        .paths
+        .instance_game_root(&inst.id)
+        .join("shaderpacks")
+        .join("ComplementaryReimagined.zip")
+        .is_file());
 }

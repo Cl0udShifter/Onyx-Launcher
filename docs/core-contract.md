@@ -123,6 +123,10 @@ Subtipos de erro:
   - `totalPlaytimeSecs: u64`
 - `InstanceSummary`: projeção leve de `InstanceManifest` + `runState: "idle" | "preparing" | "running" | "stopping" | "crashed"`.
 - `InstanceGroup`: `{ id: String, name: String, collapsed: bool, order: u32 }`.
+- `UpdateInstanceInput`: `{ name?: String, iconKey?: String, notes?: String, groupId?: Option<String>, minecraftVersion?: String, loader?: LoaderKind, loaderVersion?: Option<String>, overrides?: InstanceOverrides }` (alterar `minecraftVersion`/`loader`/`loaderVersion` recria `components` e retorna `CoreError::Conflict` se a instância estiver rodando).
+- `InstanceContentCounts`: `{ modsEnabled: u32, modsTotal: u32, worldsCount: u32, serversCount: u32, resourcepacksCount: u32, shaderpacksCount: u32, screenshotsCount: u32 }`.
+- `PlaytimeSessionDto`: `{ id: String, startedAtUtc: String, endedAtUtc: String, durationSecs: u64 }`.
+- `InstanceOverview`: `{ manifest: InstanceManifest, runState: InstanceRunState, counts: InstanceContentCounts, diskUsageBytes: u64, recentSessions: Vec<PlaytimeSessionDto>, effectiveMemory: MemoryOverride, memoryIsOverride: bool, effectiveJava: Option<JavaInstallation>, javaIsOverride: bool, supportsQuickPlay: bool }`.
 
 ### 4.6 Launch e Logs
 - `LaunchMode`: `"normal" | "offline" | "demo"`
@@ -130,11 +134,14 @@ Subtipos de erro:
 - `LogLevel`: `"trace" | "debug" | "info" | "warn" | "error" | "fatal" | "launcher"`
 - `LogEntry`: `{ seq: u64, timestampUtc: String, level: LogLevel, thread: Option<String>, logger: Option<String>, message: String }`
 - `CrashReportSummary`: `{ exitCode: Option<i32>, latestCrashReportPath: Option<String>, summaryLine: Option<String> }`
+- `LogFileKind`: `"log" | "crashReport"`
+- `InstanceLogFile`: `{ kind: LogFileKind, fileName: String, sizeBytes: u64, modifiedAtUtc: String, compressed: bool }`
 
-### 4.7 Conteúdo (Modrinth)
+### 4.7 Conteúdo (Modrinth e Packs Locais)
+- `ContentKind`: `"mod" | "resourcepack" | "shader"` (padrão `"mod"`)
 - `ModEnvironmentFilter`: `"client" | "server" | "universal"`
 - `ReleaseChannel`: `"release" | "beta" | "alpha"`
-- `ModSearchQuery`: `{ query: String, minecraftVersion: String, loader: LoaderKind, offset: u32, limit: u32, sort: "relevance" | "downloads" | "follows" | "newest" | "updated", categories?: Vec<String>, environment?: Option<ModEnvironmentFilter>, openSourceOnly?: bool }`
+- `ModSearchQuery`: `{ query: String, minecraftVersion: String, loader: LoaderKind, offset: u32, limit: u32, sort: "relevance" | "downloads" | "follows" | "newest" | "updated", categories?: Vec<String>, environment?: Option<ModEnvironmentFilter>, openSourceOnly?: bool, kind?: ContentKind }`
 - `ModCategory`: `{ name: String, iconSvg: String, header: String }`
 - `ModProjectSummary`: `{ projectId: String, slug: String, title: String, description: String, iconUrl: Option<String>, author: String, downloads: u64, categories: Vec<String> }`
 - `ModSearchResponse`: `{ hits: Vec<ModProjectSummary>, totalHits: u64, offset: u32, limit: u32 }`
@@ -143,8 +150,9 @@ Subtipos de erro:
 - `ModVersionDependency`: `{ projectId: Option<String>, versionId: Option<String>, dependencyType: "required" | "optional" | "incompatible" | "embedded" }`
 - `ModVersionSummary`: `{ versionId: String, projectId: String, versionNumber: String, name: String, releaseType: "release" | "beta" | "alpha", datePublishedUtc: String, fileName: String, fileSize: u64, sha512: String, dependencies: Vec<ModVersionDependency> }`
 - `InstalledMod`: `{ id: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, name: String, version: Option<String>, fileName: String, sha512: String, enabled: bool, installedAtUtc: String }`
+- `LocalPackItem`: `{ instanceId: String, kind: ContentKind, fileName: String, name: String, description: Option<String>, packFormat: Option<i32>, iconBase64: Option<String>, sizeBytes: u64, isDirectory: bool, enabled: bool, projectId: Option<String>, versionId: Option<String>, version: Option<String>, modifiedAtUtc: String }`
 - `InstallModResult`: `{ primary: InstalledMod, dependencies: Vec<InstalledMod>, skippedAlreadyInstalled: Vec<String> }`
-- `ContentInstallTarget`: `{ kind: "latest", projectId: String, preferredChannel?: Option<ReleaseChannel> }` ou `{ kind: "exactVersion", versionId: String, projectId?: Option<String> }`
+- `ContentInstallTarget`: `{ kind: "latest", projectId: String, preferredChannel?: Option<ReleaseChannel>, contentKind?: ContentKind }` ou `{ kind: "exactVersion", versionId: String, projectId?: Option<String>, contentKind?: ContentKind }`
 - `ContentQueueStatus`: `"queued" | "resolving" | "downloading" | "installed" | "failed" | "cancelled"`
 - `ContentQueueItem`: `{ taskId: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, title: String, status: ContentQueueStatus, current: u64, total: u64, dependenciesCount: u32, error: Option<String>, updatedAtUtc: String }`
 - `ContentQueueUpdatedEvent`: `{ items: Vec<ContentQueueItem> }`
@@ -153,6 +161,15 @@ Subtipos de erro:
 - `UpdateReleaseInfo`: `{ version: String, tagName: String, name: String, notes: String, publishedAtUtc: String, htmlUrl: String, isPrerelease: bool, assetName: String, downloadUrl: String, assetSize: u64, sha256: Option<String> }`
 - `UpdateCheckResult`: `{ currentVersion: String, updateAvailable: bool, skipped: bool, release: Option<UpdateReleaseInfo>, checkedAtUtc: String }`
 - `DownloadedUpdate`: `{ version: String, installerPath: String, sha256Verified: bool }`
+
+### 4.9 Ativos da Instância (Mundos, Servidores e Capturas de Tela)
+- `WorldGameMode`: `"survival" | "creative" | "adventure" | "spectator" | "unknown"`
+- `WorldSummary`: `{ folderName: String, name: String, gameMode: WorldGameMode, hardcore: bool, allowCommands: bool, lastPlayedAtUtc: Option<String>, minecraftVersion: Option<String>, seed: Option<String>, sizeBytes: u64, iconBase64: Option<String>, corrupted: bool, supportsQuickPlay: bool }`
+- `WorldBackupResult`: `{ folderName: String, backupPath: String, sizeBytes: u64, createdAtUtc: String }`
+- `ServerResourcePackPolicy`: `"prompt" | "enabled" | "disabled"`
+- `SavedServer`: `{ index: u32, name: String, ip: String, iconBase64: Option<String>, resourcePackPolicy: ServerResourcePackPolicy }`
+- `SavedServerInput`: `{ name: String, ip: String, resourcePackPolicy: ServerResourcePackPolicy }`
+- `ScreenshotEntry`: `{ fileName: String, path: String, sizeBytes: u64, width: Option<u32>, height: Option<u32>, modifiedAtUtc: String }`
 
 ## 5. Comandos Expostos (Tauri Commands)
 
@@ -184,8 +201,9 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 ### Instâncias e Grupos
 - `instance_list() -> Vec<InstanceSummary>`
 - `instance_get(id: String) -> InstanceManifest`
+- `instance_get_overview(id: String) -> InstanceOverview` (contadores de mods/mundos/servidores/packs/shaders/screenshots, uso em disco, últimas 10 sessões de playtime, RAM e Java efetivos resolvidos e `supportsQuickPlay`)
 - `instance_create(input: CreateInstanceInput) -> InstanceManifest`
-- `instance_update(id: String, patch: UpdateInstanceInput) -> InstanceManifest`
+- `instance_update(id: String, patch: UpdateInstanceInput) -> InstanceManifest` (suporta alterar `minecraftVersion`/`loader`/`loaderVersion` quando a instância não estiver rodando)
 - `instance_delete(id: String, move_to_trash: bool) -> ()`
 - `instance_open_folder(id: String) -> ()`
 - `group_list() -> Vec<InstanceGroup>`
@@ -197,21 +215,47 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `launch_kill_instance(instance_id: String) -> ()`
 - `launch_get_recent_logs(instance_id: String, limit: u32) -> Vec<LogEntry>`
 - `launch_export_anonymized_log(instance_id: String) -> String`
+- `launch_list_log_files(instance_id: String) -> Vec<InstanceLogFile>` (lista `logs/*.log`, `logs/*.log.gz` e `crash-reports/*.txt`)
+- `launch_read_log_file(instance_id: String, kind: LogFileKind, file_name: String, max_bytes: Option<u32>) -> String` (lê texto puro ou `.log.gz` descomprimido aplicando anonimização)
 - `task_cancel(task_id: String) -> ()`
 
-### Conteúdo (Modrinth)
-- `content_search_mods(query: ModSearchQuery) -> ModSearchResponse` (suporta filtros de `categories`, `environment` e `openSourceOnly`)
-- `content_list_categories() -> Vec<ModCategory>` (categorias de mods do Modrinth com cache em memória de 10 min)
-- `content_get_project(project_id: String) -> ModProjectDetail` (página completa do mod em Markdown, galeria, licença e links; cache em memória de 5 min para navegação instantânea)
+### Mundos, Servidores e Capturas de Tela
+- `world_list(instance_id: String) -> Vec<WorldSummary>` (lê `saves/*/level.dat` via NBT gzip + `icon.png`; mundos corrompidos retornam `corrupted: true` com fallback seguro)
+- `world_open_folder(instance_id: String, folder_name: String) -> ()`
+- `world_backup(instance_id: String, folder_name: String) -> WorldBackupResult` (gera backup `.zip` atômico em `<instanceDir>/backups/`)
+- `world_duplicate(instance_id: String, folder_name: String, new_folder_name: String) -> WorldSummary` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `world_delete(instance_id: String, folder_name: String, move_to_trash: bool) -> ()` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `server_list(instance_id: String) -> Vec<SavedServer>` (lê `servers.dat` NBT)
+- `server_upsert(instance_id: String, index: Option<u32>, input: SavedServerInput) -> Vec<SavedServer>` (escrita atômica em `servers.dat`; bloqueia com `CoreError::Conflict` se rodando)
+- `server_delete(instance_id: String, index: u32) -> Vec<SavedServer>`
+- `server_reorder(instance_id: String, from_index: u32, to_index: u32) -> Vec<SavedServer>`
+- `screenshot_list(instance_id: String) -> Vec<ScreenshotEntry>` (lê dimensões via header PNG IHDR de 24 bytes)
+- `screenshot_rename(instance_id: String, file_name: String, new_name: String) -> ScreenshotEntry`
+- `screenshot_delete(instance_id: String, file_name: String, move_to_trash: bool) -> ()`
+- `screenshot_open_folder(instance_id: String) -> ()`
+- `screenshot_open_file(instance_id: String, file_name: String) -> ()`
+- `screenshot_copy_to_clipboard(instance_id: String, file_name: String) -> ()`
+
+### Conteúdo (Modrinth e Packs Locais)
+- `content_search_mods(query: ModSearchQuery) -> ModSearchResponse` (suporta `kind: "mod" | "resourcepack" | "shader"`, filtros de `categories`, `environment` e `openSourceOnly`)
+- `content_list_categories() -> Vec<ModCategory>` (categorias de mods com cache de 10 min)
+- `content_list_categories_for_kind(kind: ContentKind) -> Vec<ModCategory>` (categorias por tipo: mod, resourcepack ou shader)
+- `content_get_project(project_id: String) -> ModProjectDetail` (página completa do projeto em Markdown, galeria, licença e links; cache em memória de 5 min)
 - `content_list_mod_versions(project_id: String, minecraft_version: String, loader: LoaderKind) -> Vec<ModVersionSummary>` (inclui `dependencies` por versão)
-- `content_install_mod(instance_id: String, version_id: String, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstalledMod` (instala a versão exata + todas as dependências `required` recursivas em paralelo, profundidade máx. 20, anti-ciclo, deduplicação e override Quilt/Fabric)
-- `content_install_latest(instance_id: String, project_id: String, preferred_channel: Option<ReleaseChannel>, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstallModResult` (escolhe automaticamente a melhor versão compatível e instala com dependências)
-- `content_enqueue_install(instance_id: String, title: String, target: ContentInstallTarget) -> ContentQueueItem` (enfileira download em segundo plano sem bloquear a UI; deduplica cliques/Enter repetidos; cancelável via `task_cancel(task_id)`)
+- `content_list_versions_for_kind(project_id: String, minecraft_version: String, loader: LoaderKind, kind: ContentKind) -> Vec<ModVersionSummary>`
+- `content_install_mod(instance_id: String, version_id: String, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstalledMod` (instala a versão exata + dependências `required` recursivas em paralelo)
+- `content_install_latest(instance_id: String, project_id: String, preferred_channel: Option<ReleaseChannel>, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstallModResult`
+- `content_enqueue_install(instance_id: String, title: String, target: ContentInstallTarget) -> ContentQueueItem` (enfileira download em segundo plano para `mod`, `resourcepack` ou `shader` via `contentKind`)
 - `content_list_install_queue(instance_id: Option<String>) -> Vec<ContentQueueItem>`
 - `content_clear_finished_queue(instance_id: Option<String>) -> ()`
 - `content_list_installed_mods(instance_id: String) -> Vec<InstalledMod>`
 - `content_toggle_mod(instance_id: String, content_id: String, enabled: bool) -> InstalledMod`
 - `content_remove_mod(instance_id: String, content_id: String) -> ()`
+- `content_list_local_packs(instance_id: String, kind: ContentKind) -> Vec<LocalPackItem>` (lista `.zip`/pastas em `resourcepacks/` ou `shaderpacks/`, extraindo `pack.mcmeta` e `pack.png` para resourcepacks)
+- `content_toggle_local_pack(instance_id: String, kind: ContentKind, file_name: String, enabled: bool) -> LocalPackItem` (alterna sufixo `.disabled`)
+- `content_remove_local_pack(instance_id: String, kind: ContentKind, file_name: String, move_to_trash: bool) -> ()`
+- `content_import_local_pack(instance_id: String, kind: ContentKind, source_path: String) -> LocalPackItem`
+- `content_open_folder(instance_id: String, kind: ContentKind) -> ()`
 
 ### Atualizações In-App (GitHub Releases)
 - `updater_check(include_prerelease: Option<bool>) -> UpdateCheckResult` (consulta GitHub Releases API de `Cl0udShifter/Onyx-Launcher` com cache `ETag`, valida SemVer, resolve `SHA256SUMS.txt` se presente e atualiza `settings.updates.lastCheckedAtUtc`)

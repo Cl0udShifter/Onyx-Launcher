@@ -1,6 +1,7 @@
 pub mod atomic;
 pub mod db;
 pub mod dpapi;
+pub mod nbt;
 pub mod settings;
 
 use std::path::{Path, PathBuf};
@@ -129,5 +130,9 @@ impl DataPaths {
         self.instance_dir(instance_id)
             .join("natives")
             .join(pid.to_string())
+    }
+
+    pub fn instance_backups_dir(&self, instance_id: &str) -> PathBuf {
+        self.instance_dir(instance_id).join("backups")
     }
 }

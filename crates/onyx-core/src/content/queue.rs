@@ -7,7 +7,7 @@ use specta::Type;
 use ulid::Ulid;
 
 use crate::TaskRegistry;
-use crate::content::{ContentService, ReleaseChannel};
+use crate::content::{ContentKind, ContentService, ReleaseChannel};
 use crate::error::{CoreError, CoreResult};
 use crate::launch::TaskState;
 
@@ -19,12 +19,16 @@ pub enum ContentInstallTarget {
         project_id: String,
         #[serde(rename = "preferredChannel", default)]
         preferred_channel: Option<ReleaseChannel>,
+        #[serde(rename = "contentKind", default)]
+        content_kind: ContentKind,
     },
     ExactVersion {
         #[serde(rename = "versionId")]
         version_id: String,
         #[serde(rename = "projectId", default)]
         project_id: Option<String>,
+        #[serde(rename = "contentKind", default)]
+        content_kind: ContentKind,
     },
 }
 
@@ -109,6 +113,7 @@ impl ContentInstallQueue {
             ContentInstallTarget::ExactVersion {
                 version_id,
                 project_id,
+                ..
             } => (project_id.clone(), Some(version_id.clone())),
         };
 
@@ -189,11 +194,13 @@ impl ContentInstallQueue {
                 ContentInstallTarget::Latest {
                     project_id,
                     preferred_channel,
+                    content_kind,
                 } => {
                     content
-                        .install_latest_with_deps(
+                        .install_latest_for_kind(
                             &instance_id,
                             &project_id,
+                            content_kind,
                             preferred_channel,
                             &tid,
                             progress_cb,
@@ -201,9 +208,20 @@ impl ContentInstallQueue {
                         )
                         .await
                 }
-                ContentInstallTarget::ExactVersion { version_id, .. } => {
+                ContentInstallTarget::ExactVersion {
+                    version_id,
+                    content_kind,
+                    ..
+                } => {
                     content
-                        .install_mod_with_deps(&instance_id, &version_id, &tid, progress_cb, &cancel)
+                        .install_version_for_kind(
+                            &instance_id,
+                            &version_id,
+                            content_kind,
+                            &tid,
+                            progress_cb,
+                            &cancel,
+                        )
                         .await
                 }
             };
