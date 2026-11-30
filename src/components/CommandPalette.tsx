@@ -4,7 +4,6 @@ import {
   Cpu,
   FolderOpen,
   LayoutGrid,
-  Package,
   Play,
   Plus,
   Search,
@@ -123,28 +122,6 @@ export function CommandPalette({
         onSelect: () => {
           onClose();
           onNavigate("library");
-        },
-      },
-      {
-        id: "act_mods",
-        group: "Acoes",
-        label: "Explorar mods no Modrinth",
-        meta: "Buscar e instalar mods",
-        icon: Package,
-        onSelect: () => {
-          onClose();
-          onNavigate("modrinth");
-        },
-      },
-      {
-        id: "act_console",
-        group: "Acoes",
-        label: "Abrir Console ao Vivo",
-        meta: "Logs e crash reports",
-        icon: Terminal,
-        onSelect: () => {
-          onClose();
-          onNavigate("console");
         },
       },
       {

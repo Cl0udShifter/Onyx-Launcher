@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpCircle, Plus, Search } from "lucide-react";
+import { ArrowUpCircle, FolderOpen, Plus, Search } from "lucide-react";
 import { api, type CrashReportSummary } from "./lib/api";
 import type {
   Account_Serialize,
@@ -15,30 +15,45 @@ import type {
 } from "./lib/bindings";
 import { normalizeCoreError, type ParsedCoreError, type RecoveryAction } from "./lib/errors";
 import { createTaskId } from "./lib/format";
-import { OnyxPixelWordmark } from "./components/BrandIcons";
+import {
+  InstanceCrestIcon,
+  LoaderBadge,
+  OnyxPixelWordmark,
+} from "./components/BrandIcons";
 import { CommandPalette } from "./components/CommandPalette";
 import { CreateInstanceModal } from "./components/CreateInstanceModal";
-import { InstanceDrawer } from "./components/InstanceDrawer";
-import { KineticDock, type AppRoute } from "./components/KineticDock";
+import { KineticDock, type AppRoute, type InstanceTab } from "./components/KineticDock";
+import { LaunchButton } from "./components/LaunchButton";
 import { ToastHost, type ToastItem } from "./components/ToastHost";
 import { UpdateModal } from "./components/UpdateModal";
-import { ConsoleScreen } from "./screens/ConsoleScreen";
+import { InstancePage } from "./screens/InstancePage";
 import { JavaScreen } from "./screens/JavaScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
-import { ModrinthScreen } from "./screens/ModrinthScreen";
 import { SettingsScreen, type SettingsTab } from "./screens/SettingsScreen";
 
 const ROUTE_TITLES: Record<AppRoute, { title: string; subtitle: string }> = {
   library: { title: "Biblioteca", subtitle: "Instancias e lancamento rapido" },
-  modrinth: { title: "Modrinth", subtitle: "Buscar e instalar mods verificados" },
-  console: { title: "Console", subtitle: "Logs em tempo real e diagnostico" },
   java: { title: "Java Runtimes", subtitle: "Deteccao local e instalacao Temurin" },
   settings: { title: "Configuracoes", subtitle: "Preferencias globais, rede e contas" },
+};
+
+const INSTANCE_TAB_TITLES: Record<InstanceTab, string> = {
+  console: "Logs e Console",
+  overview: "Resumo",
+  mods: "Mods",
+  worlds: "Mundos Salvos",
+  servers: "Servidores Salvos",
+  resourcepacks: "Resourcepacks",
+  shaders: "Shaders",
+  screenshots: "Capturas de Tela",
+  settings: "Configuracoes",
 };
 
 export function App() {
   const [route, setRoute] = useState<AppRoute>("library");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+  const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
+  const [instanceTab, setInstanceTab] = useState<InstanceTab>("overview");
   const [instances, setInstances] = useState<InstanceSummary_Serialize[]>([]);
   const [groups, setGroups] = useState<InstanceGroup[]>([]);
   const [accounts, setAccounts] = useState<Account_Serialize[]>([]);
@@ -46,9 +61,6 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [inspectedId, setInspectedId] = useState<string | null>(null);
-  const [consoleInstanceId, setConsoleInstanceId] = useState<string | null>(null);
-  const [modrinthInstanceId, setModrinthInstanceId] = useState<string | null>(null);
   const [requestedJavaMajor, setRequestedJavaMajor] = useState<number | null>(null);
   const [progressByInstance, setProgressByInstance] = useState<
     Record<string, TaskProgressEvent_Serialize | undefined>
@@ -104,6 +116,16 @@ export function App() {
     setAccounts(list);
   }, []);
 
+  const openInstance = useCallback((id: string, tab: InstanceTab = "overview") => {
+    setActiveInstanceId(id);
+    setInstanceTab(tab);
+  }, []);
+
+  const exitInstance = useCallback(() => {
+    setActiveInstanceId(null);
+    setRoute("library");
+  }, []);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -121,9 +143,6 @@ export function App() {
         setGroups(grpList);
         setAccounts(accList);
         setSettings(globalSettings);
-        if (instList[0]) {
-          setConsoleInstanceId(instList[0].id);
-        }
         // Background update check when autoCheck is enabled and interval elapsed
         if (globalSettings.updates.autoCheck) {
           const lastCheckedMs = globalSettings.updates.lastCheckedAtUtc
@@ -180,8 +199,8 @@ export function App() {
           setCrashByInstance((prev) => ({ ...prev, [ev.instanceId]: ev.crash }));
         }
         if (ev.state === "crashed" && settings?.console.showOnError) {
-          setConsoleInstanceId(ev.instanceId);
-          setRoute("console");
+          setActiveInstanceId(ev.instanceId);
+          setInstanceTab("console");
         }
         if (ev.state === "idle" || ev.state === "crashed") {
           setProgressByInstance((prev) => ({ ...prev, [ev.instanceId]: undefined }));
@@ -246,9 +265,9 @@ export function App() {
     [instances],
   );
 
-  const inspectedInstance = useMemo(
-    () => instances.find((i) => i.id === inspectedId) ?? null,
-    [instances, inspectedId],
+  const activeInstance = useMemo(
+    () => (activeInstanceId ? instances.find((i) => i.id === activeInstanceId) ?? null : null),
+    [instances, activeInstanceId],
   );
 
   const handleLaunch = useCallback(
@@ -261,10 +280,10 @@ export function App() {
       const taskId = createTaskId("launch");
       launchTasksRef.current[instanceId] = taskId;
       setCrashByInstance((prev) => ({ ...prev, [instanceId]: null }));
-      setConsoleInstanceId(instanceId);
 
       if (settings?.console.showOnLaunch) {
-        setRoute("console");
+        setActiveInstanceId(instanceId);
+        setInstanceTab("console");
       }
 
       const maxLines = settings?.console.maxLines ?? 5000;
@@ -349,6 +368,7 @@ export function App() {
   );
 
   const handleRecovery = useCallback((action: RecoveryAction) => {
+    setActiveInstanceId(null);
     if (action.type === "install_java") {
       setRequestedJavaMajor(action.major);
       setRoute("java");
@@ -366,7 +386,6 @@ export function App() {
     try {
       await api.groupUpsert(updated);
     } catch {
-      // Revert on failure
       setGroups((prev) => prev.map((g) => (g.id === group.id ? group : g)));
     }
   }, []);
@@ -504,18 +523,32 @@ export function App() {
       : null;
 
   const headerInfo = ROUTE_TITLES[route];
+  const fullHeightMain =
+    Boolean(activeInstance) &&
+    (instanceTab === "console" ||
+      instanceTab === "mods" ||
+      instanceTab === "resourcepacks" ||
+      instanceTab === "shaders");
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-onyx-canvas text-onyx-ink">
       {/* Kinetic Dock (64px) */}
       <KineticDock
         route={route}
-        onNavigate={(next) => setRoute(next)}
+        inInstance={Boolean(activeInstance)}
+        instanceTab={instanceTab}
+        instanceRunning={activeInstance?.runState === "running"}
+        onNavigateGlobal={(next) => {
+          setActiveInstanceId(null);
+          setRoute(next);
+        }}
+        onSelectInstanceTab={(tab) => setInstanceTab(tab)}
+        onExitInstance={exitInstance}
         onOpenCommandPalette={() => setCmdOpen(true)}
         activeAccount={activeAccount}
-        runningCount={runningCount}
         updateAvailable={Boolean(visibleUpdateRelease)}
         onOpenAccounts={() => {
+          setActiveInstanceId(null);
           setSettingsTab("accounts");
           setRoute("settings");
         }}
@@ -525,18 +558,43 @@ export function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Utility Bar (52px) */}
         <header className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-onyx-border bg-onyx-canvas px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <OnyxPixelWordmark className="hidden text-onyx-accent sm:inline" />
-            <span className="hidden h-4 w-px bg-onyx-border sm:inline-block" aria-hidden="true" />
-            <h1 className="truncate text-base font-bold tracking-tight text-onyx-ink">
-              {headerInfo.title}
-            </h1>
-            <span className="hidden text-xs text-onyx-muted md:inline">
-              {route === "library"
-                ? `${instances.length} ${instances.length === 1 ? "instancia" : "instancias"}`
-                : headerInfo.subtitle}
-            </span>
-          </div>
+          {activeInstance ? (
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="onyx-facet flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-surface text-onyx-accent">
+                <InstanceCrestIcon iconKey={activeInstance.iconKey} size={16} />
+              </div>
+              <h1 className="truncate text-sm font-bold tracking-tight text-onyx-ink">
+                {activeInstance.name}
+              </h1>
+              <span className="font-mono-tech hidden rounded-md border border-onyx-border bg-onyx-surface px-1.5 py-0.5 text-[11px] text-onyx-secondary sm:inline">
+                {activeInstance.minecraftVersion}
+              </span>
+              <span className="hidden sm:inline-flex">
+                <LoaderBadge
+                  loader={activeInstance.loader}
+                  version={activeInstance.loaderVersion}
+                  compact
+                />
+              </span>
+              <span className="hidden h-4 w-px bg-onyx-border md:inline-block" aria-hidden="true" />
+              <span className="hidden text-xs font-medium text-onyx-muted md:inline">
+                {INSTANCE_TAB_TITLES[instanceTab]}
+              </span>
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center gap-3">
+              <OnyxPixelWordmark className="hidden text-onyx-accent sm:inline" />
+              <span className="hidden h-4 w-px bg-onyx-border sm:inline-block" aria-hidden="true" />
+              <h1 className="truncate text-base font-bold tracking-tight text-onyx-ink">
+                {headerInfo.title}
+              </h1>
+              <span className="hidden text-xs text-onyx-muted md:inline">
+                {route === "library"
+                  ? `${instances.length} ${instances.length === 1 ? "instancia" : "instancias"}`
+                  : headerInfo.subtitle}
+              </span>
+            </div>
+          )}
 
           <div className="flex items-center gap-2.5">
             {visibleUpdateRelease ? (
@@ -556,51 +614,66 @@ export function App() {
               className="anim-btn flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
             >
               <Search size={13} className="text-onyx-accent" />
-              <span className="hidden sm:inline">Comandos rapidos...</span>
+              <span className="hidden lg:inline">Comandos rapidos...</span>
               <kbd className="font-mono-tech rounded border border-onyx-border bg-onyx-canvas px-1.5 py-0.5 text-[10px] text-onyx-muted">
                 Ctrl+K
               </kbd>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
-            >
-              <Plus size={14} strokeWidth={2.2} />
-              <span>Nova Instancia</span>
-            </button>
+            {activeInstance ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleOpenFolder(activeInstance.id)}
+                  title="Abrir pasta da instancia"
+                  className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
+                >
+                  <FolderOpen size={14} />
+                </button>
+                <LaunchButton
+                  runState={activeInstance.runState}
+                  progress={progressByInstance[activeInstance.id]}
+                  compact
+                  onLaunch={() => handleLaunch(activeInstance.id)}
+                  onStop={() => handleStop(activeInstance.id)}
+                  onCancel={() => handleCancelLaunch(activeInstance.id)}
+                />
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
+              >
+                <Plus size={14} strokeWidth={2.2} />
+                <span>Nova Instancia</span>
+              </button>
+            )}
           </div>
         </header>
 
         {/* Scrollable Screen Area */}
-        <main className={`min-h-0 flex-1 ${route === "modrinth" ? "overflow-hidden" : "overflow-y-auto"}`}>
-          {route === "library" ? (
-            <LibraryScreen
-              instances={instances}
+        <main className={`min-h-0 flex-1 ${fullHeightMain ? "overflow-hidden" : "overflow-y-auto"}`}>
+          {activeInstance ? (
+            <InstancePage
+              instance={activeInstance}
+              tab={instanceTab}
               groups={groups}
-              loading={loading}
-              progressByInstance={progressByInstance}
-              onLaunch={(id) => handleLaunch(id)}
-              onStop={handleStop}
-              onCancelLaunch={handleCancelLaunch}
-              onInspect={(id) => setInspectedId(id)}
-              onOpenFolder={handleOpenFolder}
-              onOpenConsole={(id) => {
-                setConsoleInstanceId(id);
-                setRoute("console");
-              }}
-              onCreateInstance={() => setCreateOpen(true)}
-              onToggleGroupCollapse={handleToggleGroupCollapse}
-              onCreateGroup={handleCreateGroup}
-            />
-          ) : null}
-
-          {route === "modrinth" ? (
-            <ModrinthScreen
-              instances={instances}
-              initialInstanceId={modrinthInstanceId}
+              globalSettings={settings}
+              progress={progressByInstance[activeInstance.id]}
+              logs={logsByInstance[activeInstance.id] ?? []}
+              crash={crashByInstance[activeInstance.id]}
               queueItems={contentQueue}
+              onSelectTab={(tab) => setInstanceTab(tab)}
+              onLaunch={(mode, server, world) =>
+                handleLaunch(activeInstance.id, mode, server, world)
+              }
+              onStop={() => handleStop(activeInstance.id)}
+              onCancelLaunch={() => handleCancelLaunch(activeInstance.id)}
+              onOpenFolder={() => handleOpenFolder(activeInstance.id)}
+              onClearLogs={() =>
+                setLogsByInstance((prev) => ({ ...prev, [activeInstance.id]: [] }))
+              }
               onCancelQueueItem={async (taskId) => {
                 try {
                   await api.taskCancel(taskId);
@@ -617,89 +690,73 @@ export function App() {
                   pushToast("error", parsed.title, parsed.message);
                 }
               }}
+              onUpdated={refreshInstancesAndGroups}
+              onDeleted={(id) => {
+                setInstances((prev) => prev.filter((i) => i.id !== id));
+                setActiveInstanceId(null);
+                setRoute("library");
+                pushToast("info", "Instancia movida para a lixeira");
+              }}
               onNotify={(title, msg) => pushToast("success", title, msg)}
-              onCreateInstance={() => setCreateOpen(true)}
             />
-          ) : null}
+          ) : (
+            <>
+              {route === "library" ? (
+                <LibraryScreen
+                  instances={instances}
+                  groups={groups}
+                  loading={loading}
+                  progressByInstance={progressByInstance}
+                  onLaunch={(id) => handleLaunch(id)}
+                  onStop={handleStop}
+                  onCancelLaunch={handleCancelLaunch}
+                  onInspect={(id) => openInstance(id, "overview")}
+                  onOpenFolder={handleOpenFolder}
+                  onOpenConsole={(id) => openInstance(id, "console")}
+                  onCreateInstance={() => setCreateOpen(true)}
+                  onToggleGroupCollapse={handleToggleGroupCollapse}
+                  onCreateGroup={handleCreateGroup}
+                />
+              ) : null}
 
-          {route === "console" ? (
-            <ConsoleScreen
-              instances={instances}
-              selectedInstanceId={consoleInstanceId}
-              onSelectInstance={(id) => setConsoleInstanceId(id)}
-              logsByInstance={logsByInstance}
-              crashByInstance={crashByInstance}
-              onClearLogs={(id) => setLogsByInstance((prev) => ({ ...prev, [id]: [] }))}
-              onLaunch={(id) => handleLaunch(id)}
-              onStop={handleStop}
-              onNotify={(title, msg) => pushToast("success", title, msg)}
-            />
-          ) : null}
+              {route === "java" ? (
+                <JavaScreen
+                  onNotify={(title, msg) => pushToast("success", title, msg)}
+                  requestedMajor={requestedJavaMajor}
+                  onClearRequestedMajor={() => setRequestedJavaMajor(null)}
+                />
+              ) : null}
 
-          {route === "java" ? (
-            <JavaScreen
-              onNotify={(title, msg) => pushToast("success", title, msg)}
-              requestedMajor={requestedJavaMajor}
-              onClearRequestedMajor={() => setRequestedJavaMajor(null)}
-            />
-          ) : null}
-
-          {route === "settings" ? (
-            <SettingsScreen
-              initialTab={settingsTab}
-              settings={settings}
-              accounts={accounts}
-              currentVersion={appVersion}
-              updateCheck={updateCheck}
-              checkingUpdate={checkingUpdate}
-              downloadedUpdate={downloadedUpdate}
-              downloadingUpdate={downloadingUpdate}
-              installingUpdate={installingUpdate}
-              updateProgress={updateProgress}
-              runningCount={runningCount}
-              onCheckUpdates={handleCheckUpdates}
-              onDownloadUpdate={handleDownloadUpdate}
-              onCancelUpdateDownload={handleCancelUpdateDownload}
-              onInstallUpdate={handleInstallUpdate}
-              onSkipUpdateVersion={handleSkipUpdateVersion}
-              onOpenUpdateModal={() => setUpdateModalOpen(true)}
-              onSettingsSaved={(updated) => setSettings(updated)}
-              onAccountsChanged={refreshAccounts}
-              onNotify={(title, msg) => pushToast("success", title, msg)}
-            />
-          ) : null}
+              {route === "settings" ? (
+                <SettingsScreen
+                  initialTab={settingsTab}
+                  settings={settings}
+                  accounts={accounts}
+                  currentVersion={appVersion}
+                  updateCheck={updateCheck}
+                  checkingUpdate={checkingUpdate}
+                  downloadedUpdate={downloadedUpdate}
+                  downloadingUpdate={downloadingUpdate}
+                  installingUpdate={installingUpdate}
+                  updateProgress={updateProgress}
+                  runningCount={runningCount}
+                  onCheckUpdates={handleCheckUpdates}
+                  onDownloadUpdate={handleDownloadUpdate}
+                  onCancelUpdateDownload={handleCancelUpdateDownload}
+                  onInstallUpdate={handleInstallUpdate}
+                  onSkipUpdateVersion={handleSkipUpdateVersion}
+                  onOpenUpdateModal={() => setUpdateModalOpen(true)}
+                  onSettingsSaved={(updated) => setSettings(updated)}
+                  onAccountsChanged={refreshAccounts}
+                  onNotify={(title, msg) => pushToast("success", title, msg)}
+                />
+              ) : null}
+            </>
+          )}
         </main>
       </div>
 
       {/* Overlays */}
-      <InstanceDrawer
-        instance={inspectedInstance}
-        globalSettings={settings}
-        progress={inspectedInstance ? progressByInstance[inspectedInstance.id] : undefined}
-        logs={inspectedInstance ? (logsByInstance[inspectedInstance.id] ?? []) : []}
-        onClose={() => setInspectedId(null)}
-        onLaunch={handleLaunch}
-        onStop={handleStop}
-        onCancelLaunch={handleCancelLaunch}
-        onOpenFolder={handleOpenFolder}
-        onOpenFullConsole={(id) => {
-          setConsoleInstanceId(id);
-          setRoute("console");
-        }}
-        onOpenModrinthForInstance={(id) => {
-          setModrinthInstanceId(id);
-          setRoute("modrinth");
-        }}
-        onDeleted={(id) => {
-          setInstances((prev) => prev.filter((i) => i.id !== id));
-          pushToast("info", "Instancia movida para a lixeira");
-        }}
-        onUpdated={() => {
-          refreshInstancesAndGroups();
-          pushToast("success", "Instancia atualizada");
-        }}
-      />
-
       <CreateInstanceModal
         open={createOpen}
         groups={groups}
@@ -717,8 +774,11 @@ export function App() {
         accounts={accounts}
         onLaunchInstance={(id) => handleLaunch(id)}
         onOpenInstanceFolder={handleOpenFolder}
-        onInspectInstance={(id) => setInspectedId(id)}
-        onNavigate={(next) => setRoute(next)}
+        onInspectInstance={(id) => openInstance(id, "overview")}
+        onNavigate={(next) => {
+          setActiveInstanceId(null);
+          setRoute(next);
+        }}
         onOpenCreateInstance={() => setCreateOpen(true)}
         onSwitchAccount={handleSwitchAccount}
         updateAvailableVersion={visibleUpdateRelease?.version ?? null}
@@ -726,6 +786,7 @@ export function App() {
           if (visibleUpdateRelease) {
             setUpdateModalOpen(true);
           } else {
+            setActiveInstanceId(null);
             setSettingsTab("updates");
             setRoute("settings");
             handleCheckUpdates(null);

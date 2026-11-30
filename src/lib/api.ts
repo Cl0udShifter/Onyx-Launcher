@@ -5,6 +5,7 @@ import {
   type Account_Serialize,
   type AppInfo,
   type ContentInstallTarget_Deserialize,
+  type ContentKind,
   type ContentQueueItem_Serialize,
   type CreateInstanceInput_Deserialize,
   type DeviceCodeChallenge,
@@ -14,15 +15,19 @@ import {
   type InstallModResult_Serialize,
   type InstalledMod_Serialize,
   type InstanceGroup,
+  type InstanceLogFile,
   type InstanceManifest_Serialize,
+  type InstanceOverview_Serialize,
   type InstanceRunState,
   type InstanceSummary_Serialize,
   type JavaInstallation,
   type LaunchRequest_Deserialize,
   type LoaderKind,
   type LoaderVersionSummary,
+  type LocalPackItem_Serialize,
   type LogEntry_Deserialize,
   type LogEntry_Serialize,
+  type LogFileKind,
   type MinecraftVersionSummary,
   type ModCategory,
   type ModProjectDetail_Serialize,
@@ -30,11 +35,16 @@ import {
   type ModSearchResponse_Serialize,
   type ModVersionSummary_Serialize,
   type ReleaseChannel,
+  type SavedServer_Serialize,
+  type SavedServerInput,
+  type ScreenshotEntry_Serialize,
   type TaskProgressEvent_Deserialize,
   type TaskProgressEvent_Serialize,
   type UpdateCheckResult_Serialize,
   type UpdateInstanceInput_Deserialize,
   type UpdateReleaseInfo_Deserialize,
+  type WorldBackupResult,
+  type WorldSummary_Serialize,
 } from "./bindings";
 
 export interface ContentQueueUpdatedEvent {
@@ -65,6 +75,118 @@ const mockQueueListeners = new Set<QueueListener>();
 const cancelledTasks = new Set<string>();
 const runningTimers = new Map<string, number>();
 let mockQueue: ContentQueueItem_Serialize[] = [];
+
+const mockWorldsByInstance: Record<string, WorldSummary_Serialize[]> = {
+  "01JONYX001SURVIVAL1214": [
+    {
+      folderName: "SurvivalBase",
+      name: "Survival Base 1.21",
+      gameMode: "survival",
+      hardcore: false,
+      allowCommands: false,
+      lastPlayedAtUtc: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
+      minecraftVersion: "1.21.4",
+      seed: "-4829104829103",
+      sizeBytes: 184_200_000,
+      iconBase64: null,
+      corrupted: false,
+      supportsQuickPlay: true,
+    },
+    {
+      folderName: "RedstoneTests",
+      name: "Laboratorio Redstone",
+      gameMode: "creative",
+      hardcore: false,
+      allowCommands: true,
+      lastPlayedAtUtc: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+      minecraftVersion: "1.21.4",
+      seed: "100200300",
+      sizeBytes: 32_500_000,
+      iconBase64: null,
+      corrupted: false,
+      supportsQuickPlay: true,
+    },
+  ],
+};
+
+const mockServersByInstance: Record<string, SavedServer_Serialize[]> = {
+  "01JONYX001SURVIVAL1214": [
+    {
+      index: 0,
+      name: "Onyx SMP Oficial",
+      ip: "play.onyxsmp.net",
+      iconBase64: null,
+      resourcePackPolicy: "enabled",
+    },
+    {
+      index: 1,
+      name: "Hypixel Network",
+      ip: "mc.hypixel.net",
+      iconBase64: null,
+      resourcePackPolicy: "prompt",
+    },
+  ],
+};
+
+const mockPacksByInstance: Record<string, LocalPackItem_Serialize[]> = {
+  "01JONYX001SURVIVAL1214:resourcepack": [
+    {
+      instanceId: "01JONYX001SURVIVAL1214",
+      kind: "resourcepack",
+      fileName: "Faithful-32x.zip",
+      name: "Faithful 32x",
+      description: "Texturas classicas em 32x com fidelidade ao estilo vanilla.",
+      packFormat: 46,
+      iconBase64: null,
+      sizeBytes: 18_400_000,
+      isDirectory: false,
+      enabled: true,
+      projectId: null,
+      versionId: null,
+      version: "1.21.4",
+      modifiedAtUtc: new Date(Date.now() - 86400 * 1000 * 4).toISOString(),
+    },
+  ],
+  "01JONYX001SURVIVAL1214:shader": [
+    {
+      instanceId: "01JONYX001SURVIVAL1214",
+      kind: "shader",
+      fileName: "ComplementaryReimagined_r5.3.zip",
+      name: "Complementary Reimagined",
+      description: null,
+      packFormat: null,
+      iconBase64: null,
+      sizeBytes: 640_000,
+      isDirectory: false,
+      enabled: true,
+      projectId: null,
+      versionId: null,
+      version: "r5.3",
+      modifiedAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
+    },
+  ],
+};
+
+const mockScreenshotsByInstance: Record<string, ScreenshotEntry_Serialize[]> = {
+  "01JONYX001SURVIVAL1214": [
+    {
+      fileName: "2026-11-29_20.14.08.png",
+      path: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='100%25' height='100%25' fill='%2316161D'/><rect x='20' y='20' width='600' height='320' rx='12' fill='%231E1E27' stroke='%23343446'/><text x='50%25' y='48%25' fill='%23E0A958' font-family='sans-serif' font-size='20' font-weight='bold' text-anchor='middle'>Base Principal 1.21.4</text><text x='50%25' y='58%25' fill='%23A2A2B8' font-family='monospace' font-size='13' text-anchor='middle'>1920 x 1080 PNG</text></svg>",
+      sizeBytes: 2_480_000,
+      width: 1920,
+      height: 1080,
+      modifiedAtUtc: new Date(Date.now() - 1000 * 60 * 40).toISOString(),
+    },
+    {
+      fileName: "2026-11-28_18.02.44.png",
+      path: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='100%25' height='100%25' fill='%23101015'/><rect x='20' y='20' width='600' height='320' rx='12' fill='%2316161D' stroke='%2323232F'/><text x='50%25' y='48%25' fill='%23F3F3F8' font-family='sans-serif' font-size='20' font-weight='bold' text-anchor='middle'>Portal do Nether</text><text x='50%25' y='58%25' fill='%236E6E85' font-family='monospace' font-size='13' text-anchor='middle'>1920 x 1080 PNG</text></svg>",
+      sizeBytes: 1_920_000,
+      width: 1920,
+      height: 1080,
+      modifiedAtUtc: new Date(Date.now() - 86400 * 1000).toISOString(),
+    },
+  ],
+};
 
 function emitMockState(payload: InstanceStateChangedEvent) {
   mockListeners.forEach((fn) => fn(payload));
@@ -1392,6 +1514,341 @@ export const api = {
       updates: { ...mockSettings.updates, skippedVersion: version },
     };
     return structuredClone(mockSettings);
+  },
+
+  /* ---------------- New Instance Page & Assets Commands ---------------- */
+
+  async instanceGetOverview(id: string): Promise<InstanceOverview_Serialize> {
+    if (isTauriRuntime()) return commands.instanceGetOverview(id);
+    const found = mockInstances.find((i) => i.id === id);
+    if (!found) throw { code: "NOT_FOUND", details: { entity: "Instance", id } };
+    const { runState, ...manifest } = found;
+    const mods = mockInstalledMods[id] ?? [];
+    const worlds = mockWorldsByInstance[id] ?? [];
+    const servers = mockServersByInstance[id] ?? [];
+    const rps = mockPacksByInstance[`${id}:resourcepack`] ?? [];
+    const shaders = mockPacksByInstance[`${id}:shader`] ?? [];
+    const shots = mockScreenshotsByInstance[id] ?? [];
+    const effMem = manifest.overrides.memory ?? {
+      minMb: mockSettings.memory.minMb,
+      maxMb: mockSettings.memory.maxMb,
+    };
+    return {
+      manifest: structuredClone(manifest),
+      runState,
+      counts: {
+        modsEnabled: mods.filter((m) => m.enabled).length,
+        modsTotal: mods.length,
+        worldsCount: worlds.length,
+        serversCount: servers.length,
+        resourcepacksCount: rps.length,
+        shaderpacksCount: shaders.length,
+        screenshotsCount: shots.length,
+      },
+      diskUsageBytes: 428_500_000,
+      recentSessions: [
+        {
+          id: "sess_1",
+          startedAtUtc: new Date(Date.now() - 1000 * 60 * 95).toISOString(),
+          endedAtUtc: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
+          durationSecs: 4620,
+        },
+        {
+          id: "sess_2",
+          startedAtUtc: new Date(Date.now() - 86400 * 1000 - 5400 * 1000).toISOString(),
+          endedAtUtc: new Date(Date.now() - 86400 * 1000).toISOString(),
+          durationSecs: 5400,
+        },
+      ],
+      effectiveMemory: effMem,
+      memoryIsOverride: Boolean(manifest.overrides.memory),
+      effectiveJava: mockJavas[0] ?? null,
+      javaIsOverride: Boolean(manifest.overrides.javaPath),
+      supportsQuickPlay: !manifest.minecraftVersion.startsWith("1.8"),
+    };
+  },
+
+  async launchListLogFiles(instanceId: string): Promise<InstanceLogFile[]> {
+    if (isTauriRuntime()) return commands.launchListLogFiles(instanceId);
+    return [
+      {
+        kind: "log",
+        fileName: "latest.log",
+        sizeBytes: 48_120,
+        modifiedAtUtc: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
+        compressed: false,
+      },
+      {
+        kind: "log",
+        fileName: "2026-11-29-1.log.gz",
+        sizeBytes: 12_840,
+        modifiedAtUtc: new Date(Date.now() - 86400 * 1000).toISOString(),
+        compressed: true,
+      },
+      {
+        kind: "crashReport",
+        fileName: "crash-2026-11-28_14.10.22-client.txt",
+        sizeBytes: 19_410,
+        modifiedAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
+        compressed: false,
+      },
+    ];
+  },
+
+  async launchReadLogFile(
+    instanceId: string,
+    kind: LogFileKind,
+    fileName: string,
+    maxBytes: number | null = null,
+  ): Promise<string> {
+    if (isTauriRuntime()) return commands.launchReadLogFile(instanceId, kind, fileName, maxBytes);
+    await delay(100);
+    if (kind === "crashReport") {
+      return `---- Minecraft Crash Report ----\n// File: ${fileName}\nTime: 2026-11-28 14:10:22\nDescription: Rendering overlay\n\njava.lang.RuntimeException: Example crash preview for ${instanceId}\n\tat net.minecraft.client.Minecraft.run(Minecraft.java:812)`;
+    }
+    return `[14:18:01] [main/INFO]: Reading ${fileName} for instance ${instanceId}\n[14:18:02] [Render thread/INFO]: Loaded 48 mods on Fabric Loader 0.16.10\n[14:18:04] [Render thread/INFO]: Sound engine started\n[14:18:06] [Render thread/INFO]: Created 2048x1024 blocks atlas`;
+  },
+
+  async worldList(instanceId: string): Promise<WorldSummary_Serialize[]> {
+    if (isTauriRuntime()) return commands.worldList(instanceId);
+    return structuredClone(mockWorldsByInstance[instanceId] ?? []);
+  },
+
+  async worldOpenFolder(instanceId: string, folderName: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.worldOpenFolder(instanceId, folderName);
+      return;
+    }
+    await delay(80);
+  },
+
+  async worldBackup(instanceId: string, folderName: string): Promise<WorldBackupResult> {
+    if (isTauriRuntime()) return commands.worldBackup(instanceId, folderName);
+    await delay(260);
+    return {
+      folderName,
+      backupPath: `C:\\Users\\Onyx\\AppData\\Roaming\\OnyxLauncher\\instances\\${instanceId}\\backups\\${folderName}-20261130.zip`,
+      sizeBytes: 24_600_000,
+      createdAtUtc: new Date().toISOString(),
+    };
+  },
+
+  async worldDuplicate(
+    instanceId: string,
+    folderName: string,
+    newFolderName: string,
+  ): Promise<WorldSummary_Serialize> {
+    if (isTauriRuntime()) return commands.worldDuplicate(instanceId, folderName, newFolderName);
+    const list = mockWorldsByInstance[instanceId] ?? [];
+    const src = list.find((w) => w.folderName === folderName);
+    if (!src) throw { code: "NOT_FOUND", details: { entity: "world", id: folderName } };
+    const copy: WorldSummary_Serialize = {
+      ...structuredClone(src),
+      folderName: newFolderName,
+      name: `${src.name} (Copia)`,
+    };
+    mockWorldsByInstance[instanceId] = [copy, ...list];
+    return structuredClone(copy);
+  },
+
+  async worldDelete(instanceId: string, folderName: string, moveToTrash: boolean): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.worldDelete(instanceId, folderName, moveToTrash);
+      return;
+    }
+    mockWorldsByInstance[instanceId] = (mockWorldsByInstance[instanceId] ?? []).filter(
+      (w) => w.folderName !== folderName,
+    );
+  },
+
+  async serverList(instanceId: string): Promise<SavedServer_Serialize[]> {
+    if (isTauriRuntime()) return commands.serverList(instanceId);
+    return structuredClone(mockServersByInstance[instanceId] ?? []);
+  },
+
+  async serverUpsert(
+    instanceId: string,
+    index: number | null,
+    input: SavedServerInput,
+  ): Promise<SavedServer_Serialize[]> {
+    if (isTauriRuntime()) return commands.serverUpsert(instanceId, index, input);
+    const list = structuredClone(mockServersByInstance[instanceId] ?? []);
+    if (index !== null && list[index]) {
+      list[index] = { ...list[index], ...input };
+    } else {
+      list.push({ index: list.length, iconBase64: null, ...input });
+    }
+    list.forEach((s, i) => {
+      s.index = i;
+    });
+    mockServersByInstance[instanceId] = list;
+    return structuredClone(list);
+  },
+
+  async serverDelete(instanceId: string, index: number): Promise<SavedServer_Serialize[]> {
+    if (isTauriRuntime()) return commands.serverDelete(instanceId, index);
+    const list = structuredClone(mockServersByInstance[instanceId] ?? []);
+    list.splice(index, 1);
+    list.forEach((s, i) => {
+      s.index = i;
+    });
+    mockServersByInstance[instanceId] = list;
+    return structuredClone(list);
+  },
+
+  async serverReorder(
+    instanceId: string,
+    fromIndex: number,
+    toIndex: number,
+  ): Promise<SavedServer_Serialize[]> {
+    if (isTauriRuntime()) return commands.serverReorder(instanceId, fromIndex, toIndex);
+    const list = structuredClone(mockServersByInstance[instanceId] ?? []);
+    const [moved] = list.splice(fromIndex, 1);
+    if (moved) list.splice(toIndex, 0, moved);
+    list.forEach((s, i) => {
+      s.index = i;
+    });
+    mockServersByInstance[instanceId] = list;
+    return structuredClone(list);
+  },
+
+  async screenshotList(instanceId: string): Promise<ScreenshotEntry_Serialize[]> {
+    if (isTauriRuntime()) return commands.screenshotList(instanceId);
+    return structuredClone(mockScreenshotsByInstance[instanceId] ?? []);
+  },
+
+  async screenshotRename(
+    instanceId: string,
+    fileName: string,
+    newName: string,
+  ): Promise<ScreenshotEntry_Serialize> {
+    if (isTauriRuntime()) return commands.screenshotRename(instanceId, fileName, newName);
+    const list = mockScreenshotsByInstance[instanceId] ?? [];
+    const target = list.find((s) => s.fileName === fileName);
+    if (!target) throw { code: "NOT_FOUND", details: { entity: "screenshot", id: fileName } };
+    const finalName = newName.endsWith(".png") ? newName : `${newName}.png`;
+    target.fileName = finalName;
+    return structuredClone(target);
+  },
+
+  async screenshotDelete(
+    instanceId: string,
+    fileName: string,
+    moveToTrash: boolean,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.screenshotDelete(instanceId, fileName, moveToTrash);
+      return;
+    }
+    mockScreenshotsByInstance[instanceId] = (mockScreenshotsByInstance[instanceId] ?? []).filter(
+      (s) => s.fileName !== fileName,
+    );
+  },
+
+  async screenshotOpenFolder(instanceId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.screenshotOpenFolder(instanceId);
+      return;
+    }
+    await delay(80);
+  },
+
+  async screenshotOpenFile(instanceId: string, fileName: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.screenshotOpenFile(instanceId, fileName);
+      return;
+    }
+    await delay(80);
+  },
+
+  async screenshotCopyToClipboard(instanceId: string, fileName: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.screenshotCopyToClipboard(instanceId, fileName);
+      return;
+    }
+    await delay(100);
+  },
+
+  async contentListCategoriesForKind(kind: ContentKind): Promise<ModCategory[]> {
+    if (isTauriRuntime()) return commands.contentListCategoriesForKind(kind);
+    if (kind === "resourcepack") {
+      return [
+        { name: "realistic", iconSvg: "", header: "categories" },
+        { name: "simplistic", iconSvg: "", header: "categories" },
+        { name: "gui", iconSvg: "", header: "categories" },
+        { name: "tweaks", iconSvg: "", header: "categories" },
+      ];
+    }
+    if (kind === "shader") {
+      return [
+        { name: "realistic", iconSvg: "", header: "categories" },
+        { name: "vanilla-like", iconSvg: "", header: "categories" },
+        { name: "fantasy", iconSvg: "", header: "categories" },
+        { name: "potato", iconSvg: "", header: "categories" },
+      ];
+    }
+    return api.contentListCategories();
+  },
+
+  async contentListVersionsForKind(
+    projectId: string,
+    minecraftVersion: string,
+    loader: LoaderKind,
+    kind: ContentKind,
+  ): Promise<ModVersionSummary_Serialize[]> {
+    if (isTauriRuntime()) {
+      return commands.contentListVersionsForKind(projectId, minecraftVersion, loader, kind);
+    }
+    return api.contentListModVersions(projectId, minecraftVersion, loader);
+  },
+
+  async contentListLocalPacks(
+    instanceId: string,
+    kind: ContentKind,
+  ): Promise<LocalPackItem_Serialize[]> {
+    if (isTauriRuntime()) return commands.contentListLocalPacks(instanceId, kind);
+    return structuredClone(mockPacksByInstance[`${instanceId}:${kind}`] ?? []);
+  },
+
+  async contentToggleLocalPack(
+    instanceId: string,
+    kind: ContentKind,
+    fileName: string,
+    enabled: boolean,
+  ): Promise<LocalPackItem_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentToggleLocalPack(instanceId, kind, fileName, enabled);
+    }
+    const key = `${instanceId}:${kind}`;
+    const list = mockPacksByInstance[key] ?? [];
+    const target = list.find((p) => p.fileName === fileName);
+    if (!target) throw { code: "NOT_FOUND", details: { entity: kind, id: fileName } };
+    target.enabled = enabled;
+    return structuredClone(target);
+  },
+
+  async contentRemoveLocalPack(
+    instanceId: string,
+    kind: ContentKind,
+    fileName: string,
+    moveToTrash: boolean,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.contentRemoveLocalPack(instanceId, kind, fileName, moveToTrash);
+      return;
+    }
+    const key = `${instanceId}:${kind}`;
+    mockPacksByInstance[key] = (mockPacksByInstance[key] ?? []).filter(
+      (p) => p.fileName !== fileName,
+    );
+  },
+
+  async contentOpenFolder(instanceId: string, kind: ContentKind): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.contentOpenFolder(instanceId, kind);
+      return;
+    }
+    await delay(80);
   },
 
   async listenInstanceStateChanged(handler: (ev: InstanceStateChangedEvent) => void): Promise<UnlistenFn> {
