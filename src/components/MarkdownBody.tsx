@@ -2,6 +2,7 @@ import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { api } from "../lib/api";
 
 interface MarkdownBodyProps {
   markdown: string;
@@ -87,6 +88,12 @@ export function MarkdownBody({ markdown }: MarkdownBodyProps) {
               href={href}
               target="_blank"
               rel="noreferrer"
+              onClick={(e) => {
+                if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
+                  e.preventDefault();
+                  api.openExternalUrl(href).catch(() => {});
+                }
+              }}
               className="font-medium text-onyx-accent underline decoration-onyx-accent/40 underline-offset-2 hover:decoration-onyx-accent [&:has(img)]:mx-1 [&:has(img)]:inline-block [&:has(img)]:no-underline"
             >
               {children}

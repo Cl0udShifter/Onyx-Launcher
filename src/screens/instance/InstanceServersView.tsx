@@ -18,6 +18,7 @@ import type {
   ServerResourcePackPolicy,
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
+import { toImageDataUri } from "../../lib/format";
 import { ErrorBanner } from "../../components/ErrorBanner";
 
 interface InstanceServersViewProps {
@@ -48,6 +49,7 @@ export function InstanceServersView({
   const [name, setName] = useState("");
   const [ip, setIp] = useState("");
   const [policy, setPolicy] = useState<ServerResourcePackPolicy>("prompt");
+  const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
 
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
 
@@ -277,17 +279,22 @@ export function InstanceServersView({
               className="stagger-in onyx-facet flex flex-wrap items-center justify-between gap-4 rounded-xl border border-onyx-border bg-onyx-surface p-3.5"
             >
               <div className="flex min-w-0 items-center gap-3.5">
-                {srv.iconBase64 ? (
-                  <img
-                    src={srv.iconBase64}
-                    alt={srv.name}
-                    className="h-11 w-11 shrink-0 rounded-lg border border-onyx-border object-cover"
-                  />
-                ) : (
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-accent">
-                    <Server size={18} />
-                  </div>
-                )}
+                {(() => {
+                  const key = `${srv.index}_${srv.ip}`;
+                  const iconSrc = !failedIcons.has(key) ? toImageDataUri(srv.iconBase64) : null;
+                  return iconSrc ? (
+                    <img
+                      src={iconSrc}
+                      alt={srv.name}
+                      onError={() => setFailedIcons((prev) => new Set(prev).add(key))}
+                      className="h-11 w-11 shrink-0 rounded-lg border border-onyx-border object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-accent">
+                      <Server size={18} />
+                    </div>
+                  );
+                })()}
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">

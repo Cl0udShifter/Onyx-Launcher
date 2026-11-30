@@ -14,7 +14,7 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { api, type CrashReportSummary } from "../../lib/api";
+import { api } from "../../lib/api";
 import type {
   InstanceLogFile,
   InstanceSummary_Serialize,
@@ -28,7 +28,6 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 interface InstanceLogsViewProps {
   instance: InstanceSummary_Serialize;
   logs: LogEntry_Serialize[];
-  crash?: CrashReportSummary | null;
   onClearLogs: () => void;
   onNotify: (title: string, msg?: string) => void;
 }
@@ -48,7 +47,6 @@ const LEVEL_STYLES: Record<LogLevel, string> = {
 export function InstanceLogsView({
   instance,
   logs,
-  crash,
   onClearLogs,
   onNotify,
 }: InstanceLogsViewProps) {
@@ -216,9 +214,6 @@ export function InstanceLogsView({
           >
             <Terminal size={13} />
             <span>Ao Vivo</span>
-            <span className="font-mono-tech rounded bg-onyx-canvas/70 px-1.5 py-0.5 text-[10px]">
-              {logs.length}
-            </span>
           </button>
           <button
             type="button"
@@ -290,32 +285,6 @@ export function InstanceLogsView({
       </div>
 
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
-
-      {/* Crash Banner */}
-      {crash ? (
-        <div className="stagger-in flex flex-wrap items-start justify-between gap-3 rounded-xl border border-status-danger/45 bg-status-danger/10 p-3.5">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle size={16} className="mt-0.5 shrink-0 text-status-danger" />
-            <div className="space-y-0.5">
-              <div className="text-xs font-semibold text-onyx-ink">
-                Instancia encerrada inesperadamente (exit code{" "}
-                <span className="font-mono-tech text-status-danger">
-                  {crash.exitCode ?? "?"}
-                </span>
-                )
-              </div>
-              {crash.summaryLine ? (
-                <p className="text-xs text-onyx-secondary">{crash.summaryLine}</p>
-              ) : null}
-              {crash.latestCrashReportPath ? (
-                <p className="font-mono-tech text-[11px] text-onyx-muted">
-                  Relatorio: {crash.latestCrashReportPath}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      ) : null}
 
       {subTab === "live" ? (
         <>
@@ -391,13 +360,13 @@ export function InstanceLogsView({
                 {filteredLive.map((entry, idx) => (
                   <div
                     key={`${entry.seq ?? idx}_${idx}`}
-                    className="flex gap-2 rounded px-1.5 py-0.5 hover:bg-white/[0.03]"
+                    className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-white/[0.03]"
                   >
                     <span className="shrink-0 text-onyx-muted">
                       {formatLogTime(entry.timestampUtc)}
                     </span>
                     <span
-                      className={`shrink-0 rounded border px-1 text-[10px] uppercase leading-4 ${LEVEL_STYLES[entry.level]}`}
+                      className={`mt-0.5 inline-flex h-[18px] shrink-0 items-center self-start rounded border px-1 text-[10px] uppercase leading-none ${LEVEL_STYLES[entry.level]}`}
                     >
                       {entry.level}
                     </span>

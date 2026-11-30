@@ -15,12 +15,14 @@ import type {
   InstanceSummary_Serialize,
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
-import { formatRelativeUtc } from "../../lib/format";
+import { formatRelativeUtc, toImageDataUri } from "../../lib/format";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
 
 interface InstanceModsViewProps {
   instance: InstanceSummary_Serialize;
+  browsingModrinth: boolean;
+  onSetBrowsingModrinth: (open: boolean) => void;
   queueItems: ContentQueueItem_Serialize[];
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
@@ -29,17 +31,19 @@ interface InstanceModsViewProps {
 
 export function InstanceModsView({
   instance,
+  browsingModrinth,
+  onSetBrowsingModrinth,
   queueItems,
   onCancelQueueItem,
   onClearFinishedQueue,
   onNotify,
 }: InstanceModsViewProps) {
-  const [browsingModrinth, setBrowsingModrinth] = useState(false);
   const [mods, setMods] = useState<InstalledMod_Serialize[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ParsedCoreError | null>(null);
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
 
   const loadMods = useCallback(async () => {
     setLoading(true);
@@ -55,9 +59,17 @@ export function InstanceModsView({
   }, [instance.id]);
 
   useEffect(() => {
-    setBrowsingModrinth(false);
     loadMods();
   }, [loadMods]);
+
+  // Reload when returning from Modrinth browser
+  const prevBrowsingRef = useRef(browsingModrinth);
+  useEffect(() => {
+    if (prevBrowsingRef.current && !browsingModrinth) {
+      loadMods();
+    }
+    prevBrowsingRef.current = browsingModrinth;
+  }, [browsingModrinth, loadMods]);
 
   // Refresh installed list whenever a queue item finishes for this instance
   const prevInstalledCountRef = useRef(0);
@@ -119,22 +131,23 @@ export function InstanceModsView({
     );
   }, [mods, search]);
 
-  const installedProjectIds = useMemo(
-    () => new Set(mods.map((m) => m.projectId).filter((id): id is string => Boolean(id))),
-    [mods],
-  );
+  const installedVersionsByProject = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const m of mods) {
+      if (m.projectId) {
+        map.set(m.projectId, m.versionId ?? null);
+      }
+    }
+    return map;
+  }, [mods]);
 
   if (browsingModrinth) {
     return (
       <ModrinthBrowser
         instance={instance}
         kind="mod"
-        installedProjectIds={installedProjectIds}
+        installedVersionsByProject={installedVersionsByProject}
         queueItems={queueItems}
-        onBack={() => {
-          setBrowsingModrinth(false);
-          loadMods();
-        }}
         onCancelQueueItem={onCancelQueueItem}
         onClearFinishedQueue={onClearFinishedQueue}
         onNotify={onNotify}
@@ -188,7 +201,7 @@ export function InstanceModsView({
           </button>
           <button
             type="button"
-            onClick={() => setBrowsingModrinth(true)}
+            onClick={() => onSetBrowsingModrinth(true)}
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
           >
             <Download size={14} />
@@ -229,7 +242,7 @@ export function InstanceModsView({
           {mods.length === 0 ? (
             <button
               type="button"
-              onClick={() => setBrowsingModrinth(true)}
+              onClick={() => onSetBrowsingModrinth(true)}
               className="anim-btn mt-1 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
             >
               <Download size={14} />
@@ -248,9 +261,21 @@ export function InstanceModsView({
               }`}
             >
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-accent">
-                  <Package size={16} />
-                </div>
+                {(() => {
+                  const iconSrc = !failedIcons.has(mod.id) ? toImageDataUri(mod.iconBase64) : null;
+                  return iconSrc ? (
+                    <img
+                      src={iconSrc}
+                      alt={mod.name}
+                      onError={() => setFailedIcons((prev) => new Set(prev).add(mod.id))}
+                      className="h-9 w-9 shrink-0 rounded-lg border border-onyx-border object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-accent">
+                      <Package size={16} />
+                    </div>
+                  );
+                })()}
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-[13px] font-semibold text-onyx-ink">

@@ -1,4 +1,3 @@
-import type { CrashReportSummary } from "../lib/api";
 import type {
   ContentQueueItem_Serialize,
   GlobalSettings_Serialize,
@@ -21,11 +20,12 @@ import { InstanceWorldsView } from "./instance/InstanceWorldsView";
 interface InstancePageProps {
   instance: InstanceSummary_Serialize;
   tab: InstanceTab;
+  browsingModrinth: boolean;
+  onSetBrowsingModrinth: (open: boolean) => void;
   groups: InstanceGroup[];
   globalSettings: GlobalSettings_Serialize | null;
   progress?: TaskProgressEvent_Serialize;
   logs: LogEntry_Serialize[];
-  crash?: CrashReportSummary | null;
   queueItems: ContentQueueItem_Serialize[];
   onSelectTab: (tab: InstanceTab) => void;
   onLaunch: (mode?: LaunchMode, quickPlayServer?: string, quickPlayWorld?: string) => void;
@@ -43,11 +43,12 @@ interface InstancePageProps {
 export function InstancePage({
   instance,
   tab,
+  browsingModrinth,
+  onSetBrowsingModrinth,
   groups,
   globalSettings,
   progress,
   logs,
-  crash,
   queueItems,
   onSelectTab,
   onLaunch,
@@ -67,7 +68,6 @@ export function InstancePage({
         <InstanceLogsView
           instance={instance}
           logs={logs}
-          crash={crash}
           onClearLogs={onClearLogs}
           onNotify={onNotify}
         />
@@ -92,6 +92,8 @@ export function InstancePage({
       return (
         <InstanceModsView
           instance={instance}
+          browsingModrinth={browsingModrinth}
+          onSetBrowsingModrinth={onSetBrowsingModrinth}
           queueItems={queueItems}
           onCancelQueueItem={onCancelQueueItem}
           onClearFinishedQueue={onClearFinishedQueue}
@@ -123,6 +125,8 @@ export function InstancePage({
           key={`${instance.id}_resourcepack`}
           instance={instance}
           kind="resourcepack"
+          browsingModrinth={browsingModrinth}
+          onSetBrowsingModrinth={onSetBrowsingModrinth}
           queueItems={queueItems}
           onCancelQueueItem={onCancelQueueItem}
           onClearFinishedQueue={onClearFinishedQueue}
@@ -136,6 +140,8 @@ export function InstancePage({
           key={`${instance.id}_shader`}
           instance={instance}
           kind="shader"
+          browsingModrinth={browsingModrinth}
+          onSetBrowsingModrinth={onSetBrowsingModrinth}
           queueItems={queueItems}
           onCancelQueueItem={onCancelQueueItem}
           onClearFinishedQueue={onClearFinishedQueue}

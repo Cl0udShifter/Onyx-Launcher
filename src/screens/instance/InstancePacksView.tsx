@@ -16,13 +16,15 @@ import type {
   LocalPackItem_Serialize,
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
-import { formatBytes, formatRelativeUtc } from "../../lib/format";
+import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
 
 interface InstancePacksViewProps {
   instance: InstanceSummary_Serialize;
   kind: "resourcepack" | "shader";
+  browsingModrinth: boolean;
+  onSetBrowsingModrinth: (open: boolean) => void;
   queueItems: ContentQueueItem_Serialize[];
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
@@ -32,17 +34,19 @@ interface InstancePacksViewProps {
 export function InstancePacksView({
   instance,
   kind,
+  browsingModrinth,
+  onSetBrowsingModrinth,
   queueItems,
   onCancelQueueItem,
   onClearFinishedQueue,
   onNotify,
 }: InstancePacksViewProps) {
-  const [browsingModrinth, setBrowsingModrinth] = useState(false);
   const [packs, setPacks] = useState<LocalPackItem_Serialize[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ParsedCoreError | null>(null);
   const [search, setSearch] = useState("");
   const [busyFile, setBusyFile] = useState<string | null>(null);
+  const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
 
   const isShader = kind === "shader";
   const labelPlural = isShader ? "Shaders" : "Resourcepacks";
@@ -63,9 +67,16 @@ export function InstancePacksView({
   }, [instance.id, kind]);
 
   useEffect(() => {
-    setBrowsingModrinth(false);
     loadPacks();
   }, [loadPacks]);
+
+  const prevBrowsingRef = useRef(browsingModrinth);
+  useEffect(() => {
+    if (prevBrowsingRef.current && !browsingModrinth) {
+      loadPacks();
+    }
+    prevBrowsingRef.current = browsingModrinth;
+  }, [browsingModrinth, loadPacks]);
 
   const prevInstalledCountRef = useRef(0);
   const installedQueueCount = useMemo(
@@ -131,22 +142,23 @@ export function InstancePacksView({
     );
   }, [packs, search]);
 
-  const installedProjectIds = useMemo(
-    () => new Set(packs.map((p) => p.projectId).filter((id): id is string => Boolean(id))),
-    [packs],
-  );
+  const installedVersionsByProject = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const p of packs) {
+      if (p.projectId) {
+        map.set(p.projectId, p.versionId ?? null);
+      }
+    }
+    return map;
+  }, [packs]);
 
   if (browsingModrinth) {
     return (
       <ModrinthBrowser
         instance={instance}
         kind={kind}
-        installedProjectIds={installedProjectIds}
+        installedVersionsByProject={installedVersionsByProject}
         queueItems={queueItems}
-        onBack={() => {
-          setBrowsingModrinth(false);
-          loadPacks();
-        }}
         onCancelQueueItem={onCancelQueueItem}
         onClearFinishedQueue={onClearFinishedQueue}
         onNotify={onNotify}
@@ -199,7 +211,7 @@ export function InstancePacksView({
           </button>
           <button
             type="button"
-            onClick={() => setBrowsingModrinth(true)}
+            onClick={() => onSetBrowsingModrinth(true)}
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
           >
             <Download size={14} />
@@ -234,7 +246,7 @@ export function InstancePacksView({
           {packs.length === 0 ? (
             <button
               type="button"
-              onClick={() => setBrowsingModrinth(true)}
+              onClick={() => onSetBrowsingModrinth(true)}
               className="anim-btn mt-1 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
             >
               <Download size={14} />
@@ -253,17 +265,25 @@ export function InstancePacksView({
               }`}
             >
               <div className="flex min-w-0 items-center gap-3.5">
-                {pack.iconBase64 ? (
-                  <img
-                    src={pack.iconBase64}
-                    alt={pack.name}
-                    className="h-11 w-11 shrink-0 rounded-lg border border-onyx-border object-cover"
-                  />
-                ) : (
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-accent">
-                    <EmptyIcon size={18} />
-                  </div>
-                )}
+                {(() => {
+                  const iconSrc = !failedIcons.has(pack.fileName)
+                    ? toImageDataUri(pack.iconBase64)
+                    : null;
+                  return iconSrc ? (
+                    <img
+                      src={iconSrc}
+                      alt={pack.name}
+                      onError={() =>
+                        setFailedIcons((prev) => new Set(prev).add(pack.fileName))
+                      }
+                      className="h-11 w-11 shrink-0 rounded-lg border border-onyx-border object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-accent">
+                      <EmptyIcon size={18} />
+                    </div>
+                  );
+                })()}
 
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">

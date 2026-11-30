@@ -240,6 +240,8 @@ pub struct InstalledMod {
     pub sha512: String,
     pub enabled: bool,
     pub installed_at_utc: String,
+    #[serde(default)]
+    pub icon_base64: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -1076,6 +1078,21 @@ impl ContentService {
             compute_file_hash(&dest, HashAlgorithm::Sha512).unwrap_or_default()
         });
 
+        // If replacing another version of the same project, remove the old file and index entry.
+        if let Ok(existing_list) = self.db.list_content(instance_id, kind.as_db_str()) {
+            for old in existing_list {
+                if old.project_id.as_deref() == Some(ver.project_id.as_str())
+                    && !old.filename.eq_ignore_ascii_case(&safe_filename)
+                {
+                    let old_enabled = target_dir.join(&old.filename);
+                    let old_disabled = disabled_path_for(&old_enabled);
+                    let _ = std::fs::remove_file(&old_enabled);
+                    let _ = std::fs::remove_file(&old_disabled);
+                    let _ = self.db.delete_content(instance_id, &old.id);
+                }
+            }
+        }
+
         let record = ContentIndexRecord {
             id: Ulid::new().to_string(),
             instance_id: instance_id.to_string(),
@@ -1091,7 +1108,12 @@ impl ContentService {
             installed_at: Utc::now().to_rfc3339(),
         };
         self.db.upsert_content(&record)?;
-        Ok(record_to_installed_mod(record))
+        let icon_base64 = if kind == ContentKind::Mod {
+            extract_mod_jar_icon_base64(&dest)
+        } else {
+            None
+        };
+        Ok(record_to_installed_mod(record, icon_base64))
     }
 
     async fn fetch_api_project_versions(
@@ -1145,8 +1167,20 @@ impl ContentService {
     pub fn list_installed_mods(&self, instance_id: &str) -> CoreResult<Vec<InstalledMod>> {
         let _ = self.instances.get(instance_id)?;
         self.sync_local_mods(instance_id)?;
+        let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
         let records = self.db.list_content(instance_id, "mod")?;
-        Ok(records.into_iter().map(record_to_installed_mod).collect())
+        Ok(records
+            .into_iter()
+            .map(|rec| {
+                let jar_path = if rec.enabled {
+                    mods_dir.join(&rec.filename)
+                } else {
+                    disabled_path_for(&mods_dir.join(&rec.filename))
+                };
+                let icon = extract_mod_jar_icon_base64(&jar_path);
+                record_to_installed_mod(rec, icon)
+            })
+            .collect())
     }
 
     /// Reconciles `<instance>/minecraft/mods/` on disk with SQLite `content_index`,
@@ -1243,13 +1277,14 @@ impl ContentService {
             .get_content(instance_id, content_id)?
             .ok_or_else(|| CoreError::not_found("installed_mod", content_id))?;
 
-        if rec.enabled == enabled {
-            return Ok(record_to_installed_mod(rec));
-        }
-
         let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
         let enabled_path = mods_dir.join(&rec.filename);
         let disabled_path = disabled_path_for(&enabled_path);
+
+        if rec.enabled == enabled {
+            let jar_path = if enabled { &enabled_path } else { &disabled_path };
+            return Ok(record_to_installed_mod(rec, extract_mod_jar_icon_base64(jar_path)));
+        }
 
         if enabled {
             if disabled_path.exists() {
@@ -1261,7 +1296,8 @@ impl ContentService {
 
         rec.enabled = enabled;
         self.db.upsert_content(&rec)?;
-        Ok(record_to_installed_mod(rec))
+        let jar_path = if enabled { &enabled_path } else { &disabled_path };
+        Ok(record_to_installed_mod(rec, extract_mod_jar_icon_base64(jar_path)))
     }
 
     pub fn remove_mod(&self, instance_id: &str, content_id: &str) -> CoreResult<()> {
@@ -1545,7 +1581,117 @@ fn parse_manifest_impl_version(manifest: &str) -> Option<String> {
     None
 }
 
-fn record_to_installed_mod(r: ContentIndexRecord) -> InstalledMod {
+fn extract_mod_jar_icon_base64(jar_path: &std::path::Path) -> Option<String> {
+    use base64::Engine;
+    use std::io::Read;
+
+    let file = std::fs::File::open(jar_path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+
+    let mut candidate_paths: Vec<String> = Vec::new();
+
+    // 1. Fabric: fabric.mod.json -> "icon" (string or size->path map)
+    if let Some(raw) = read_zip_text(&mut archive, "fabric.mod.json")
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(icon_val) = val.get("icon")
+    {
+        collect_json_icon_paths(icon_val, &mut candidate_paths);
+    }
+
+    // 2. Quilt: quilt.mod.json -> quilt_loader.metadata.icon
+    if candidate_paths.is_empty()
+        && let Some(raw) = read_zip_text(&mut archive, "quilt.mod.json")
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(icon_val) = val
+            .get("quilt_loader")
+            .and_then(|ql| ql.get("metadata"))
+            .and_then(|m| m.get("icon"))
+    {
+        collect_json_icon_paths(icon_val, &mut candidate_paths);
+    }
+
+    // 3. NeoForge / Forge: META-INF/neoforge.mods.toml or META-INF/mods.toml -> logoFile
+    if candidate_paths.is_empty() {
+        for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+            if let Some(raw) = read_zip_text(&mut archive, toml_path)
+                && let Some(logo) = parse_forge_logo_file(&raw)
+            {
+                candidate_paths.push(logo);
+                break;
+            }
+        }
+    }
+
+    // Fallback common icon names at JAR root
+    candidate_paths.push("icon.png".to_string());
+    candidate_paths.push("logo.png".to_string());
+
+    for raw_path in candidate_paths {
+        let normalized = raw_path.trim().trim_start_matches('/');
+        if normalized.is_empty() {
+            continue;
+        }
+        if let Ok(entry) = archive.by_name(normalized) {
+            let mut buf = Vec::new();
+            if entry.take(256 * 1024).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                return Some(base64::engine::general_purpose::STANDARD.encode(buf));
+            }
+        }
+    }
+
+    None
+}
+
+fn collect_json_icon_paths(val: &serde_json::Value, out: &mut Vec<String>) {
+    if let Some(s) = val.as_str() {
+        if !s.trim().is_empty() {
+            out.push(s.to_string());
+        }
+    } else if let Some(map) = val.as_object() {
+        let mut entries: Vec<(u32, String)> = map
+            .iter()
+            .filter_map(|(k, v)| {
+                let s = v.as_str()?.trim();
+                if s.is_empty() {
+                    return None;
+                }
+                Some((k.parse::<u32>().unwrap_or(0), s.to_string()))
+            })
+            .collect();
+        // Prefer highest resolution icon first.
+        entries.sort_by_key(|a| std::cmp::Reverse(a.0));
+        for (_, path) in entries {
+            out.push(path);
+        }
+    }
+}
+
+fn parse_forge_logo_file(raw: &str) -> Option<String> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || trimmed.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=')
+            && k.trim() == "logoFile"
+        {
+            let val = v
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string();
+            if !val.is_empty() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn record_to_installed_mod(r: ContentIndexRecord, icon_base64: Option<String>) -> InstalledMod {
     InstalledMod {
         id: r.id,
         instance_id: r.instance_id,
@@ -1557,5 +1703,6 @@ fn record_to_installed_mod(r: ContentIndexRecord) -> InstalledMod {
         sha512: r.sha512,
         enabled: r.enabled,
         installed_at_utc: r.installed_at,
+        icon_base64,
     }
 }

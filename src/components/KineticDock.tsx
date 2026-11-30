@@ -38,6 +38,7 @@ interface KineticDockProps {
   inInstance: boolean;
   instanceTab: InstanceTab;
   instanceRunning: boolean;
+  backLabel?: string;
   onNavigateGlobal: (route: AppRoute) => void;
   onSelectInstanceTab: (tab: InstanceTab) => void;
   onExitInstance: () => void;
@@ -70,6 +71,7 @@ export function KineticDock({
   inInstance,
   instanceTab,
   instanceRunning,
+  backLabel = "Voltar para Biblioteca",
   onNavigateGlobal,
   onSelectInstanceTab,
   onExitInstance,
@@ -133,7 +135,7 @@ export function KineticDock({
               onClick={onExitInstance}
               onMouseEnter={() => handleEnter("back")}
               onMouseLeave={handleLeave}
-              aria-label="Voltar para biblioteca"
+              aria-label={backLabel}
               className="stagger-in dock-item onyx-facet flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-onyx-accent/45 bg-onyx-accent/14 text-onyx-accent hover:bg-onyx-accent/25"
             >
               <ArrowLeft size={18} strokeWidth={2} />
@@ -151,7 +153,7 @@ export function KineticDock({
               <OnyxCrystalLogo size={22} />
             </button>
           )}
-          {hoveredId === "back" ? <DockTooltip label="Voltar para Biblioteca" /> : null}
+          {hoveredId === "back" ? <DockTooltip label={backLabel} /> : null}
           {hoveredId === "brand" ? <DockTooltip label="Onyx Launcher" /> : null}
         </div>
 

@@ -15,7 +15,7 @@ import {
 import { api } from "../../lib/api";
 import type { InstanceSummary_Serialize, WorldSummary_Serialize } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
-import { formatBytes, formatRelativeUtc } from "../../lib/format";
+import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
 import { ErrorBanner } from "../../components/ErrorBanner";
 
 interface InstanceWorldsViewProps {
@@ -45,6 +45,7 @@ export function InstanceWorldsView({
   const [duplicatingFolder, setDuplicatingFolder] = useState<string | null>(null);
   const [dupName, setDupName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
 
   const loadWorlds = useCallback(async () => {
     setLoading(true);
@@ -172,17 +173,25 @@ export function InstanceWorldsView({
               >
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex min-w-0 items-center gap-3.5">
-                    {world.iconBase64 ? (
-                      <img
-                        src={world.iconBase64}
-                        alt={world.name}
-                        className="h-14 w-14 shrink-0 rounded-xl border border-onyx-border object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-onyx-border bg-onyx-canvas text-onyx-accent">
-                        <Globe size={22} />
-                      </div>
-                    )}
+                    {(() => {
+                      const iconSrc = !failedIcons.has(world.folderName)
+                        ? toImageDataUri(world.iconBase64)
+                        : null;
+                      return iconSrc ? (
+                        <img
+                          src={iconSrc}
+                          alt={world.name}
+                          onError={() =>
+                            setFailedIcons((prev) => new Set(prev).add(world.folderName))
+                          }
+                          className="h-14 w-14 shrink-0 rounded-xl border border-onyx-border object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-onyx-border bg-onyx-canvas text-onyx-accent">
+                          <Globe size={22} />
+                        </div>
+                      );
+                    })()}
 
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">

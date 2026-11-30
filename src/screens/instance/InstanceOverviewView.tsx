@@ -14,7 +14,6 @@ import {
   Save,
   Server,
   Sparkles,
-  Zap,
 } from "lucide-react";
 import { api } from "../../lib/api";
 import type {
@@ -58,8 +57,6 @@ export function InstanceOverviewView({
 
   // Launch options
   const [mode, setMode] = useState<LaunchMode>("normal");
-  const [quickPlayServer, setQuickPlayServer] = useState("");
-  const [quickPlayWorld, setQuickPlayWorld] = useState("");
 
   // Notes editor
   const [notes, setNotes] = useState("");
@@ -114,49 +111,42 @@ export function InstanceOverviewView({
     tab: InstanceTab;
     label: string;
     value: string;
-    sub: string;
     icon: typeof Package;
   }[] = [
     {
       tab: "mods",
       label: "Mods",
       value: counts ? `${counts.modsEnabled}/${counts.modsTotal}` : "--",
-      sub: "ativos / instalados",
       icon: Package,
     },
     {
       tab: "worlds",
       label: "Mundos",
       value: counts ? String(counts.worldsCount) : "--",
-      sub: "em saves/",
       icon: Globe,
     },
     {
       tab: "servers",
       label: "Servidores",
       value: counts ? String(counts.serversCount) : "--",
-      sub: "em servers.dat",
       icon: Server,
     },
     {
       tab: "resourcepacks",
       label: "Resourcepacks",
       value: counts ? String(counts.resourcepacksCount) : "--",
-      sub: "texturas locais",
       icon: Palette,
     },
     {
       tab: "shaders",
       label: "Shaders",
       value: counts ? String(counts.shaderpacksCount) : "--",
-      sub: "pacotes de shader",
       icon: Sparkles,
     },
     {
       tab: "screenshots",
       label: "Capturas",
       value: counts ? String(counts.screenshotsCount) : "--",
-      sub: "imagens PNG",
       icon: Image,
     },
   ];
@@ -202,81 +192,31 @@ export function InstanceOverviewView({
             <LaunchButton
               runState={instance.runState}
               progress={progress}
-              onLaunch={() =>
-                onLaunch(
-                  mode,
-                  quickPlayServer.trim() || undefined,
-                  quickPlayWorld.trim() || undefined,
-                )
-              }
+              onLaunch={() => onLaunch(mode)}
               onStop={onStop}
               onCancel={onCancelLaunch}
             />
           </div>
         </div>
 
-        {/* Mode & QuickPlay Row */}
-        <div className="mt-4 grid grid-cols-1 gap-3 border-t border-onyx-border pt-4 md:grid-cols-3">
-          <div className="space-y-1">
-            <label className="text-[11px] font-medium text-onyx-secondary">Modo de inicio</label>
-            <div className="grid grid-cols-3 gap-1 rounded-lg border border-onyx-border bg-onyx-canvas p-1">
-              {(["normal", "offline", "demo"] as LaunchMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  className={`anim-btn cursor-pointer rounded-md py-1 text-[11px] font-medium capitalize ${
-                    mode === m
-                      ? "bg-onyx-accent/18 text-onyx-accent"
-                      : "text-onyx-secondary hover:text-onyx-ink"
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="flex items-center justify-between text-[11px] font-medium text-onyx-secondary">
-              <span>QuickPlay Servidor</span>
-              {overview && !overview.supportsQuickPlay ? (
-                <span className="font-mono-tech text-[10px] text-onyx-muted">MC 1.20+</span>
-              ) : null}
-            </label>
-            <input
-              type="text"
-              value={quickPlayServer}
-              onChange={(e) => {
-                setQuickPlayServer(e.target.value);
-                if (e.target.value) setQuickPlayWorld("");
-              }}
-              disabled={overview ? !overview.supportsQuickPlay : false}
-              placeholder="play.exemplo.net"
-              className="font-mono-tech h-8 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none disabled:opacity-45"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="flex items-center justify-between text-[11px] font-medium text-onyx-secondary">
-              <span>QuickPlay Mundo</span>
-              {overview?.supportsQuickPlay ? (
-                <span className="inline-flex items-center gap-1 text-[10px] text-onyx-accent">
-                  <Zap size={10} /> Suportado
-                </span>
-              ) : null}
-            </label>
-            <input
-              type="text"
-              value={quickPlayWorld}
-              onChange={(e) => {
-                setQuickPlayWorld(e.target.value);
-                if (e.target.value) setQuickPlayServer("");
-              }}
-              disabled={overview ? !overview.supportsQuickPlay : false}
-              placeholder="Nome da pasta em saves/"
-              className="font-mono-tech h-8 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none disabled:opacity-45"
-            />
+        {/* Mode Selector */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-onyx-border pt-4">
+          <span className="text-xs font-medium text-onyx-secondary">Modo de inicio</span>
+          <div className="grid w-full max-w-xs grid-cols-3 gap-1 rounded-lg border border-onyx-border bg-onyx-canvas p-1">
+            {(["normal", "offline", "demo"] as LaunchMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                className={`anim-btn cursor-pointer rounded-md py-1 text-[11px] font-medium capitalize ${
+                  mode === m
+                    ? "bg-onyx-accent/18 text-onyx-accent"
+                    : "text-onyx-secondary hover:text-onyx-ink"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
           </div>
         </div>
       </section>
@@ -291,7 +231,7 @@ export function InstanceOverviewView({
               type="button"
               onClick={() => onSelectTab(card.tab)}
               style={{ animationDelay: `${idx * 24}ms` }}
-              className="stagger-in onyx-card onyx-facet group flex cursor-pointer flex-col items-start gap-2 rounded-xl border border-onyx-border bg-onyx-surface p-3.5 text-left"
+              className="stagger-in onyx-card onyx-facet group flex cursor-pointer flex-col items-start gap-2.5 rounded-xl border border-onyx-border bg-onyx-surface p-3.5 text-left"
             >
               <div className="flex w-full items-center justify-between">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary transition-colors group-hover:border-onyx-accent/45 group-hover:text-onyx-accent">
@@ -299,10 +239,7 @@ export function InstanceOverviewView({
                 </span>
                 <span className="font-mono-tech text-lg font-bold text-onyx-ink">{card.value}</span>
               </div>
-              <div>
-                <div className="text-xs font-semibold text-onyx-ink">{card.label}</div>
-                <div className="text-[11px] text-onyx-muted">{card.sub}</div>
-              </div>
+              <div className="text-xs font-semibold text-onyx-ink">{card.label}</div>
             </button>
           );
         })}

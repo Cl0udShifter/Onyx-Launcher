@@ -6,6 +6,7 @@ use tauri_specta::{Builder, collect_commands};
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new().commands(collect_commands![
         commands::get_app_info,
+        commands::open_external_url,
         commands::settings_get,
         commands::settings_update,
         commands::auth_list_accounts,

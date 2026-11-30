@@ -77,6 +77,40 @@ pub fn get_app_info() -> CoreResult<AppInfo> {
 
 #[tauri::command]
 #[specta::specta]
+pub fn open_external_url(url: String) -> CoreResult<()> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err(onyx_core::CoreError::validation(
+            Some("url".to_string()),
+            "only http:// and https:// URLs are allowed",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|err| onyx_core::CoreError::storage(format!("failed to open URL: {err}")))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|err| onyx_core::CoreError::storage(format!("failed to open URL: {err}")))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|err| onyx_core::CoreError::storage(format!("failed to open URL: {err}")))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn settings_get(core: State<'_, OnyxCore>) -> CoreResult<GlobalSettings> {
     core.get_settings()
 }

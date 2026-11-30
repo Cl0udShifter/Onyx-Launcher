@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpCircle, FolderOpen, Plus, Search } from "lucide-react";
-import { api, type CrashReportSummary } from "./lib/api";
+import { api } from "./lib/api";
 import type {
   Account_Serialize,
   ContentQueueItem_Serialize,
@@ -54,6 +54,7 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
   const [instanceTab, setInstanceTab] = useState<InstanceTab>("overview");
+  const [browsingModrinth, setBrowsingModrinth] = useState(false);
   const [instances, setInstances] = useState<InstanceSummary_Serialize[]>([]);
   const [groups, setGroups] = useState<InstanceGroup[]>([]);
   const [accounts, setAccounts] = useState<Account_Serialize[]>([]);
@@ -67,9 +68,6 @@ export function App() {
   >({});
   const [logsByInstance, setLogsByInstance] = useState<
     Record<string, LogEntry_Serialize[]>
-  >({});
-  const [crashByInstance, setCrashByInstance] = useState<
-    Record<string, CrashReportSummary | null | undefined>
   >({});
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [appVersion, setAppVersion] = useState("0.1.0");
@@ -119,9 +117,11 @@ export function App() {
   const openInstance = useCallback((id: string, tab: InstanceTab = "overview") => {
     setActiveInstanceId(id);
     setInstanceTab(tab);
+    setBrowsingModrinth(false);
   }, []);
 
   const exitInstance = useCallback(() => {
+    setBrowsingModrinth(false);
     setActiveInstanceId(null);
     setRoute("library");
   }, []);
@@ -195,12 +195,10 @@ export function App() {
             item.id === ev.instanceId ? { ...item, runState: ev.state } : item,
           ),
         );
-        if (ev.crash) {
-          setCrashByInstance((prev) => ({ ...prev, [ev.instanceId]: ev.crash }));
-        }
         if (ev.state === "crashed" && settings?.console.showOnError) {
           setActiveInstanceId(ev.instanceId);
           setInstanceTab("console");
+          setBrowsingModrinth(false);
         }
         if (ev.state === "idle" || ev.state === "crashed") {
           setProgressByInstance((prev) => ({ ...prev, [ev.instanceId]: undefined }));
@@ -279,12 +277,10 @@ export function App() {
     ) => {
       const taskId = createTaskId("launch");
       launchTasksRef.current[instanceId] = taskId;
-      setCrashByInstance((prev) => ({ ...prev, [instanceId]: null }));
 
-      if (settings?.console.showOnLaunch) {
-        setActiveInstanceId(instanceId);
-        setInstanceTab("console");
-      }
+      setActiveInstanceId(instanceId);
+      setInstanceTab("console");
+      setBrowsingModrinth(false);
 
       const maxLines = settings?.console.maxLines ?? 5000;
       try {
@@ -320,7 +316,7 @@ export function App() {
         setProgressByInstance((prev) => ({ ...prev, [instanceId]: undefined }));
       }
     },
-    [activeAccount?.id, pushToast, settings?.console.maxLines, settings?.console.showOnLaunch],
+    [activeAccount?.id, pushToast, settings?.console.maxLines],
   );
 
   const handleStop = useCallback(
@@ -530,6 +526,10 @@ export function App() {
       instanceTab === "resourcepacks" ||
       instanceTab === "shaders");
 
+  const dockBackLabel = browsingModrinth
+    ? `Voltar para ${INSTANCE_TAB_TITLES[instanceTab]}`
+    : "Voltar para Biblioteca";
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-onyx-canvas text-onyx-ink">
       {/* Kinetic Dock (64px) */}
@@ -538,16 +538,28 @@ export function App() {
         inInstance={Boolean(activeInstance)}
         instanceTab={instanceTab}
         instanceRunning={activeInstance?.runState === "running"}
+        backLabel={dockBackLabel}
         onNavigateGlobal={(next) => {
+          setBrowsingModrinth(false);
           setActiveInstanceId(null);
           setRoute(next);
         }}
-        onSelectInstanceTab={(tab) => setInstanceTab(tab)}
-        onExitInstance={exitInstance}
+        onSelectInstanceTab={(tab) => {
+          setBrowsingModrinth(false);
+          setInstanceTab(tab);
+        }}
+        onExitInstance={() => {
+          if (browsingModrinth) {
+            setBrowsingModrinth(false);
+          } else {
+            exitInstance();
+          }
+        }}
         onOpenCommandPalette={() => setCmdOpen(true)}
         activeAccount={activeAccount}
         updateAvailable={Boolean(visibleUpdateRelease)}
         onOpenAccounts={() => {
+          setBrowsingModrinth(false);
           setActiveInstanceId(null);
           setSettingsTab("accounts");
           setRoute("settings");
@@ -658,13 +670,17 @@ export function App() {
             <InstancePage
               instance={activeInstance}
               tab={instanceTab}
+              browsingModrinth={browsingModrinth}
+              onSetBrowsingModrinth={setBrowsingModrinth}
               groups={groups}
               globalSettings={settings}
               progress={progressByInstance[activeInstance.id]}
               logs={logsByInstance[activeInstance.id] ?? []}
-              crash={crashByInstance[activeInstance.id]}
               queueItems={contentQueue}
-              onSelectTab={(tab) => setInstanceTab(tab)}
+              onSelectTab={(tab) => {
+                setBrowsingModrinth(false);
+                setInstanceTab(tab);
+              }}
               onLaunch={(mode, server, world) =>
                 handleLaunch(activeInstance.id, mode, server, world)
               }

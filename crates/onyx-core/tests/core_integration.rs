@@ -1958,8 +1958,12 @@ fn content_syncs_externally_added_toggled_and_deleted_mods() {
         let mut zip = zip::ZipWriter::new(f);
         let opts = zip::write::SimpleFileOptions::default();
         zip.start_file("fabric.mod.json", opts).unwrap();
-        zip.write_all(br#"{"id":"hotwire_ex","name":"Hotwire Example","version":"1.2.0"}"#)
-            .unwrap();
+        zip.write_all(
+            br#"{"id":"hotwire_ex","name":"Hotwire Example","version":"1.2.0","icon":"assets/hotwire/icon.png"}"#,
+        )
+        .unwrap();
+        zip.start_file("assets/hotwire/icon.png", opts).unwrap();
+        zip.write_all(b"\x89PNG\r\n\x1a\nFAKEPNGICON").unwrap();
         zip.finish().unwrap();
     }
 
@@ -1985,15 +1989,18 @@ fn content_syncs_externally_added_toggled_and_deleted_mods() {
     assert_eq!(hw.name, "Hotwire Example");
     assert_eq!(hw.version.as_deref(), Some("1.2.0"));
     assert!(hw.enabled);
+    assert!(hw.icon_base64.as_deref().is_some_and(|s| !s.is_empty()));
 
     let mf = mods.iter().find(|m| m.file_name == "manual-forge.jar").unwrap();
     assert_eq!(mf.name, "Manual Forge");
     assert_eq!(mf.version.as_deref(), Some("3.4.5"));
     assert!(!mf.enabled);
+    assert!(mf.icon_base64.is_none());
 
     // 3. Toggle an externally discovered mod via Onyx Core
     let toggled = core.content.toggle_mod(&inst.id, &hw.id, false).unwrap();
     assert!(!toggled.enabled);
+    assert!(toggled.icon_base64.is_some());
     assert!(mods_dir.join("hotwire-example-1.2.0.jar.disabled").is_file());
 
     // 4. Delete a mod externally on disk -> pruned from list_installed_mods

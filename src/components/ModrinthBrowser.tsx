@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   BookOpen,
   Bug,
   Check,
@@ -15,6 +14,7 @@ import {
   MessageSquare,
   Monitor,
   Package,
+  RefreshCw,
   Scale,
   Search,
   Server,
@@ -44,9 +44,8 @@ import { MarkdownBody } from "./MarkdownBody";
 interface ModrinthBrowserProps {
   instance: InstanceSummary_Serialize;
   kind: ContentKind;
-  installedProjectIds: Set<string>;
+  installedVersionsByProject: Map<string, string | null>;
   queueItems: ContentQueueItem_Serialize[];
-  onBack: () => void;
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
   onNotify: (title: string, message?: string) => void;
@@ -82,9 +81,8 @@ const KIND_LABELS: Record<ContentKind, { plural: string; backLabel: string }> = 
 export function ModrinthBrowser({
   instance,
   kind,
-  installedProjectIds,
+  installedVersionsByProject,
   queueItems,
-  onBack,
   onCancelQueueItem,
   onClearFinishedQueue,
   onNotify,
@@ -271,7 +269,7 @@ export function ModrinthBrowser({
         });
       } else if (e.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
         const mod = hits[selectedIndex];
-        if (mod) {
+        if (mod && !installedVersionsByProject.has(mod.projectId)) {
           e.preventDefault();
           enqueueItem(mod.projectId, mod.title);
         }
@@ -279,7 +277,7 @@ export function ModrinthBrowser({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hits, selectedIndex, enqueueItem, lightboxUrl]);
+  }, [hits, selectedIndex, enqueueItem, lightboxUrl, installedVersionsByProject]);
 
   const instanceQueue = useMemo(
     () => queueItems.filter((q) => q.instanceId === instance.id),
@@ -318,6 +316,22 @@ export function ModrinthBrowser({
   );
 
   const kindInfo = KIND_LABELS[kind];
+  const selectedInstalled = selectedItem
+    ? installedVersionsByProject.has(selectedItem.projectId)
+    : false;
+  const selectedInstalledVersionId = selectedItem
+    ? (installedVersionsByProject.get(selectedItem.projectId) ?? null)
+    : null;
+  const isDifferentVersionSelected =
+    selectedInstalled &&
+    selectedVersionId !== "auto" &&
+    selectedVersionId !== selectedInstalledVersionId;
+  const downloadDisabled = selectedInstalled && !isDifferentVersionSelected;
+
+  function openLink(e: React.MouseEvent, url: string) {
+    e.preventDefault();
+    api.openExternalUrl(url).catch(() => {});
+  }
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -325,15 +339,6 @@ export function ModrinthBrowser({
       <div className="shrink-0 space-y-2.5 border-b border-onyx-border bg-onyx-dock/80 px-5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onBack}
-              className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-2.5 text-xs font-medium text-onyx-ink hover:border-onyx-accent/50"
-            >
-              <ArrowLeft size={13} className="text-onyx-accent" />
-              <span>{kindInfo.backLabel}</span>
-            </button>
-
             <div className="relative">
               <Search
                 size={13}
@@ -344,7 +349,7 @@ export function ModrinthBrowser({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={`Buscar ${kindInfo.plural} no Modrinth...`}
-                className="h-8 w-60 rounded-lg border border-onyx-border bg-onyx-canvas pl-8 pr-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
+                className="h-8 w-64 rounded-lg border border-onyx-border bg-onyx-canvas pl-8 pr-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
               />
             </div>
           </div>
@@ -504,7 +509,7 @@ export function ModrinthBrowser({
             ) : (
               hits.map((mod, idx) => {
                 const isSelected = idx === selectedIndex;
-                const isInstalled = installedProjectIds.has(mod.projectId);
+                const isInstalled = installedVersionsByProject.has(mod.projectId);
                 const qItem = queueByProjectId.get(mod.projectId);
                 const isQueued =
                   qItem &&
@@ -739,9 +744,8 @@ export function ModrinthBrowser({
                         {projectDetail.sourceUrl ? (
                           <a
                             href={projectDetail.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 hover:text-onyx-accent"
+                            onClick={(e) => openLink(e, projectDetail.sourceUrl!)}
+                            className="inline-flex cursor-pointer items-center gap-1 hover:text-onyx-accent"
                           >
                             <Code2 size={12} />
                             <span>Source</span>
@@ -750,9 +754,8 @@ export function ModrinthBrowser({
                         {projectDetail.wikiUrl ? (
                           <a
                             href={projectDetail.wikiUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 hover:text-onyx-accent"
+                            onClick={(e) => openLink(e, projectDetail.wikiUrl!)}
+                            className="inline-flex cursor-pointer items-center gap-1 hover:text-onyx-accent"
                           >
                             <BookOpen size={12} />
                             <span>Wiki</span>
@@ -761,9 +764,8 @@ export function ModrinthBrowser({
                         {projectDetail.issuesUrl ? (
                           <a
                             href={projectDetail.issuesUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 hover:text-onyx-accent"
+                            onClick={(e) => openLink(e, projectDetail.issuesUrl!)}
+                            className="inline-flex cursor-pointer items-center gap-1 hover:text-onyx-accent"
                           >
                             <Bug size={12} />
                             <span>Issues</span>
@@ -772,9 +774,8 @@ export function ModrinthBrowser({
                         {projectDetail.discordUrl ? (
                           <a
                             href={projectDetail.discordUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 hover:text-onyx-accent"
+                            onClick={(e) => openLink(e, projectDetail.discordUrl!)}
+                            className="inline-flex cursor-pointer items-center gap-1 hover:text-onyx-accent"
                           >
                             <MessageSquare size={12} />
                             <span>Discord</span>
@@ -782,10 +783,11 @@ export function ModrinthBrowser({
                         ) : null}
                         <a
                           href={`https://modrinth.com/${kind}/${projectDetail.slug}`}
-                          target="_blank"
-                          rel="noreferrer"
+                          onClick={(e) =>
+                            openLink(e, `https://modrinth.com/${kind}/${projectDetail.slug}`)
+                          }
                           title="Abrir no Modrinth"
-                          className="inline-flex items-center gap-0.5 hover:text-onyx-accent"
+                          className="inline-flex cursor-pointer items-center gap-0.5 hover:text-onyx-accent"
                         >
                           <ExternalLink size={11} />
                         </a>
@@ -806,12 +808,14 @@ export function ModrinthBrowser({
                       {versions.map((v) => (
                         <option key={v.versionId} value={v.versionId} className="bg-onyx-dock">
                           {v.versionNumber} ({v.releaseType})
+                          {selectedInstalledVersionId === v.versionId ? " · atual" : ""}
                         </option>
                       ))}
                     </select>
 
                     <button
                       type="button"
+                      disabled={downloadDisabled}
                       onClick={() =>
                         enqueueItem(
                           selectedItem.projectId,
@@ -819,10 +823,28 @@ export function ModrinthBrowser({
                           selectedVersionId === "auto" ? undefined : selectedVersionId,
                         )
                       }
-                      className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
+                      className={`anim-btn inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold ${
+                        downloadDisabled
+                          ? "cursor-not-allowed border border-onyx-border bg-onyx-surface text-onyx-muted"
+                          : "cursor-pointer bg-onyx-accent text-onyx-on-accent hover:bg-onyx-accent-hover"
+                      }`}
                     >
-                      <Download size={13} />
-                      <span>Baixar</span>
+                      {downloadDisabled ? (
+                        <>
+                          <Check size={13} className="text-onyx-accent" />
+                          <span>Instalado</span>
+                        </>
+                      ) : isDifferentVersionSelected ? (
+                        <>
+                          <RefreshCw size={13} />
+                          <span>Alterar versao</span>
+                        </>
+                      ) : (
+                        <>
+                          <Download size={13} />
+                          <span>Baixar</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>

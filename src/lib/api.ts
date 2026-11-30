@@ -416,6 +416,7 @@ const mockInstalledMods: Record<string, InstalledMod_Serialize[]> = {
       sha512: "9f82ab10c2391...",
       enabled: true,
       installedAtUtc: new Date(Date.now() - 86400 * 1000 * 10).toISOString(),
+      iconBase64: null,
     },
     {
       id: "mod_2",
@@ -428,6 +429,7 @@ const mockInstalledMods: Record<string, InstalledMod_Serialize[]> = {
       sha512: "3d72fa11e4092...",
       enabled: true,
       installedAtUtc: new Date(Date.now() - 86400 * 1000 * 9).toISOString(),
+      iconBase64: null,
     },
     {
       id: "mod_3",
@@ -440,6 +442,7 @@ const mockInstalledMods: Record<string, InstalledMod_Serialize[]> = {
       sha512: "7c11bc99a8124...",
       enabled: true,
       installedAtUtc: new Date(Date.now() - 86400 * 1000 * 7).toISOString(),
+      iconBase64: null,
     },
     {
       id: "mod_4",
@@ -452,6 +455,7 @@ const mockInstalledMods: Record<string, InstalledMod_Serialize[]> = {
       sha512: "4a90de51b7710...",
       enabled: false,
       installedAtUtc: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+      iconBase64: null,
     },
   ],
 };
@@ -579,6 +583,14 @@ export const api = {
   async getAppInfo(): Promise<AppInfo> {
     if (isTauriRuntime()) return commands.getAppInfo();
     return { name: "Onyx Launcher", coreVersion: "0.1.0-preview" };
+  },
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.openExternalUrl(url);
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
   },
 
   async settingsGet(): Promise<GlobalSettings_Serialize> {
@@ -1311,11 +1323,13 @@ export const api = {
         sha512: "e3b0c44298fc1c149afbf4c8996fb924",
         enabled: true,
         installedAtUtc: new Date().toISOString(),
+        iconBase64: null,
       };
       const curList = mockInstalledMods[instanceId] ?? [];
-      if (!curList.some((m) => m.projectId && m.projectId === projectId)) {
-        mockInstalledMods[instanceId] = [installed, ...curList];
-      }
+      mockInstalledMods[instanceId] = [
+        installed,
+        ...curList.filter((m) => !(m.projectId && projectId && m.projectId === projectId)),
+      ];
       update({ status: "installed", current: 100 });
     })();
 
@@ -1391,6 +1405,7 @@ export const api = {
       sha512: "e3b0c44298fc1c149afbf4c8996fb924",
       enabled: true,
       installedAtUtc: new Date().toISOString(),
+      iconBase64: null,
     };
     mockInstalledMods[instanceId] = [installed, ...(mockInstalledMods[instanceId] ?? [])];
     return installed;

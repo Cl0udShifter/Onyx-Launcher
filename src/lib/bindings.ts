@@ -6,6 +6,7 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	getAppInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("get_app_info", undefined, options),
+	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
 	settingsGet: (options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_get", undefined, options),
 	settingsUpdate: (settings: GlobalSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_update", { settings }, options),
 	authListAccounts: (options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize[]>("auth_list_accounts", undefined, options),
@@ -321,6 +322,7 @@ export type InstalledMod_Deserialize = {
 	sha512: string,
 	enabled: boolean,
 	installedAtUtc: string,
+	iconBase64?: string | null,
 };
 
 export type InstalledMod_Serialize = {
@@ -334,6 +336,7 @@ export type InstalledMod_Serialize = {
 	sha512: string,
 	enabled: boolean,
 	installedAtUtc: string,
+	iconBase64: string | null,
 };
 
 export type InstanceContentCounts = {
