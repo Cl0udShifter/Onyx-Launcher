@@ -4,8 +4,9 @@ use std::sync::Arc;
 use onyx_core::auth::{Account, DeviceCodeChallenge};
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
-    ContentQueueUpdatedEvent, InstallModResult, InstalledMod, LocalPackItem, ModCategory,
-    ModProjectDetail, ModSearchQuery, ModSearchResponse, ModVersionSummary, ReleaseChannel,
+    ContentQueueUpdatedEvent, InstallModResult, InstalledMod, InstalledModVersionsResponse,
+    LocalPackItem, ModCategory, ModProjectDetail, ModSearchQuery, ModSearchResponse,
+    ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary, ReleaseChannel,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
@@ -473,7 +474,105 @@ pub fn content_remove_mod(
     instance_id: String,
     content_id: String,
 ) -> CoreResult<()> {
-    core.content.remove_mod(&instance_id, &content_id)
+    core.content
+        .remove_mod_with_options(&instance_id, &content_id, true)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_batch_toggle_mods(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    content_ids: Vec<String>,
+    enabled: bool,
+) -> CoreResult<Vec<InstalledMod>> {
+    core.content
+        .batch_toggle_mods(&instance_id, &content_ids, enabled)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn content_batch_remove_mods(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    content_ids: Vec<String>,
+    move_to_trash: Option<bool>,
+) -> CoreResult<u32> {
+    core.content
+        .batch_remove_mods(&instance_id, &content_ids, move_to_trash.unwrap_or(true))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_list_installed_mod_versions(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    content_id: String,
+) -> CoreResult<InstalledModVersionsResponse> {
+    let cancel = CancellationToken::new();
+    core.content
+        .list_installed_mod_versions(&instance_id, &content_id, &cancel)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_switch_mod_version(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    content_id: String,
+    target_version_id: String,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<InstallModResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .switch_mod_version(
+            &instance_id,
+            &content_id,
+            &target_version_id,
+            &task_id,
+            move |evt| {
+                let _ = on_progress.send(evt);
+            },
+            &cancel,
+        )
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_check_mod_updates(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    content_ids: Option<Vec<String>>,
+    channel: Option<ReleaseChannel>,
+) -> CoreResult<ModUpdateCheckResponse> {
+    let cancel = CancellationToken::new();
+    core.content
+        .check_mod_updates(&instance_id, content_ids.as_deref(), channel, &cancel)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_enqueue_mod_updates(
+    app: AppHandle,
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    updates: Vec<ModUpdateApplyInput>,
+) -> CoreResult<Vec<ContentQueueItem>> {
+    let observer = Arc::new(TauriContentQueueObserver { app });
+    core.content_queue.enqueue_mod_updates(
+        core.content.clone(),
+        core.tasks.clone(),
+        instance_id,
+        updates,
+        Some(observer),
+    )
 }
 
 #[tauri::command]

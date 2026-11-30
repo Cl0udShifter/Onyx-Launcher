@@ -6,8 +6,9 @@ use std::time::Duration;
 use chrono::Utc;
 use futures_util::StreamExt;
 use rand::Rng;
-use reqwest::header::{ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, RETRY_AFTER};
 use reqwest::{Client, Proxy, StatusCode};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha1::{Digest as Sha1Digest, Sha1};
 use sha2::{Sha256, Sha512};
@@ -118,7 +119,7 @@ impl NetClient {
     }
 
     pub async fn get_bytes(&self, url: &str, cancel: &CancellationToken) -> CoreResult<Vec<u8>> {
-        let resp = self.send_with_retry(url, None, None, cancel).await?;
+        let resp = self.send_with_retry(url, None, None, None, cancel).await?;
         let status = resp.status();
         if !status.is_success() {
             return Err(CoreError::network(
@@ -131,6 +132,35 @@ impl NetClient {
             .await
             .map_err(|err| CoreError::network(None, format!("read body failed for {url}: {err}")))?;
         Ok(bytes.to_vec())
+    }
+
+    pub async fn post_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        url: &str,
+        body: &B,
+        cancel: &CancellationToken,
+    ) -> CoreResult<T> {
+        let payload = serde_json::to_vec(body)?;
+        let resp = self
+            .send_with_retry(url, None, None, Some(&payload), cancel)
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(CoreError::network(
+                Some(status.as_u16()),
+                format!("HTTP {} for POST {url}", status.as_u16()),
+            ));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|err| CoreError::network(None, format!("read body failed for {url}: {err}")))?;
+        serde_json::from_slice(&bytes).map_err(|err| {
+            CoreError::network(
+                None,
+                format!("failed to decode JSON response from {url}: {err}"),
+            )
+        })
     }
 
     /// Downloads a URL to `dest` with optional conditional HTTP cache (ETag / Last-Modified),
@@ -223,6 +253,7 @@ impl NetClient {
                 url,
                 if dest.exists() { etag } else { None },
                 if dest.exists() { last_modified } else { None },
+                None,
                 cancel,
             )
             .await
@@ -374,6 +405,7 @@ impl NetClient {
         url: &str,
         etag: Option<&str>,
         last_modified: Option<&str>,
+        post_json_body: Option<&[u8]>,
         cancel: &CancellationToken,
     ) -> CoreResult<reqwest::Response> {
         let _permit = tokio::select! {
@@ -389,7 +421,14 @@ impl NetClient {
                 return Err(CoreError::Cancelled);
             }
 
-            let mut req = self.client.get(url);
+            let mut req = if let Some(body) = post_json_body {
+                self.client
+                    .post(url)
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(body.to_vec())
+            } else {
+                self.client.get(url)
+            };
             if let Some(tag) = etag {
                 req = req.header(IF_NONE_MATCH, tag);
             }

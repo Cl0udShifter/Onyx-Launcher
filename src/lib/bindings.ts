@@ -60,6 +60,12 @@ export const commands = {
 	contentListInstalledMods: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize[]>("content_list_installed_mods", { instanceId }, options),
 	contentToggleMod: (instanceId: string, contentId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize>("content_toggle_mod", { instanceId, contentId, enabled }, options),
 	contentRemoveMod: (instanceId: string, contentId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_remove_mod", { instanceId, contentId }, options),
+	contentBatchToggleMods: (instanceId: string, contentIds: string[], enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<InstalledMod_Serialize[]>("content_batch_toggle_mods", { instanceId, contentIds, enabled }, options),
+	contentBatchRemoveMods: (instanceId: string, contentIds: string[], moveToTrash: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("content_batch_remove_mods", { instanceId, contentIds, moveToTrash }, options),
+	contentListInstalledModVersions: (instanceId: string, contentId: string, options?: InvokeOptions) => __TAURI_INVOKE<InstalledModVersionsResponse_Serialize>("content_list_installed_mod_versions", { instanceId, contentId }, options),
+	contentSwitchModVersion: (instanceId: string, contentId: string, targetVersionId: string, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstallModResult_Serialize>("content_switch_mod_version", { instanceId, contentId, targetVersionId, taskId, onProgress }, options),
+	contentCheckModUpdates: (instanceId: string, contentIds: string[] | null, channel: ReleaseChannel | null, options?: InvokeOptions) => __TAURI_INVOKE<ModUpdateCheckResponse_Serialize>("content_check_mod_updates", { instanceId, contentIds, channel }, options),
+	contentEnqueueModUpdates: (instanceId: string, updates: ModUpdateApplyInput[], options?: InvokeOptions) => __TAURI_INVOKE<ContentQueueItem_Serialize[]>("content_enqueue_mod_updates", { instanceId, updates }, options),
 	contentListCategories: (options?: InvokeOptions) => __TAURI_INVOKE<ModCategory[]>("content_list_categories", undefined, options),
 	contentListCategoriesForKind: (kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<ModCategory[]>("content_list_categories_for_kind", { kind }, options),
 	contentGetProject: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ModProjectDetail_Serialize>("content_get_project", { projectId }, options),
@@ -310,6 +316,20 @@ export type InstallModResult_Serialize = {
 };
 
 export type InstalledMod = InstalledMod_Serialize | InstalledMod_Deserialize;
+
+export type InstalledModVersionsResponse = InstalledModVersionsResponse_Serialize | InstalledModVersionsResponse_Deserialize;
+
+export type InstalledModVersionsResponse_Deserialize = {
+	recognized: boolean,
+	modItem: InstalledMod_Deserialize,
+	versions: ModVersionSummary_Deserialize[],
+};
+
+export type InstalledModVersionsResponse_Serialize = {
+	recognized: boolean,
+	modItem: InstalledMod_Serialize,
+	versions: ModVersionSummary_Serialize[],
+};
 
 export type InstalledMod_Deserialize = {
 	id: string,
@@ -776,6 +796,61 @@ export type ModSearchResponse_Serialize = {
 
 export type ModSearchSort = "relevance" | "downloads" | "follows" | "newest" | "updated";
 
+export type ModUpdateApplyInput = {
+	contentId: string,
+	title: string,
+	projectId: string,
+	targetVersionId: string,
+};
+
+export type ModUpdateCheckResponse = ModUpdateCheckResponse_Serialize | ModUpdateCheckResponse_Deserialize;
+
+export type ModUpdateCheckResponse_Deserialize = {
+	instanceId: string,
+	channel: ReleaseChannel,
+	checkedCount: number,
+	updatesAvailableCount: number,
+	unrecognizedCount: number,
+	items: ModUpdateItem_Deserialize[],
+};
+
+export type ModUpdateCheckResponse_Serialize = {
+	instanceId: string,
+	channel: ReleaseChannel,
+	checkedCount: number,
+	updatesAvailableCount: number,
+	unrecognizedCount: number,
+	items: ModUpdateItem_Serialize[],
+};
+
+export type ModUpdateItem = ModUpdateItem_Serialize | ModUpdateItem_Deserialize;
+
+export type ModUpdateItem_Deserialize = {
+	contentId: string,
+	name: string,
+	fileName: string,
+	enabled: boolean,
+	projectId?: string | null,
+	currentVersionId?: string | null,
+	currentVersion?: string | null,
+	status: ModUpdateStatus,
+	latestVersion?: ModVersionSummary_Deserialize | null,
+};
+
+export type ModUpdateItem_Serialize = {
+	contentId: string,
+	name: string,
+	fileName: string,
+	enabled: boolean,
+	projectId: string | null,
+	currentVersionId: string | null,
+	currentVersion: string | null,
+	status: ModUpdateStatus,
+	latestVersion: ModVersionSummary_Serialize | null,
+};
+
+export type ModUpdateStatus = "updateAvailable" | "upToDate" | "unrecognized";
+
 export type ModVersionDependency = ModVersionDependency_Serialize | ModVersionDependency_Deserialize;
 
 export type ModVersionDependency_Deserialize = {
@@ -802,6 +877,7 @@ export type ModVersionSummary_Deserialize = {
 	fileName: string,
 	fileSize: number | null,
 	sha512: string,
+	changelog?: string | null,
 	dependencies?: ModVersionDependency_Deserialize[],
 };
 
@@ -815,6 +891,7 @@ export type ModVersionSummary_Serialize = {
 	fileName: string,
 	fileSize: number | null,
 	sha512: string,
+	changelog: string | null,
 	dependencies: ModVersionDependency_Serialize[],
 };
 

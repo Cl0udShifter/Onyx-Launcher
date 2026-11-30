@@ -1215,6 +1215,7 @@ export const api = {
         fileName: `${slug}-${loader}-1.4.2+mc${minecraftVersion}.jar`,
         fileSize: 1_840_220,
         sha512: "e3b0c44298fc1c149afbf4c8996fb924",
+        changelog: "### Novidades\n- Otimizacoes de renderizacao e correcoes de estabilidade.",
         dependencies: deps,
       },
       {
@@ -1227,6 +1228,7 @@ export const api = {
         fileName: `${slug}-${loader}-1.5.0-beta.1+mc${minecraftVersion}.jar`,
         fileSize: 1_912_480,
         sha512: "a1f9c44298fc1c149afbf4c8996fb102",
+        changelog: "### Beta\n- Suporte experimental para recursos da versao mais recente.",
         dependencies: deps,
       },
     ];

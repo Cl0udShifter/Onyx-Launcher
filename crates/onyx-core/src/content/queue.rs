@@ -7,7 +7,7 @@ use specta::Type;
 use ulid::Ulid;
 
 use crate::TaskRegistry;
-use crate::content::{ContentKind, ContentService, ReleaseChannel};
+use crate::content::{ContentKind, ContentService, ModUpdateApplyInput, ReleaseChannel};
 use crate::error::{CoreError, CoreResult};
 use crate::launch::TaskState;
 
@@ -108,14 +108,22 @@ impl ContentInstallQueue {
         target: ContentInstallTarget,
         observer: Option<Arc<dyn ContentQueueObserver>>,
     ) -> CoreResult<ContentQueueItem> {
-        let (project_id, version_id) = match &target {
-            ContentInstallTarget::Latest { project_id, .. } => (Some(project_id.clone()), None),
+        let (project_id, version_id, target_kind) = match &target {
+            ContentInstallTarget::Latest {
+                project_id,
+                content_kind,
+                ..
+            } => (Some(project_id.clone()), None, *content_kind),
             ContentInstallTarget::ExactVersion {
                 version_id,
                 project_id,
-                ..
-            } => (project_id.clone(), Some(version_id.clone())),
+                content_kind,
+            } => (project_id.clone(), Some(version_id.clone()), *content_kind),
         };
+
+        if target_kind == ContentKind::Mod {
+            content.ensure_instance_not_running(&instance_id, "enqueue mod install")?;
+        }
 
         // Deduplicate active queue items for the same mod on the same instance.
         {
@@ -271,6 +279,37 @@ impl ContentInstallQueue {
         }
 
         Ok(item)
+    }
+
+    /// Enqueues 1 or more mod updates (or version switches) into the background queue,
+    /// rejecting immediately with `CoreError::Conflict` if the instance is running.
+    pub fn enqueue_mod_updates(
+        &self,
+        content: ContentService,
+        tasks: TaskRegistry,
+        instance_id: String,
+        updates: Vec<ModUpdateApplyInput>,
+        observer: Option<Arc<dyn ContentQueueObserver>>,
+    ) -> CoreResult<Vec<ContentQueueItem>> {
+        let _ = content.instances.get(&instance_id)?;
+        content.ensure_instance_not_running(&instance_id, "apply mod updates")?;
+        let mut enqueued = Vec::with_capacity(updates.len());
+        for upd in updates {
+            let item = self.enqueue(
+                content.clone(),
+                tasks.clone(),
+                instance_id.clone(),
+                upd.title,
+                ContentInstallTarget::ExactVersion {
+                    version_id: upd.target_version_id,
+                    project_id: Some(upd.project_id),
+                    content_kind: ContentKind::Mod,
+                },
+                observer.clone(),
+            )?;
+            enqueued.push(item);
+        }
+        Ok(enqueued)
     }
 
     pub fn list(&self, instance_id: Option<&str>) -> CoreResult<Vec<ContentQueueItem>> {

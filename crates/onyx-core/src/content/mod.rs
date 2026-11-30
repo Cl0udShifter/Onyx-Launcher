@@ -15,7 +15,7 @@ use ulid::Ulid;
 use url::Url;
 
 use crate::error::{CoreError, CoreResult};
-use crate::instance::InstanceService;
+use crate::instance::{InstanceRunState, InstanceService};
 use crate::launch::{TaskProgressEvent, TaskState};
 use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
@@ -224,6 +224,8 @@ pub struct ModVersionSummary {
     pub file_size: u64,
     pub sha512: String,
     #[serde(default)]
+    pub changelog: Option<String>,
+    #[serde(default)]
     pub dependencies: Vec<ModVersionDependency>,
 }
 
@@ -250,6 +252,56 @@ pub struct InstallModResult {
     pub primary: InstalledMod,
     pub dependencies: Vec<InstalledMod>,
     pub skipped_already_installed: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledModVersionsResponse {
+    pub recognized: bool,
+    pub mod_item: InstalledMod,
+    pub versions: Vec<ModVersionSummary>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ModUpdateStatus {
+    UpdateAvailable,
+    UpToDate,
+    Unrecognized,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateItem {
+    pub content_id: String,
+    pub name: String,
+    pub file_name: String,
+    pub enabled: bool,
+    pub project_id: Option<String>,
+    pub current_version_id: Option<String>,
+    pub current_version: Option<String>,
+    pub status: ModUpdateStatus,
+    pub latest_version: Option<ModVersionSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateCheckResponse {
+    pub instance_id: String,
+    pub channel: ReleaseChannel,
+    pub checked_count: u32,
+    pub updates_available_count: u32,
+    pub unrecognized_count: u32,
+    pub items: Vec<ModUpdateItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateApplyInput {
+    pub content_id: String,
+    pub title: String,
+    pub project_id: String,
+    pub target_version_id: String,
 }
 
 type ProjectCache = Arc<Mutex<HashMap<String, (Instant, ModProjectDetail)>>>;
@@ -605,41 +657,19 @@ impl ContentService {
         cancel: &CancellationToken,
     ) -> CoreResult<Vec<ModVersionSummary>> {
         let versions = self
-            .fetch_api_project_versions_for_kind(
+            .fetch_api_project_versions_with_options(
                 project_id,
                 minecraft_version,
                 loader,
                 kind,
+                false,
                 cancel,
             )
             .await?;
-        let mut out = Vec::new();
-        for v in versions {
-            if let Some(file) = pick_primary_file(&v.files) {
-                let sha512 = file.hashes.get("sha512").cloned().unwrap_or_default();
-                out.push(ModVersionSummary {
-                    version_id: v.id,
-                    project_id: v.project_id,
-                    version_number: v.version_number,
-                    name: v.name,
-                    release_type: v.version_type,
-                    date_published_utc: v.date_published,
-                    file_name: file.filename.clone(),
-                    file_size: file.size,
-                    sha512,
-                    dependencies: v
-                        .dependencies
-                        .into_iter()
-                        .map(|d| ModVersionDependency {
-                            project_id: d.project_id,
-                            version_id: d.version_id,
-                            dependency_type: d.dependency_type,
-                        })
-                        .collect(),
-                });
-            }
-        }
-        Ok(out)
+        Ok(versions
+            .into_iter()
+            .filter_map(api_version_to_summary)
+            .collect())
     }
 
     /// Backwards-compatible installer returning the primary `InstalledMod` while also
@@ -718,6 +748,7 @@ impl ContentService {
             instance.loader,
             kind,
             root_ver,
+            None,
             task_id,
             on_progress,
             cancel,
@@ -804,11 +835,28 @@ impl ContentService {
             instance.loader,
             kind,
             root_ver,
+            None,
             task_id,
             on_progress,
             cancel,
         )
         .await
+    }
+
+    pub(crate) fn ensure_instance_not_running(
+        &self,
+        instance_id: &str,
+        action: &str,
+    ) -> CoreResult<()> {
+        if matches!(
+            self.instances.get_run_state(instance_id),
+            InstanceRunState::Preparing | InstanceRunState::Running | InstanceRunState::Stopping
+        ) {
+            return Err(CoreError::Conflict {
+                message: format!("cannot {action} while instance {instance_id} is running"),
+            });
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -819,6 +867,7 @@ impl ContentService {
         loader: LoaderKind,
         kind: ContentKind,
         root_ver: ApiModVersion,
+        replace_content_id: Option<&str>,
         task_id: &str,
         mut on_progress: F,
         cancel: &CancellationToken,
@@ -827,6 +876,7 @@ impl ContentService {
         F: FnMut(TaskProgressEvent) + Send,
     {
         if kind == ContentKind::Mod {
+            self.ensure_instance_not_running(instance_id, "modify mods")?;
             self.sync_local_mods(instance_id)?;
         }
         let existing = self.db.list_content(instance_id, kind.as_db_str())?;
@@ -868,18 +918,19 @@ impl ContentService {
         let target_dir = self.paths.instance_game_root(instance_id).join(kind.subdir());
         std::fs::create_dir_all(&target_dir)?;
 
-        let all_versions: Vec<ApiModVersion> = std::iter::once(root_ver)
-            .chain(dep_versions)
-            .collect();
-
-        // Download and index all files concurrently (bounded by NetClient's semaphore).
-        let download_futs = all_versions
-            .into_iter()
-            .map(|ver| self.download_and_index_single(instance_id, kind, &target_dir, ver, cancel));
-        let mut installed_all = try_join_all(download_futs).await?;
-
-        let primary = installed_all.remove(0);
-        let dependencies = installed_all;
+        // Download primary + required dependencies concurrently (bounded by NetClient's semaphore).
+        let primary_fut = self.download_and_index_single(
+            instance_id,
+            kind,
+            &target_dir,
+            root_ver,
+            replace_content_id,
+            cancel,
+        );
+        let dep_futs = dep_versions.into_iter().map(|ver| {
+            self.download_and_index_single(instance_id, kind, &target_dir, ver, None, cancel)
+        });
+        let (primary, dependencies) = tokio::try_join!(primary_fut, try_join_all(dep_futs))?;
 
         on_progress(TaskProgressEvent {
             task_id: task_id.to_string(),
@@ -1041,6 +1092,7 @@ impl ContentService {
         kind: ContentKind,
         target_dir: &std::path::Path,
         ver: ApiModVersion,
+        replace_content_id: Option<&str>,
         cancel: &CancellationToken,
     ) -> CoreResult<InstalledMod> {
         let file = pick_primary_file(&ver.files)
@@ -1053,7 +1105,32 @@ impl ContentService {
             .unwrap_or_else(|_| ver.name.clone());
 
         let safe_filename = sanitize_filename(&file.filename)?;
-        let dest = target_dir.join(&safe_filename);
+
+        // Determine if we are replacing an existing entry (by explicit content_id or matching project_id)
+        // so we preserve its stable ULID and enabled / .disabled state.
+        let existing_list = self
+            .db
+            .list_content(instance_id, kind.as_db_str())
+            .unwrap_or_default();
+        let matched_primary = replace_content_id
+            .and_then(|cid| existing_list.iter().find(|r| r.id == cid))
+            .or_else(|| {
+                existing_list
+                    .iter()
+                    .find(|r| r.project_id.as_deref() == Some(ver.project_id.as_str()))
+            });
+
+        let preserve_enabled = matched_primary.map(|r| r.enabled).unwrap_or(true);
+        let record_id = matched_primary
+            .map(|r| r.id.clone())
+            .unwrap_or_else(|| Ulid::new().to_string());
+
+        let base_dest = target_dir.join(&safe_filename);
+        let final_dest = if preserve_enabled {
+            base_dest.clone()
+        } else {
+            disabled_path_for(&base_dest)
+        };
 
         let expected = file
             .hashes
@@ -1069,32 +1146,48 @@ impl ContentService {
                 })
             });
 
+        // Download and verify SHA-512 BEFORE removing any previous file.
         let clean_url = file.url.replace(' ', "%20");
         self.net
-            .download_cached(&clean_url, &dest, expected.as_ref(), false, false, cancel, None)
+            .download_cached(
+                &clean_url,
+                &final_dest,
+                expected.as_ref(),
+                false,
+                false,
+                cancel,
+                None,
+            )
             .await?;
 
         let sha512 = file.hashes.get("sha512").cloned().unwrap_or_else(|| {
-            compute_file_hash(&dest, HashAlgorithm::Sha512).unwrap_or_default()
+            compute_file_hash(&final_dest, HashAlgorithm::Sha512).unwrap_or_default()
         });
 
-        // If replacing another version of the same project, remove the old file and index entry.
-        if let Ok(existing_list) = self.db.list_content(instance_id, kind.as_db_str()) {
-            for old in existing_list {
-                if old.project_id.as_deref() == Some(ver.project_id.as_str())
-                    && !old.filename.eq_ignore_ascii_case(&safe_filename)
-                {
-                    let old_enabled = target_dir.join(&old.filename);
-                    let old_disabled = disabled_path_for(&old_enabled);
-                    let _ = std::fs::remove_file(&old_enabled);
-                    let _ = std::fs::remove_file(&old_disabled);
-                    let _ = self.db.delete_content(instance_id, &old.id);
-                }
+        // Clean up any superseded files / duplicate index entries for the replaced mod.
+        for old in &existing_list {
+            let is_replaced = (replace_content_id == Some(old.id.as_str()))
+                || (old.project_id.as_deref() == Some(ver.project_id.as_str()));
+            if !is_replaced {
+                continue;
+            }
+            if !old.filename.eq_ignore_ascii_case(&safe_filename) {
+                let old_enabled = target_dir.join(&old.filename);
+                let old_disabled = disabled_path_for(&old_enabled);
+                let _ = std::fs::remove_file(&old_enabled);
+                let _ = std::fs::remove_file(&old_disabled);
+            } else if preserve_enabled {
+                let _ = std::fs::remove_file(disabled_path_for(&base_dest));
+            } else {
+                let _ = std::fs::remove_file(&base_dest);
+            }
+            if old.id != record_id {
+                let _ = self.db.delete_content(instance_id, &old.id);
             }
         }
 
         let record = ContentIndexRecord {
-            id: Ulid::new().to_string(),
+            id: record_id,
             instance_id: instance_id.to_string(),
             kind: kind.as_db_str().to_string(),
             provider: "modrinth".to_string(),
@@ -1104,12 +1197,12 @@ impl ContentService {
             version: Some(ver.version_number),
             filename: safe_filename,
             sha512,
-            enabled: true,
+            enabled: preserve_enabled,
             installed_at: Utc::now().to_rfc3339(),
         };
         self.db.upsert_content(&record)?;
         let icon_base64 = if kind == ContentKind::Mod {
-            extract_mod_jar_icon_base64(&dest)
+            extract_mod_jar_icon_base64(&final_dest)
         } else {
             None
         };
@@ -1123,11 +1216,12 @@ impl ContentService {
         loader: LoaderKind,
         cancel: &CancellationToken,
     ) -> CoreResult<Vec<ApiModVersion>> {
-        self.fetch_api_project_versions_for_kind(
+        self.fetch_api_project_versions_with_options(
             project_id,
             minecraft_version,
             loader,
             ContentKind::Mod,
+            false,
             cancel,
         )
         .await
@@ -1141,14 +1235,36 @@ impl ContentService {
         kind: ContentKind,
         cancel: &CancellationToken,
     ) -> CoreResult<Vec<ApiModVersion>> {
+        self.fetch_api_project_versions_with_options(
+            project_id,
+            minecraft_version,
+            loader,
+            kind,
+            false,
+            cancel,
+        )
+        .await
+    }
+
+    async fn fetch_api_project_versions_with_options(
+        &self,
+        project_id: &str,
+        minecraft_version: &str,
+        loader: LoaderKind,
+        kind: ContentKind,
+        include_changelog: bool,
+        cancel: &CancellationToken,
+    ) -> CoreResult<Vec<ApiModVersion>> {
         let mut url = Url::parse(&format!(
             "{}/project/{project_id}/version",
             self.modrinth_base_url
         ))
         .map_err(|err| CoreError::validation(None, format!("invalid project URL: {err}")))?;
 
-        url.query_pairs_mut()
-            .append_pair("include_changelog", "false");
+        url.query_pairs_mut().append_pair(
+            "include_changelog",
+            if include_changelog { "true" } else { "false" },
+        );
         if !minecraft_version.trim().is_empty() {
             let gv_json = serde_json::to_string(&[minecraft_version.trim()])?;
             url.query_pairs_mut().append_pair("game_versions", &gv_json);
@@ -1162,6 +1278,457 @@ impl ContentService {
         }
 
         self.net.get_json(url.as_str(), cancel).await
+    }
+
+    /// Queries Modrinth `POST /v2/version_files` in batch using SHA-512 hashes.
+    /// Returns a map keyed by lowercase SHA-512 digest.
+    async fn lookup_versions_by_sha512(
+        &self,
+        hashes: &[String],
+        cancel: &CancellationToken,
+    ) -> CoreResult<HashMap<String, ApiModVersion>> {
+        if hashes.is_empty() {
+            return Ok(HashMap::new());
+        }
+        #[derive(Serialize)]
+        struct Req<'a> {
+            hashes: &'a [String],
+            algorithm: &'static str,
+        }
+        let url = format!("{}/version_files", self.modrinth_base_url);
+        let raw: HashMap<String, ApiModVersion> = self
+            .net
+            .post_json(
+                &url,
+                &Req {
+                    hashes,
+                    algorithm: "sha512",
+                },
+                cancel,
+            )
+            .await?;
+        Ok(raw
+            .into_iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v))
+            .collect())
+    }
+
+    /// Lists compatible Modrinth versions (with changelogs) for an installed mod so the user can
+    /// upgrade or downgrade. If the mod was dropped manually without a `project_id`, resolves it via
+    /// SHA-512 (`POST /v2/version_files`) and persists the link in SQLite when recognized.
+    pub async fn list_installed_mod_versions(
+        &self,
+        instance_id: &str,
+        content_id: &str,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstalledModVersionsResponse> {
+        let instance = self.instances.get(instance_id)?;
+        self.sync_local_mods(instance_id)?;
+
+        let mut rec = self
+            .db
+            .get_content(instance_id, content_id)?
+            .ok_or_else(|| CoreError::not_found("installed_mod", content_id))?;
+
+        let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
+        let jar_path = if rec.enabled {
+            mods_dir.join(&rec.filename)
+        } else {
+            disabled_path_for(&mods_dir.join(&rec.filename))
+        };
+
+        if rec.sha512.is_empty() && jar_path.is_file() {
+            rec.sha512 = compute_file_hash(&jar_path, HashAlgorithm::Sha512).unwrap_or_default();
+            self.db.upsert_content(&rec)?;
+        }
+
+        if rec.project_id.is_none() && !rec.sha512.is_empty() {
+            let hash_key = rec.sha512.to_ascii_lowercase();
+            let resolved = self
+                .lookup_versions_by_sha512(std::slice::from_ref(&hash_key), cancel)
+                .await?;
+            if let Some(ver) = resolved.get(&hash_key) {
+                rec.provider = "modrinth".to_string();
+                rec.project_id = Some(ver.project_id.clone());
+                rec.version_id = Some(ver.id.clone());
+                rec.version = Some(ver.version_number.clone());
+                self.db.upsert_content(&rec)?;
+            }
+        }
+
+        let icon = extract_mod_jar_icon_base64(&jar_path);
+        let Some(project_id) = rec.project_id.clone() else {
+            return Ok(InstalledModVersionsResponse {
+                recognized: false,
+                mod_item: record_to_installed_mod(rec, icon),
+                versions: Vec::new(),
+            });
+        };
+
+        let api_versions = self
+            .fetch_api_project_versions_with_options(
+                &project_id,
+                &instance.minecraft_version,
+                instance.loader,
+                ContentKind::Mod,
+                true,
+                cancel,
+            )
+            .await?;
+        let versions = api_versions
+            .into_iter()
+            .filter_map(api_version_to_summary)
+            .collect();
+
+        Ok(InstalledModVersionsResponse {
+            recognized: true,
+            mod_item: record_to_installed_mod(rec, icon),
+            versions,
+        })
+    }
+
+    /// Switches an installed mod (`content_id`) to `target_version_id` (upgrade or downgrade),
+    /// resolving any missing `required` dependencies, preserving `.disabled` state and `content_id`,
+    /// and rejecting with `CoreError::Conflict` if the instance is running.
+    pub async fn switch_mod_version<F>(
+        &self,
+        instance_id: &str,
+        content_id: &str,
+        target_version_id: &str,
+        task_id: &str,
+        mut on_progress: F,
+        cancel: &CancellationToken,
+    ) -> CoreResult<InstallModResult>
+    where
+        F: FnMut(TaskProgressEvent) + Send,
+    {
+        let instance = self.instances.get(instance_id)?;
+        self.ensure_instance_not_running(instance_id, "switch mod version")?;
+        self.sync_local_mods(instance_id)?;
+
+        let mut rec = self
+            .db
+            .get_content(instance_id, content_id)?
+            .ok_or_else(|| CoreError::not_found("installed_mod", content_id))?;
+
+        on_progress(TaskProgressEvent {
+            task_id: task_id.to_string(),
+            kind: "content_install".to_string(),
+            step: "dependencies".to_string(),
+            current: 0,
+            total: 100,
+            bytes_per_sec: None,
+            message: "Resolving target version and required dependencies".to_string(),
+            state: TaskState::Running,
+        });
+
+        // If manual mod lacked project_id, try linking via SHA-512 first.
+        if rec.project_id.is_none() && !rec.sha512.is_empty() {
+            let hash_key = rec.sha512.to_ascii_lowercase();
+            if let Ok(resolved) = self
+                .lookup_versions_by_sha512(std::slice::from_ref(&hash_key), cancel)
+                .await
+                && let Some(ver) = resolved.get(&hash_key)
+            {
+                rec.provider = "modrinth".to_string();
+                rec.project_id = Some(ver.project_id.clone());
+                rec.version_id = Some(ver.id.clone());
+                self.db.upsert_content(&rec)?;
+            }
+        }
+
+        let ver_url = format!("{}/version/{target_version_id}", self.modrinth_base_url);
+        let target_ver: ApiModVersion = self.net.get_json(&ver_url, cancel).await?;
+
+        if let Some(ref existing_pid) = rec.project_id
+            && existing_pid != &target_ver.project_id
+        {
+            return Err(CoreError::validation(
+                Some("targetVersionId".to_string()),
+                format!(
+                    "version {target_version_id} belongs to project {}, expected {existing_pid}",
+                    target_ver.project_id
+                ),
+            ));
+        }
+
+        self.install_resolved_tree(
+            &instance.id,
+            &instance.minecraft_version,
+            instance.loader,
+            ContentKind::Mod,
+            target_ver,
+            Some(content_id),
+            task_id,
+            on_progress,
+            cancel,
+        )
+        .await
+    }
+
+    /// Checks Modrinth updates for all installed mods (when `content_ids` is `None`) or only the
+    /// specified subset (`Some(ids)`), including `.jar.disabled` mods and manually dropped `.jar`s
+    /// in `mods/` (root only, ignoring subfolders).
+    /// Respects `channel` (`Release` default; never downgrades stability from Release to Beta/Alpha
+    /// unless requested).
+    pub async fn check_mod_updates(
+        &self,
+        instance_id: &str,
+        content_ids: Option<&[String]>,
+        channel: Option<ReleaseChannel>,
+        cancel: &CancellationToken,
+    ) -> CoreResult<ModUpdateCheckResponse> {
+        let instance = self.instances.get(instance_id)?;
+        let target_channel = channel.unwrap_or(ReleaseChannel::Release);
+        let loaders = compatible_modrinth_loaders(instance.loader, &instance.minecraft_version);
+        if loaders.is_empty() {
+            return Err(CoreError::validation(
+                Some("loader".to_string()),
+                "cannot check mod updates on a Vanilla instance without a mod loader",
+            ));
+        }
+
+        self.sync_local_mods(instance_id)?;
+        let all_records = self.db.list_content(instance_id, "mod")?;
+
+        let mut target_records: Vec<ContentIndexRecord> = match content_ids {
+            None => all_records,
+            Some(ids) => {
+                if ids.is_empty() {
+                    return Ok(ModUpdateCheckResponse {
+                        instance_id: instance_id.to_string(),
+                        channel: target_channel,
+                        checked_count: 0,
+                        updates_available_count: 0,
+                        unrecognized_count: 0,
+                        items: Vec::new(),
+                    });
+                }
+                let by_id: HashMap<&str, &ContentIndexRecord> =
+                    all_records.iter().map(|r| (r.id.as_str(), r)).collect();
+                let mut selected = Vec::with_capacity(ids.len());
+                let mut seen = HashSet::new();
+                for id in ids {
+                    if !seen.insert(id.as_str()) {
+                        continue;
+                    }
+                    if let Some(rec) = by_id.get(id.as_str()) {
+                        selected.push((*rec).clone());
+                    } else {
+                        return Err(CoreError::not_found("installed_mod", id));
+                    }
+                }
+                selected
+            }
+        };
+
+        if target_records.is_empty() {
+            return Ok(ModUpdateCheckResponse {
+                instance_id: instance_id.to_string(),
+                channel: target_channel,
+                checked_count: 0,
+                updates_available_count: 0,
+                unrecognized_count: 0,
+                items: Vec::new(),
+            });
+        }
+
+        // Ensure every target mod has a non-empty SHA-512 hash computed from disk.
+        let mods_dir = self.paths.instance_game_root(instance_id).join("mods");
+        for rec in &mut target_records {
+            if rec.sha512.is_empty() {
+                let path = if rec.enabled {
+                    mods_dir.join(&rec.filename)
+                } else {
+                    disabled_path_for(&mods_dir.join(&rec.filename))
+                };
+                if path.is_file() {
+                    rec.sha512 = compute_file_hash(&path, HashAlgorithm::Sha512).unwrap_or_default();
+                    self.db.upsert_content(rec)?;
+                }
+            }
+        }
+
+        // 1. Batch lookup current versions via POST /v2/version_files for all hashes
+        // (links manual JARs AND gives us current date_published for accurate comparison).
+        let all_hashes: Vec<String> = target_records
+            .iter()
+            .filter(|r| !r.sha512.is_empty())
+            .map(|r| r.sha512.to_ascii_lowercase())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        let current_by_hash = self.lookup_versions_by_sha512(&all_hashes, cancel).await?;
+
+        for rec in &mut target_records {
+            let h = rec.sha512.to_ascii_lowercase();
+            if let Some(cur_ver) = current_by_hash.get(&h) {
+                let changed = rec.project_id.as_deref() != Some(cur_ver.project_id.as_str())
+                    || rec.version_id.as_deref() != Some(cur_ver.id.as_str());
+                if changed {
+                    rec.provider = "modrinth".to_string();
+                    rec.project_id = Some(cur_ver.project_id.clone());
+                    rec.version_id = Some(cur_ver.id.clone());
+                    if rec.version.is_none() {
+                        rec.version = Some(cur_ver.version_number.clone());
+                    }
+                    self.db.upsert_content(rec)?;
+                }
+            }
+        }
+
+        // 2. Batch query POST /v2/version_files/update for all recognized hashes.
+        let recognized_hashes: Vec<String> = target_records
+            .iter()
+            .filter(|r| r.project_id.is_some() && !r.sha512.is_empty())
+            .map(|r| r.sha512.to_ascii_lowercase())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        let updates_by_hash: HashMap<String, ApiModVersion> = if recognized_hashes.is_empty() {
+            HashMap::new()
+        } else {
+            #[derive(Serialize)]
+            struct UpdateReq<'a> {
+                hashes: &'a [String],
+                algorithm: &'static str,
+                loaders: &'a [&'static str],
+                game_versions: [&'a str; 1],
+            }
+            let url = format!("{}/version_files/update", self.modrinth_base_url);
+            let raw: HashMap<String, ApiModVersion> = self
+                .net
+                .post_json(
+                    &url,
+                    &UpdateReq {
+                        hashes: &recognized_hashes,
+                        algorithm: "sha512",
+                        loaders: &loaders,
+                        game_versions: [instance.minecraft_version.trim()],
+                    },
+                    cancel,
+                )
+                .await?;
+            raw.into_iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), v))
+                .collect()
+        };
+
+        let mut items = Vec::with_capacity(target_records.len());
+        let mut updates_available_count = 0u32;
+        let mut unrecognized_count = 0u32;
+
+        for rec in target_records {
+            let Some(ref project_id) = rec.project_id else {
+                unrecognized_count += 1;
+                items.push(ModUpdateItem {
+                    content_id: rec.id,
+                    name: rec.name,
+                    file_name: rec.filename,
+                    enabled: rec.enabled,
+                    project_id: None,
+                    current_version_id: None,
+                    current_version: rec.version,
+                    status: ModUpdateStatus::Unrecognized,
+                    latest_version: None,
+                });
+                continue;
+            };
+
+            let hash_key = rec.sha512.to_ascii_lowercase();
+            let current_api_ver = current_by_hash.get(&hash_key);
+
+            // Resolve candidate version respecting target_channel (never downgrading stability).
+            let mut candidate: Option<ApiModVersion> = updates_by_hash.get(&hash_key).cloned();
+            if let Some(ref cand) = candidate
+                && !is_version_type_allowed(&cand.version_type, target_channel)
+            {
+                // Bulk endpoint returned a pre-release (beta/alpha) disallowed by target_channel;
+                // fetch project versions to check if a newer allowed version (e.g. release) exists.
+                let all_proj_vers = self
+                    .fetch_api_project_versions_with_options(
+                        project_id,
+                        &instance.minecraft_version,
+                        instance.loader,
+                        ContentKind::Mod,
+                        true,
+                        cancel,
+                    )
+                    .await?;
+                candidate = pick_newest_allowed_version(all_proj_vers, target_channel);
+            } else if candidate.is_none() && current_api_ver.is_none() {
+                // Mod had a known project_id (e.g. older MC version) whose hash wasn't matched;
+                // check project versions directly for this MC version + loader.
+                let all_proj_vers = self
+                    .fetch_api_project_versions_with_options(
+                        project_id,
+                        &instance.minecraft_version,
+                        instance.loader,
+                        ContentKind::Mod,
+                        true,
+                        cancel,
+                    )
+                    .await?;
+                candidate = pick_newest_allowed_version(all_proj_vers, target_channel);
+            }
+
+            let is_newer = if let Some(ref cand) = candidate {
+                let cand_sha = pick_primary_file(&cand.files)
+                    .and_then(|f| f.hashes.get("sha512"))
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let different_id = rec.version_id.as_deref() != Some(cand.id.as_str());
+                let different_hash = cand_sha.is_empty() || cand_sha != hash_key;
+                let newer_timestamp = current_api_ver
+                    .map(|cur| cand.date_published > cur.date_published)
+                    .unwrap_or(true);
+                different_id && different_hash && newer_timestamp
+            } else {
+                false
+            };
+
+            if is_newer
+                && let Some(cand) = candidate
+                && let Some(summary) = api_version_to_summary(cand)
+            {
+                updates_available_count += 1;
+                items.push(ModUpdateItem {
+                    content_id: rec.id,
+                    name: rec.name,
+                    file_name: rec.filename,
+                    enabled: rec.enabled,
+                    project_id: Some(project_id.clone()),
+                    current_version_id: rec.version_id,
+                    current_version: rec.version,
+                    status: ModUpdateStatus::UpdateAvailable,
+                    latest_version: Some(summary),
+                });
+            } else {
+                items.push(ModUpdateItem {
+                    content_id: rec.id,
+                    name: rec.name,
+                    file_name: rec.filename,
+                    enabled: rec.enabled,
+                    project_id: Some(project_id.clone()),
+                    current_version_id: rec.version_id,
+                    current_version: rec.version,
+                    status: ModUpdateStatus::UpToDate,
+                    latest_version: None,
+                });
+            }
+        }
+
+        let checked_count = items.len() as u32;
+        Ok(ModUpdateCheckResponse {
+            instance_id: instance_id.to_string(),
+            channel: target_channel,
+            checked_count,
+            updates_available_count,
+            unrecognized_count,
+            items,
+        })
     }
 
     pub fn list_installed_mods(&self, instance_id: &str) -> CoreResult<Vec<InstalledMod>> {
@@ -1272,6 +1839,7 @@ impl ContentService {
         content_id: &str,
         enabled: bool,
     ) -> CoreResult<InstalledMod> {
+        self.ensure_instance_not_running(instance_id, "toggle mod")?;
         let mut rec = self
             .db
             .get_content(instance_id, content_id)?
@@ -1300,7 +1868,35 @@ impl ContentService {
         Ok(record_to_installed_mod(rec, extract_mod_jar_icon_base64(jar_path)))
     }
 
+    pub fn batch_toggle_mods(
+        &self,
+        instance_id: &str,
+        content_ids: &[String],
+        enabled: bool,
+    ) -> CoreResult<Vec<InstalledMod>> {
+        let _ = self.instances.get(instance_id)?;
+        self.ensure_instance_not_running(instance_id, "batch toggle mods")?;
+        let mut out = Vec::with_capacity(content_ids.len());
+        let mut seen = HashSet::new();
+        for id in content_ids {
+            if seen.insert(id.as_str()) {
+                out.push(self.toggle_mod(instance_id, id, enabled)?);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn remove_mod(&self, instance_id: &str, content_id: &str) -> CoreResult<()> {
+        self.remove_mod_with_options(instance_id, content_id, false)
+    }
+
+    pub fn remove_mod_with_options(
+        &self,
+        instance_id: &str,
+        content_id: &str,
+        move_to_trash: bool,
+    ) -> CoreResult<()> {
+        self.ensure_instance_not_running(instance_id, "remove mod")?;
         let rec = self
             .db
             .get_content(instance_id, content_id)?
@@ -1310,14 +1906,38 @@ impl ContentService {
         let enabled_path = mods_dir.join(&rec.filename);
         let disabled_path = disabled_path_for(&enabled_path);
 
-        if enabled_path.exists() {
-            std::fs::remove_file(&enabled_path)?;
-        }
-        if disabled_path.exists() {
-            std::fs::remove_file(&disabled_path)?;
+        for path in [&enabled_path, &disabled_path] {
+            if path.exists() {
+                if move_to_trash {
+                    trash::delete(path).map_err(|err| {
+                        CoreError::storage(format!("failed to move mod to recycle bin: {err}"))
+                    })?;
+                } else {
+                    std::fs::remove_file(path)?;
+                }
+            }
         }
         self.db.delete_content(instance_id, content_id)?;
         Ok(())
+    }
+
+    pub fn batch_remove_mods(
+        &self,
+        instance_id: &str,
+        content_ids: &[String],
+        move_to_trash: bool,
+    ) -> CoreResult<u32> {
+        let _ = self.instances.get(instance_id)?;
+        self.ensure_instance_not_running(instance_id, "batch remove mods")?;
+        let mut removed = 0u32;
+        let mut seen = HashSet::new();
+        for id in content_ids {
+            if seen.insert(id.as_str()) {
+                self.remove_mod_with_options(instance_id, id, move_to_trash)?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 }
 
@@ -1329,6 +1949,8 @@ struct ApiModVersion {
     version_number: String,
     version_type: String,
     date_published: String,
+    #[serde(default)]
+    changelog: Option<String>,
     files: Vec<ApiModFile>,
     #[serde(default)]
     dependencies: Vec<ApiModDependency>,
@@ -1376,6 +1998,54 @@ fn quilt_override_project_id(fabric_project_id: &str) -> Option<&'static str> {
         FABRIC_KOTLIN_PROJECT_ID => Some(QKL_PROJECT_ID),
         _ => None,
     }
+}
+
+fn is_version_type_allowed(version_type: &str, channel: ReleaseChannel) -> bool {
+    match channel {
+        ReleaseChannel::Release => version_type == "release",
+        ReleaseChannel::Beta => matches!(version_type, "release" | "beta"),
+        ReleaseChannel::Alpha => true,
+    }
+}
+
+fn pick_newest_allowed_version(
+    versions: Vec<ApiModVersion>,
+    channel: ReleaseChannel,
+) -> Option<ApiModVersion> {
+    let mut allowed: Vec<ApiModVersion> = versions
+        .into_iter()
+        .filter(|v| !v.files.is_empty() && is_version_type_allowed(&v.version_type, channel))
+        .collect();
+    allowed.sort_by(|a, b| b.date_published.cmp(&a.date_published));
+    allowed.into_iter().next()
+}
+
+fn api_version_to_summary(v: ApiModVersion) -> Option<ModVersionSummary> {
+    let file = pick_primary_file(&v.files)?;
+    let sha512 = file.hashes.get("sha512").cloned().unwrap_or_default();
+    let filename = file.filename.clone();
+    let file_size = file.size;
+    Some(ModVersionSummary {
+        version_id: v.id,
+        project_id: v.project_id,
+        version_number: v.version_number,
+        name: v.name,
+        release_type: v.version_type,
+        date_published_utc: v.date_published,
+        file_name: filename,
+        file_size,
+        sha512,
+        changelog: v.changelog,
+        dependencies: v
+            .dependencies
+            .into_iter()
+            .map(|d| ModVersionDependency {
+                project_id: d.project_id,
+                version_id: d.version_id,
+                dependency_type: d.dependency_type,
+            })
+            .collect(),
+    })
 }
 
 fn channel_rank(version_type: &str, preferred: ReleaseChannel) -> u8 {

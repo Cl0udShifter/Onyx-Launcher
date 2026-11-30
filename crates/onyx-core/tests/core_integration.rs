@@ -2465,3 +2465,555 @@ async fn content_kind_resourcepacks_and_shaders_local_and_modrinth() {
         .join("ComplementaryReimagined.zip")
         .is_file());
 }
+
+#[tokio::test]
+async fn mod_updates_manual_sha512_subfolders_selective_scope_and_channels() {
+    use onyx_core::content::{ModUpdateStatus, ReleaseChannel};
+
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ModUpdatesTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let mods_dir = core.paths.instance_game_root(&inst.id).join("mods");
+    std::fs::create_dir_all(&mods_dir).unwrap();
+
+    // Subfolder inside mods/ must be ignored completely.
+    let sub_dir = mods_dir.join("1.21.4");
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(sub_dir.join("subfolder-ignored.jar"), b"ignored-in-subfolder").unwrap();
+
+    // 1. Manually dropped DISABLED Sodium 0.6.0 JAR (unlinked in SQLite initially).
+    let sodium_060_bytes = b"manual-sodium-0.6.0-jar";
+    let sodium_060_sha = hex::encode(Sha512::digest(sodium_060_bytes));
+    std::fs::write(
+        mods_dir.join("sodium-manual-0.6.0.jar.disabled"),
+        sodium_060_bytes,
+    )
+    .unwrap();
+
+    // 2. Manually dropped Lithium 0.14.7 JAR (already up to date).
+    let lithium_bytes = b"manual-lithium-0.14.7-jar";
+    let lithium_sha = hex::encode(Sha512::digest(lithium_bytes));
+    std::fs::write(mods_dir.join("lithium-0.14.7.jar"), lithium_bytes).unwrap();
+
+    // 3. Manually dropped private JAR (not on Modrinth -> Unrecognized).
+    let private_bytes = b"private-homemade-mod-jar";
+    std::fs::write(mods_dir.join("private-mod-1.0.jar"), private_bytes).unwrap();
+
+    let sodium_065_bytes = b"modrinth-sodium-0.6.5-jar";
+    let sodium_065_sha = hex::encode(Sha512::digest(sodium_065_bytes));
+    let sodium_070_alpha_bytes = b"modrinth-sodium-0.7.0-alpha-jar";
+    let sodium_070_alpha_sha = hex::encode(Sha512::digest(sodium_070_alpha_bytes));
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+    );
+
+    // Initial sync discovers the 3 root mods (ignoring subfolder).
+    let initial_mods = content.list_installed_mods(&inst.id).unwrap();
+    assert_eq!(initial_mods.len(), 3);
+    let sodium_rec = initial_mods
+        .iter()
+        .find(|m| m.file_name == "sodium-manual-0.6.0.jar")
+        .unwrap();
+    assert!(!sodium_rec.enabled);
+    assert!(sodium_rec.project_id.is_none());
+    let private_rec = initial_mods
+        .iter()
+        .find(|m| m.file_name == "private-mod-1.0.jar")
+        .unwrap();
+
+    // Mock POST /version_files -> resolves Sodium 0.6.0 and Lithium 0.14.7, omits private-mod.
+    let mut vf_map = serde_json::Map::new();
+    vf_map.insert(
+        sodium_060_sha.clone(),
+        serde_json::json!({
+            "id": "ver_sod_060",
+            "project_id": "AANobbMI",
+            "name": "Sodium 0.6.0",
+            "version_number": "0.6.0+mc1.21.4",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/sodium-060.jar", server.uri()),
+                "filename": "sodium-0.6.0.jar",
+                "primary": true,
+                "size": sodium_060_bytes.len(),
+                "hashes": { "sha512": sodium_060_sha }
+            }],
+            "dependencies": []
+        }),
+    );
+    vf_map.insert(
+        lithium_sha.clone(),
+        serde_json::json!({
+            "id": "ver_lit_0147",
+            "project_id": "gvQqBUqZ",
+            "name": "Lithium 0.14.7",
+            "version_number": "0.14.7+mc1.21.4",
+            "version_type": "release",
+            "date_published": "2025-01-10T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/lithium.jar", server.uri()),
+                "filename": "lithium-0.14.7.jar",
+                "primary": true,
+                "size": lithium_bytes.len(),
+                "hashes": { "sha512": lithium_sha }
+            }],
+            "dependencies": []
+        }),
+    );
+    Mock::given(method("POST"))
+        .and(path("/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(vf_map))
+        .mount(&server)
+        .await;
+
+    // Mock POST /version_files/update -> returns an ALPHA version (0.7.0-alpha.1) for Sodium
+    // and the SAME version (0.14.7) for Lithium!
+    let mut upd_map = serde_json::Map::new();
+    upd_map.insert(
+        sodium_060_sha.clone(),
+        serde_json::json!({
+            "id": "ver_sod_070_alpha",
+            "project_id": "AANobbMI",
+            "name": "Sodium 0.7.0 Alpha 1",
+            "version_number": "0.7.0-alpha.1+mc1.21.4",
+            "version_type": "alpha",
+            "date_published": "2025-03-01T00:00:00Z",
+            "changelog": "## Alpha Notes\n- Experimental Vulkan backend",
+            "files": [{
+                "url": format!("{}/cdn/sodium-070-alpha.jar", server.uri()),
+                "filename": "sodium-0.7.0-alpha.1.jar",
+                "primary": true,
+                "size": sodium_070_alpha_bytes.len(),
+                "hashes": { "sha512": sodium_070_alpha_sha }
+            }],
+            "dependencies": []
+        }),
+    );
+    upd_map.insert(
+        lithium_sha.clone(),
+        serde_json::json!({
+            "id": "ver_lit_0147",
+            "project_id": "gvQqBUqZ",
+            "name": "Lithium 0.14.7",
+            "version_number": "0.14.7+mc1.21.4",
+            "version_type": "release",
+            "date_published": "2025-01-10T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/lithium.jar", server.uri()),
+                "filename": "lithium-0.14.7.jar",
+                "primary": true,
+                "size": lithium_bytes.len(),
+                "hashes": { "sha512": lithium_sha }
+            }],
+            "dependencies": []
+        }),
+    );
+    Mock::given(method("POST"))
+        .and(path("/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(upd_map))
+        .mount(&server)
+        .await;
+
+    // Mock GET /project/AANobbMI/version -> has 0.7.0-alpha.1, 0.6.5 (release), and 0.6.0 (release).
+    Mock::given(method("GET"))
+        .and(path("/project/AANobbMI/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "ver_sod_070_alpha",
+                "project_id": "AANobbMI",
+                "name": "Sodium 0.7.0 Alpha 1",
+                "version_number": "0.7.0-alpha.1+mc1.21.4",
+                "version_type": "alpha",
+                "date_published": "2025-03-01T00:00:00Z",
+                "changelog": "## Alpha Notes\n- Experimental Vulkan backend",
+                "files": [{
+                    "url": format!("{}/cdn/sodium-070-alpha.jar", server.uri()),
+                    "filename": "sodium-0.7.0-alpha.1.jar",
+                    "primary": true,
+                    "size": sodium_070_alpha_bytes.len(),
+                    "hashes": { "sha512": sodium_070_alpha_sha }
+                }],
+                "dependencies": []
+            },
+            {
+                "id": "ver_sod_065",
+                "project_id": "AANobbMI",
+                "name": "Sodium 0.6.5",
+                "version_number": "0.6.5+mc1.21.4",
+                "version_type": "release",
+                "date_published": "2025-02-15T00:00:00Z",
+                "changelog": "## Fixes\n- Fixed chunk border culling",
+                "files": [{
+                    "url": format!("{}/cdn/sodium-065.jar", server.uri()),
+                    "filename": "sodium-0.6.5.jar",
+                    "primary": true,
+                    "size": sodium_065_bytes.len(),
+                    "hashes": { "sha512": sodium_065_sha }
+                }],
+                "dependencies": []
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+
+    // A. Selective check on ONLY the unrecognized private mod:
+    let selective = content
+        .check_mod_updates(
+            &inst.id,
+            Some(std::slice::from_ref(&private_rec.id)),
+            None,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(selective.checked_count, 1);
+    assert_eq!(selective.unrecognized_count, 1);
+    assert_eq!(selective.items[0].status, ModUpdateStatus::Unrecognized);
+
+    // list_installed_mod_versions on unrecognized manual mod returns recognized = false cleanly.
+    let unrec_vers = content
+        .list_installed_mod_versions(&inst.id, &private_rec.id, &cancel)
+        .await
+        .unwrap();
+    assert!(!unrec_vers.recognized);
+    assert!(unrec_vers.versions.is_empty());
+
+    // B. Full check on all mods with default Release channel:
+    // Must NOT downgrade stability to 0.7.0-alpha.1, instead picking 0.6.5 (release) with changelog!
+    let full = content
+        .check_mod_updates(&inst.id, None, None, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(full.checked_count, 3);
+    assert_eq!(full.updates_available_count, 1);
+    assert_eq!(full.unrecognized_count, 1);
+
+    let sod_item = full
+        .items
+        .iter()
+        .find(|i| i.content_id == sodium_rec.id)
+        .unwrap();
+    assert_eq!(sod_item.status, ModUpdateStatus::UpdateAvailable);
+    assert!(!sod_item.enabled);
+    assert_eq!(sod_item.project_id.as_deref(), Some("AANobbMI"));
+    let latest_rel = sod_item.latest_version.as_ref().unwrap();
+    assert_eq!(latest_rel.version_id, "ver_sod_065");
+    assert_eq!(latest_rel.release_type, "release");
+    assert_eq!(
+        latest_rel.changelog.as_deref(),
+        Some("## Fixes\n- Fixed chunk border culling")
+    );
+
+    let lit_item = full
+        .items
+        .iter()
+        .find(|i| i.file_name == "lithium-0.14.7.jar")
+        .unwrap();
+    assert_eq!(lit_item.status, ModUpdateStatus::UpToDate);
+
+    // C. Selective check on Sodium with Alpha channel explicitly requested -> returns 0.7.0-alpha.1!
+    let alpha_check = content
+        .check_mod_updates(
+            &inst.id,
+            Some(std::slice::from_ref(&sodium_rec.id)),
+            Some(ReleaseChannel::Alpha),
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(alpha_check.updates_available_count, 1);
+    assert_eq!(
+        alpha_check.items[0]
+            .latest_version
+            .as_ref()
+            .unwrap()
+            .version_id,
+        "ver_sod_070_alpha"
+    );
+}
+
+#[tokio::test]
+async fn mod_switch_version_preserves_disabled_deps_batch_ops_and_running_guard() {
+    use onyx_core::content::ModUpdateApplyInput;
+
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ModSwitchTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let mods_dir = core.paths.instance_game_root(&inst.id).join("mods");
+    std::fs::create_dir_all(&mods_dir).unwrap();
+
+    let v1_bytes = b"iris-1.8.0-jar";
+    let v1_sha = hex::encode(Sha512::digest(v1_bytes));
+    let v2_bytes = b"iris-1.8.4-jar";
+    let v2_sha = hex::encode(Sha512::digest(v2_bytes));
+    let dep_bytes = b"sodium-dep-0.6.5-jar";
+    let dep_sha = hex::encode(Sha512::digest(dep_bytes));
+
+    // Drop manual disabled Iris 1.8.0 JAR
+    std::fs::write(mods_dir.join("iris-1.8.0.jar.disabled"), v1_bytes).unwrap();
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+    );
+
+    let initial = content.list_installed_mods(&inst.id).unwrap();
+    assert_eq!(initial.len(), 1);
+    let iris_id = initial[0].id.clone();
+    assert!(!initial[0].enabled);
+
+    let mut vf_map = serde_json::Map::new();
+    vf_map.insert(
+        v1_sha.clone(),
+        serde_json::json!({
+            "id": "ver_iris_180",
+            "project_id": "YL57xq9U",
+            "name": "Iris 1.8.0",
+            "version_number": "1.8.0",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/iris-180.jar", server.uri()),
+                "filename": "iris-1.8.0.jar",
+                "primary": true,
+                "size": v1_bytes.len(),
+                "hashes": { "sha512": v1_sha }
+            }],
+            "dependencies": []
+        }),
+    );
+    Mock::given(method("POST"))
+        .and(path("/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(vf_map))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/project/YL57xq9U/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "ver_iris_184",
+                "project_id": "YL57xq9U",
+                "name": "Iris 1.8.4",
+                "version_number": "1.8.4",
+                "version_type": "release",
+                "date_published": "2025-02-01T00:00:00Z",
+                "changelog": "Added DH compatibility",
+                "files": [{
+                    "url": format!("{}/cdn/iris-184.jar", server.uri()),
+                    "filename": "iris-1.8.4.jar",
+                    "primary": true,
+                    "size": v2_bytes.len(),
+                    "hashes": { "sha512": v2_sha }
+                }],
+                "dependencies": [
+                    { "project_id": "AANobbMI", "version_id": "ver_sod_dep", "dependency_type": "required" }
+                ]
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/version/ver_iris_184"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_iris_184",
+            "project_id": "YL57xq9U",
+            "name": "Iris 1.8.4",
+            "version_number": "1.8.4",
+            "version_type": "release",
+            "date_published": "2025-02-01T00:00:00Z",
+            "changelog": "Added DH compatibility",
+            "files": [{
+                "url": format!("{}/cdn/iris-184.jar", server.uri()),
+                "filename": "iris-1.8.4.jar",
+                "primary": true,
+                "size": v2_bytes.len(),
+                "hashes": { "sha512": v2_sha }
+            }],
+            "dependencies": [
+                { "project_id": "AANobbMI", "version_id": "ver_sod_dep", "dependency_type": "required" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/version/ver_sod_dep"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_sod_dep",
+            "project_id": "AANobbMI",
+            "name": "Sodium 0.6.5",
+            "version_number": "0.6.5",
+            "version_type": "release",
+            "date_published": "2025-02-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/sodium-dep.jar", server.uri()),
+                "filename": "sodium-0.6.5.jar",
+                "primary": true,
+                "size": dep_bytes.len(),
+                "hashes": { "sha512": dep_sha }
+            }],
+            "dependencies": []
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/project/YL57xq9U"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "YL57xq9U",
+            "slug": "iris",
+            "title": "Iris Shaders",
+            "description": "Shaders mod"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/project/AANobbMI"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "AANobbMI",
+            "slug": "sodium",
+            "title": "Sodium",
+            "description": "Renderer"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/iris-184.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(v2_bytes.to_vec()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/sodium-dep.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(dep_bytes.to_vec()))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+
+    // 1. Resolve versions + changelog for manual disabled Iris JAR
+    let vers_resp = content
+        .list_installed_mod_versions(&inst.id, &iris_id, &cancel)
+        .await
+        .unwrap();
+    assert!(vers_resp.recognized);
+    assert_eq!(vers_resp.mod_item.project_id.as_deref(), Some("YL57xq9U"));
+    assert_eq!(vers_resp.versions.len(), 1);
+    assert_eq!(
+        vers_resp.versions[0].changelog.as_deref(),
+        Some("Added DH compatibility")
+    );
+
+    // 2. Switch version to 1.8.4 -> preserves iris_id AND disabled state (.jar.disabled),
+    // removes old iris-1.8.0.jar.disabled, and installs required dependency Sodium!
+    let switched = content
+        .switch_mod_version(
+            &inst.id,
+            &iris_id,
+            "ver_iris_184",
+            "task_switch",
+            |_| {},
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(switched.primary.id, iris_id);
+    assert!(!switched.primary.enabled);
+    assert_eq!(switched.primary.file_name, "iris-1.8.4.jar");
+    assert_eq!(switched.dependencies.len(), 1);
+    assert!(mods_dir.join("iris-1.8.4.jar.disabled").is_file());
+    assert!(!mods_dir.join("iris-1.8.0.jar.disabled").exists());
+    assert!(mods_dir.join("sodium-0.6.5.jar").is_file());
+
+    let dep_id = switched.dependencies[0].id.clone();
+
+    // 3. Running instance guard -> CoreError::Conflict on mutations
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Running);
+    assert!(matches!(
+        content.batch_toggle_mods(&inst.id, &[iris_id.clone(), dep_id.clone()], true),
+        Err(CoreError::Conflict { .. })
+    ));
+    assert!(matches!(
+        content.batch_remove_mods(&inst.id, std::slice::from_ref(&iris_id), false),
+        Err(CoreError::Conflict { .. })
+    ));
+    assert!(matches!(
+        content
+            .switch_mod_version(&inst.id, &iris_id, "ver_iris_184", "t2", |_| {}, &cancel)
+            .await,
+        Err(CoreError::Conflict { .. })
+    ));
+    assert!(matches!(
+        core.content_queue.enqueue_mod_updates(
+            content.clone(),
+            core.tasks.clone(),
+            inst.id.clone(),
+            vec![ModUpdateApplyInput {
+                content_id: iris_id.clone(),
+                title: "Iris".to_string(),
+                project_id: "YL57xq9U".to_string(),
+                target_version_id: "ver_iris_184".to_string(),
+            }],
+            None,
+        ),
+        Err(CoreError::Conflict { .. })
+    ));
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Idle);
+
+    // 4. Batch toggle + batch remove
+    let toggled = content
+        .batch_toggle_mods(&inst.id, &[iris_id.clone(), dep_id.clone()], true)
+        .unwrap();
+    assert_eq!(toggled.len(), 2);
+    assert!(toggled.iter().all(|m| m.enabled));
+    assert!(mods_dir.join("iris-1.8.4.jar").is_file());
+
+    let removed_count = content
+        .batch_remove_mods(&inst.id, &[iris_id, dep_id], false)
+        .unwrap();
+    assert_eq!(removed_count, 2);
+    assert!(content.list_installed_mods(&inst.id).unwrap().is_empty());
+}

@@ -148,8 +148,13 @@ Subtipos de erro:
 - `ModGalleryImage`: `{ url: String, title: Option<String>, description: Option<String>, featured: bool }`
 - `ModProjectDetail`: `{ projectId: String, slug: String, title: String, description: String, body: String, iconUrl: Option<String>, categories: Vec<String>, clientSide: String, serverSide: String, downloads: u64, followers: u64, licenseId: Option<String>, licenseUrl: Option<String>, sourceUrl: Option<String>, issuesUrl: Option<String>, wikiUrl: Option<String>, discordUrl: Option<String>, publishedAtUtc: String, updatedAtUtc: String, gameVersions: Vec<String>, loaders: Vec<String>, gallery: Vec<ModGalleryImage>, versionsCount: u32 }`
 - `ModVersionDependency`: `{ projectId: Option<String>, versionId: Option<String>, dependencyType: "required" | "optional" | "incompatible" | "embedded" }`
-- `ModVersionSummary`: `{ versionId: String, projectId: String, versionNumber: String, name: String, releaseType: "release" | "beta" | "alpha", datePublishedUtc: String, fileName: String, fileSize: u64, sha512: String, dependencies: Vec<ModVersionDependency> }`
-- `InstalledMod`: `{ id: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, name: String, version: Option<String>, fileName: String, sha512: String, enabled: bool, installedAtUtc: String }`
+- `ModVersionSummary`: `{ versionId: String, projectId: String, versionNumber: String, name: String, releaseType: "release" | "beta" | "alpha", datePublishedUtc: String, fileName: String, fileSize: u64, sha512: String, changelog: Option<String>, dependencies: Vec<ModVersionDependency> }`
+- `InstalledMod`: `{ id: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, name: String, version: Option<String>, fileName: String, sha512: String, enabled: bool, installedAtUtc: String, iconBase64: Option<String> }`
+- `InstalledModVersionsResponse`: `{ recognized: bool, modItem: InstalledMod, versions: Vec<ModVersionSummary> }` (quando `recognized == false`, o arquivo `.jar` local não foi encontrado no Modrinth via SHA-512; quando `recognized == true`, vincula automaticamente `projectId`/`versionId` no SQLite e retorna todas as versões compatíveis com `changelog` em Markdown)
+- `ModUpdateStatus`: `"updateAvailable" | "upToDate" | "unrecognized"`
+- `ModUpdateItem`: `{ contentId: String, name: String, fileName: String, enabled: bool, projectId: Option<String>, currentVersionId: Option<String>, currentVersion: Option<String>, status: ModUpdateStatus, latestVersion: Option<ModVersionSummary> }`
+- `ModUpdateCheckResponse`: `{ instanceId: String, channel: ReleaseChannel, checkedCount: u32, updatesAvailableCount: u32, unrecognizedCount: u32, items: Vec<ModUpdateItem> }`
+- `ModUpdateApplyInput`: `{ contentId: String, title: String, projectId: String, targetVersionId: String }`
 - `LocalPackItem`: `{ instanceId: String, kind: ContentKind, fileName: String, name: String, description: Option<String>, packFormat: Option<i32>, iconBase64: Option<String>, sizeBytes: u64, isDirectory: bool, enabled: bool, projectId: Option<String>, versionId: Option<String>, version: Option<String>, modifiedAtUtc: String }`
 - `InstallModResult`: `{ primary: InstalledMod, dependencies: Vec<InstalledMod>, skippedAlreadyInstalled: Vec<String> }`
 - `ContentInstallTarget`: `{ kind: "latest", projectId: String, preferredChannel?: Option<ReleaseChannel>, contentKind?: ContentKind }` ou `{ kind: "exactVersion", versionId: String, projectId?: Option<String>, contentKind?: ContentKind }`
@@ -177,6 +182,7 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 
 ### App e Configurações
 - `get_app_info() -> AppInfo`
+- `open_external_url(url: String) -> ()` (abre URLs `http://` ou `https://` no navegador padrão do sistema)
 - `settings_get() -> GlobalSettings`
 - `settings_update(settings: GlobalSettings) -> GlobalSettings`
 
@@ -248,9 +254,15 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_enqueue_install(instance_id: String, title: String, target: ContentInstallTarget) -> ContentQueueItem` (enfileira download em segundo plano para `mod`, `resourcepack` ou `shader` via `contentKind`)
 - `content_list_install_queue(instance_id: Option<String>) -> Vec<ContentQueueItem>`
 - `content_clear_finished_queue(instance_id: Option<String>) -> ()`
-- `content_list_installed_mods(instance_id: String) -> Vec<InstalledMod>`
-- `content_toggle_mod(instance_id: String, content_id: String, enabled: bool) -> InstalledMod`
-- `content_remove_mod(instance_id: String, content_id: String) -> ()`
+- `content_list_installed_mods(instance_id: String) -> Vec<InstalledMod>` (sincroniza `.jar` e `.jar.disabled` na raiz de `mods/`, ignorando subpastas, e extrai ícone em Base64 de dentro do `.jar`)
+- `content_toggle_mod(instance_id: String, content_id: String, enabled: bool) -> InstalledMod` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `content_batch_toggle_mods(instance_id: String, content_ids: Vec<String>, enabled: bool) -> Vec<InstalledMod>` (ativa ou desativa múltiplos mods selecionados; bloqueia com `CoreError::Conflict` se rodando)
+- `content_remove_mod(instance_id: String, content_id: String) -> ()` (move o `.jar`/`.jar.disabled` para a Lixeira do Windows; bloqueia com `CoreError::Conflict` se rodando)
+- `content_batch_remove_mods(instance_id: String, content_ids: Vec<String>, move_to_trash: Option<bool>) -> u32` (remove múltiplos mods selecionados movendo para a Lixeira do Windows por padrão `true`, retornando a quantidade removida; bloqueia com `CoreError::Conflict` se rodando)
+- `content_list_installed_mod_versions(instance_id: String, content_id: String) -> InstalledModVersionsResponse` (para mods manuais sem `projectId`, consulta `POST /v2/version_files` via SHA-512 e persiste o vínculo no SQLite se encontrado; retorna as versões compatíveis com `changelog` em Markdown para o modal de alteração de versão)
+- `content_switch_mod_version(instance_id: String, content_id: String, target_version_id: String, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstallModResult` (altera para upgrade ou downgrade validando SHA-512 antes de remover o `.jar` anterior, preserva o `content_id` e o estado `.disabled`, baixa dependências `required` faltantes e bloqueia com `CoreError::Conflict` se rodando)
+- `content_check_mod_updates(instance_id: String, content_ids: Option<Vec<String>>, channel: Option<ReleaseChannel>) -> ModUpdateCheckResponse` (verifica todos os mods instalados na raiz de `mods/`, incluindo `.disabled`, quando `content_ids` é `null`, ou apenas o subconjunto informado; resolve mods manuais via SHA-512 `POST /v2/version_files`, consulta `POST /v2/version_files/update`, respeita `channel` com padrão `release` sem rebaixar estabilidade para `beta`/`alpha` salvo solicitado, e inclui `changelog` na versão nova)
+- `content_enqueue_mod_updates(instance_id: String, updates: Vec<ModUpdateApplyInput>) -> Vec<ContentQueueItem>` (enfileira 1 ou vários updates/trocas de versão na fila em segundo plano preservando estado ativo/`.disabled`; bloqueia com `CoreError::Conflict` se rodando)
 - `content_list_local_packs(instance_id: String, kind: ContentKind) -> Vec<LocalPackItem>` (lista `.zip`/pastas em `resourcepacks/` ou `shaderpacks/`, extraindo `pack.mcmeta` e `pack.png` para resourcepacks)
 - `content_toggle_local_pack(instance_id: String, kind: ContentKind, file_name: String, enabled: bool) -> LocalPackItem` (alterna sufixo `.disabled`)
 - `content_remove_local_pack(instance_id: String, kind: ContentKind, file_name: String, move_to_trash: bool) -> ()`
