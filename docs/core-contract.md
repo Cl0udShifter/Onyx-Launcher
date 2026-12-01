@@ -163,9 +163,10 @@ Subtipos de erro:
 - `ContentQueueUpdatedEvent`: `{ items: Vec<ContentQueueItem> }`
 
 ### 4.8 Atualizações In-App (GitHub Releases)
-- `UpdateReleaseInfo`: `{ version: String, tagName: String, name: String, notes: String, publishedAtUtc: String, htmlUrl: String, isPrerelease: bool, assetName: String, downloadUrl: String, assetSize: u64, sha256: Option<String> }`
+- `UpdateMode`: `"inPlace" | "installer"`
+- `UpdateReleaseInfo`: `{ version: String, tagName: String, name: String, notes: String, publishedAtUtc: String, htmlUrl: String, isPrerelease: bool, assetName: String, downloadUrl: String, assetSize: u64, sha256: Option<String>, updateMode: UpdateMode }`
 - `UpdateCheckResult`: `{ currentVersion: String, updateAvailable: bool, skipped: bool, release: Option<UpdateReleaseInfo>, checkedAtUtc: String }`
-- `DownloadedUpdate`: `{ version: String, installerPath: String, sha256Verified: bool }`
+- `DownloadedUpdate`: `{ version: String, installerPath: String, sha256Verified: bool, updateMode: UpdateMode }`
 
 ### 4.9 Ativos da Instância (Mundos, Servidores e Capturas de Tela)
 - `WorldGameMode`: `"survival" | "creative" | "adventure" | "spectator" | "unknown"`
@@ -270,9 +271,9 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_open_folder(instance_id: String, kind: ContentKind) -> ()`
 
 ### Atualizações In-App (GitHub Releases)
-- `updater_check(include_prerelease: Option<bool>) -> UpdateCheckResult` (consulta GitHub Releases API de `Cl0udShifter/Onyx-Launcher` com cache `ETag`, valida SemVer, resolve `SHA256SUMS.txt` se presente e atualiza `settings.updates.lastCheckedAtUtc`)
-- `updater_download(release: UpdateReleaseInfo, task_id: String, on_progress: Channel<TaskProgressEvent>) -> DownloadedUpdate` (baixa o instalador NSIS `.exe` em `<dataDir>/updates/<version>/` validando SHA-256 em streaming; permitido mesmo com Minecraft rodando)
-- `updater_install(installer_path: String) -> ()` (bloqueia com `CoreError::Conflict` se houver instância de Minecraft rodando; executa o instalador `.exe` com `RUNASINVOKER` e encerra o launcher)
+- `updater_check(include_prerelease: Option<bool>) -> UpdateCheckResult` (revalida sempre via ETag contra GitHub Releases API de `Cl0udShifter/Onyx-Launcher`, valida SemVer, prioriza o binário standalone `Onyx-Launcher-x64.exe` em modo `inPlace` quando a pasta do executável é gravável com fallback automático para `*-setup.exe` em modo `installer`, resolve `SHA256SUMS.txt` e atualiza `settings.updates.lastCheckedAtUtc`)
+- `updater_download(release: UpdateReleaseInfo, task_id: String, on_progress: Channel<TaskProgressEvent>) -> DownloadedUpdate` (baixa o binário ou instalador em `<dataDir>/updates/<version>/` validando SHA-256 em streaming; permitido mesmo com Minecraft rodando)
+- `updater_install(installer_path: String) -> ()` (bloqueia com `CoreError::Conflict` se houver instância de Minecraft rodando; em modo `inPlace`, renomeia o `.exe` atual para `.old`, copia o novo `.exe` com rollback automático em erro, reinicia o novo processo e fecha o antigo, limpando o `.old` no próximo boot; em modo `installer`, executa o NSIS `.exe` com `RUNASINVOKER` e encerra o launcher)
 - `updater_skip_version(version: Option<String>) -> GlobalSettings` (salva ou limpa `settings.updates.skippedVersion`)
 
 ## 6. Streaming, Concorrência e Garantias de Performance

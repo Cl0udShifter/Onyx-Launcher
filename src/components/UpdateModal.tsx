@@ -78,6 +78,7 @@ export function UpdateModal({
   }
 
   const release = updateCheck?.release ?? null;
+  const isInPlace = (downloaded?.updateMode ?? release?.updateMode ?? "inPlace") === "inPlace";
   const pct =
     progress && progress.total && progress.total > 0 && progress.current !== null
       ? Math.min(100, Math.max(4, Math.round((progress.current / progress.total) * 100)))
@@ -145,6 +146,11 @@ export function UpdateModal({
                   ) : null}
                 </div>
                 <div className="flex items-center gap-2">
+                  {release.updateMode === "inPlace" ? (
+                    <span className="font-mono-tech rounded-md border border-onyx-border bg-onyx-canvas px-2 py-0.5 text-[10px] font-medium text-onyx-secondary">
+                      IN-PLACE
+                    </span>
+                  ) : null}
                   {release.sha256 ? (
                     <span className="inline-flex items-center gap-1 rounded-md border border-onyx-accent/35 bg-onyx-accent/14 px-2 py-0.5 text-[10px] font-medium text-onyx-accent">
                       <ShieldCheck size={11} />
@@ -177,7 +183,7 @@ export function UpdateModal({
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-2 font-medium text-onyx-ink">
                       <Loader2 size={14} className="spin-fast text-onyx-accent" />
-                      {progress?.message ?? "Baixando instalador..."}
+                      {progress?.message ?? (isInPlace ? "Baixando atualizacao..." : "Baixando instalador...")}
                     </span>
                     <span className="font-mono-tech text-[11px] text-onyx-accent">
                       {pct}%
@@ -199,12 +205,18 @@ export function UpdateModal({
                   <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-onyx-accent" />
                   <div className="min-w-0 space-y-0.5">
                     <div className="font-semibold text-onyx-ink">
-                      Instalador pronto para aplicar
+                      {isInPlace
+                        ? "Atualizacao pronta para reiniciar"
+                        : "Instalador pronto para aplicar"}
                     </div>
                     <div className="text-onyx-secondary">
                       {downloaded.sha256Verified
-                        ? "Integridade verificada via SHA-256."
-                        : "Instalador baixado localmente."}
+                        ? isInPlace
+                          ? "Integridade verificada via SHA-256. O launcher sera reiniciado na nova versao sem reinstalar."
+                          : "Integridade verificada via SHA-256."
+                        : isInPlace
+                          ? "Executavel baixado localmente. Clique para reiniciar na nova versao."
+                          : "Instalador baixado localmente."}
                     </div>
                   </div>
                 </div>
@@ -272,7 +284,7 @@ export function UpdateModal({
                     ) : (
                       <RotateCw size={13} />
                     )}
-                    Instalar e Reiniciar
+                    {isInPlace ? "Reiniciar e Atualizar" : "Instalar e Reiniciar"}
                   </button>
                 ) : release ? (
                   <button

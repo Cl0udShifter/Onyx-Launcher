@@ -32,7 +32,8 @@ use onyx_core::storage::{
     UpdateSettings,
 };
 use onyx_core::updater::{
-    UpdaterService, parse_release_version, parse_sha256sums, should_auto_check,
+    UpdateMode, UpdaterService, apply_in_place_swap, cleanup_old_executable, parse_release_version,
+    parse_sha256sums, should_auto_check,
 };
 use onyx_core::{AuthErrorKind, CoreError, OnyxCore};
 use sha2::{Digest, Sha256, Sha512};
@@ -2286,6 +2287,110 @@ async fn switch_mod_version_reuses_cached_version_and_skips_redundant_project_fe
         .unwrap();
     assert_eq!(switched.primary.version.as_deref(), Some("2.0.0"));
     assert_eq!(switched.primary.name, "FastMod");
+}
+
+#[tokio::test]
+async fn updater_prefers_inplace_standalone_over_nsis_and_swaps_with_cleanup() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    let exe_bytes = b"standalone-onyx-launcher-v0.2.0";
+    let exe_sha = hex::encode(Sha256::digest(exe_bytes));
+    let nsis_bytes = b"nsis-installer-v0.2.0";
+    let nsis_sha = hex::encode(Sha256::digest(nsis_bytes));
+    let sums_txt = format!(
+        "{exe_sha}  Onyx-Launcher-x64.exe\n{nsis_sha}  Onyx.Launcher_0.2.0_x64-setup.exe\n"
+    );
+
+    Mock::given(method("GET"))
+        .and(path("/repos/Cl0udShifter/Onyx-Launcher/releases"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "tag_name": "v0.2.0",
+                "name": "Onyx Launcher v0.2.0",
+                "body": "In-place update test",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                    {
+                        "name": "Onyx.Launcher_0.2.0_x64-setup.exe",
+                        "browser_download_url": format!("{}/dl/setup.exe", server.uri()),
+                        "size": nsis_bytes.len()
+                    },
+                    {
+                        "name": "Onyx-Launcher-x64.exe",
+                        "browser_download_url": format!("{}/dl/Onyx-Launcher-x64.exe", server.uri()),
+                        "size": exe_bytes.len()
+                    },
+                    {
+                        "name": "SHA256SUMS.txt",
+                        "browser_download_url": format!("{}/dl/SHA256SUMS.txt", server.uri()),
+                        "size": sums_txt.len()
+                    }
+                ]
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/dl/SHA256SUMS.txt"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(sums_txt))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/dl/Onyx-Launcher-x64.exe"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(exe_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    let updater = UpdaterService::with_config(
+        core.paths.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+        "Cl0udShifter/Onyx-Launcher".to_string(),
+        "0.1.0".to_string(),
+    );
+    let cancel = CancellationToken::new();
+
+    let check = updater
+        .check_for_updates(false, None, &cancel)
+        .await
+        .unwrap();
+    let rel = check.release.expect("v0.2.0 release");
+    assert_eq!(rel.asset_name, "Onyx-Launcher-x64.exe");
+    assert_eq!(rel.update_mode, UpdateMode::InPlace);
+    assert_eq!(rel.sha256.as_deref(), Some(exe_sha.as_str()));
+
+    let downloaded = updater
+        .download_update(&rel, "upd-inplace-1", |_| {}, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(downloaded.update_mode, UpdateMode::InPlace);
+    assert!(downloaded.sha256_verified);
+
+    // Test atomic in-place swap + .old cleanup in a temp directory.
+    let swap_dir = TempDir::new().unwrap();
+    let current_exe = swap_dir.path().join("Onyx-Launcher.exe");
+    std::fs::write(&current_exe, b"old-binary-v0.1.0").unwrap();
+
+    apply_in_place_swap(&current_exe, &PathBuf::from(&downloaded.installer_path)).unwrap();
+    assert_eq!(std::fs::read(&current_exe).unwrap(), exe_bytes);
+    let backup_exe = swap_dir.path().join("Onyx-Launcher.exe.old");
+    assert_eq!(std::fs::read(&backup_exe).unwrap(), b"old-binary-v0.1.0");
+
+    cleanup_old_executable(&current_exe);
+    assert!(!backup_exe.exists());
+
+    // Missing source binary must fail cleanly without touching current_exe.
+    let missing = swap_dir.path().join("does-not-exist.exe");
+    assert!(matches!(
+        apply_in_place_swap(&current_exe, &missing),
+        Err(CoreError::NotFound { .. })
+    ));
+    assert_eq!(std::fs::read(&current_exe).unwrap(), exe_bytes);
 }
 
 

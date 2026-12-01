@@ -932,7 +932,10 @@ export function SettingsScreen({
                           ) : (
                             <RotateCw size={13} />
                           )}
-                          Instalar e Reiniciar
+                          {(downloadedUpdate.updateMode ?? updateCheck.release.updateMode) ===
+                          "inPlace"
+                            ? "Reiniciar e Atualizar"
+                            : "Instalar e Reiniciar"}
                         </button>
                       ) : (
                         <button

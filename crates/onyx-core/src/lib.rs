@@ -88,6 +88,9 @@ impl OnyxCore {
     }
 
     pub fn from_paths(paths: DataPaths) -> CoreResult<Self> {
+        if let Ok(exe) = std::env::current_exe() {
+            updater::cleanup_old_executable(&exe);
+        }
         let db = Database::open(&paths.database_file())?;
         let secrets = SecretStore::new(paths.secrets_file());
         let settings = GlobalSettings::load_or_default(&paths.settings_file())?;

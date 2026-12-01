@@ -1781,10 +1781,11 @@ export const api = {
         publishedAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
         htmlUrl: `https://github.com/Cl0udShifter/Onyx-Launcher/releases/tag/v${version}`,
         isPrerelease: usePre,
-        assetName: `Onyx-Launcher_${version}_x64-setup.exe`,
-        downloadUrl: `https://github.com/Cl0udShifter/Onyx-Launcher/releases/download/v${version}/Onyx-Launcher_${version}_x64-setup.exe`,
+        assetName: "Onyx-Launcher-x64.exe",
+        downloadUrl: `https://github.com/Cl0udShifter/Onyx-Launcher/releases/download/v${version}/Onyx-Launcher-x64.exe`,
         assetSize: 14_820_352,
         sha256: "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+        updateMode: "inPlace",
       },
     };
   },
@@ -1821,6 +1822,7 @@ export const api = {
       version: release.version,
       installerPath: `C:\\Users\\Onyx\\AppData\\Roaming\\OnyxLauncher\\updates\\${release.version}\\${release.assetName}`,
       sha256Verified: Boolean(release.sha256),
+      updateMode: release.updateMode ?? "inPlace",
     };
   },
 

@@ -141,11 +141,16 @@ try {
         throw "NSIS installer for version $targetVersion not found in $nsisDir"
     }
 
-    $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLower()
+    $standaloneAssetPath = Join-Path $nsisDir "Onyx-Launcher-x64.exe"
+    Copy-Item -Force $standaloneSrc $standaloneAssetPath
+
+    $exeHash = (Get-FileHash -Algorithm SHA256 $standaloneAssetPath).Hash.ToLower()
+    $installerHash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLower()
     $sumsPath = Join-Path $nsisDir "SHA256SUMS.txt"
-    $ghAssetName = $installer.Name -replace ' ', '.'
-    "$hash  $ghAssetName" | Set-Content -NoNewline -Encoding ASCII $sumsPath
-    Write-Host "==> Generated SHA256SUMS.txt ($hash)" -ForegroundColor Green
+    $ghInstallerName = $installer.Name -replace ' ', '.'
+    $sumsContent = "$exeHash  Onyx-Launcher-x64.exe`n$installerHash  $ghInstallerName`n"
+    Write-Utf8NoBom -Path $sumsPath -Content $sumsContent
+    Write-Host "==> Generated SHA256SUMS.txt (standalone + NSIS)" -ForegroundColor Green
 
     $dirtyVersionFiles = git status --porcelain Cargo.toml package.json src-tauri/tauri.conf.json src/lib/bindings.ts
     if ($bumped -or -not [string]::IsNullOrWhiteSpace($dirtyVersionFiles)) {
@@ -165,6 +170,7 @@ try {
     $tag = "v$targetVersion"
     $ghArgs = @(
         "release", "create", $tag,
+        $standaloneAssetPath,
         $installer.FullName,
         $sumsPath,
         "--title", "Onyx Launcher $tag"

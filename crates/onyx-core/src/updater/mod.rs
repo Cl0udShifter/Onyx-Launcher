@@ -15,6 +15,14 @@ use crate::storage::{DataPaths, UpdateSettings};
 pub const DEFAULT_GITHUB_API_URL: &str = "https://api.github.com";
 pub const DEFAULT_GITHUB_REPO: &str = "Cl0udShifter/Onyx-Launcher";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateMode {
+    #[default]
+    InPlace,
+    Installer,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateReleaseInfo {
@@ -30,6 +38,8 @@ pub struct UpdateReleaseInfo {
     #[specta(type = f64)]
     pub asset_size: u64,
     pub sha256: Option<String>,
+    #[serde(default)]
+    pub update_mode: UpdateMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -48,6 +58,8 @@ pub struct DownloadedUpdate {
     pub version: String,
     pub installer_path: String,
     pub sha256_verified: bool,
+    #[serde(default)]
+    pub update_mode: UpdateMode,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -181,8 +193,11 @@ impl UpdaterService {
 
         let raw = std::fs::read(&cache_file)?;
         let releases: Vec<GitHubRelease> = serde_json::from_slice(&raw)?;
+        let can_in_place = std::env::current_exe()
+            .map(|p| is_exe_dir_writable(&p))
+            .unwrap_or(false);
 
-        let mut best: Option<(Version, GitHubRelease, GitHubAsset)> = None;
+        let mut best: Option<(Version, GitHubRelease, GitHubAsset, UpdateMode)> = None;
         for rel in releases {
             if rel.draft {
                 continue;
@@ -196,18 +211,19 @@ impl UpdaterService {
             if ver <= current {
                 continue;
             }
-            let Some(asset) = select_windows_installer_asset(&rel.assets).cloned() else {
+            let Some((asset, mode)) = select_windows_update_asset(&rel.assets, can_in_place) else {
                 continue;
             };
+            let asset = asset.clone();
 
-            let is_newer = best.as_ref().map(|(v, _, _)| ver > *v).unwrap_or(true);
+            let is_newer = best.as_ref().map(|(v, _, _, _)| ver > *v).unwrap_or(true);
             if is_newer {
-                best = Some((ver, rel, asset));
+                best = Some((ver, rel, asset, mode));
             }
         }
 
         let checked_at_utc = Utc::now().to_rfc3339();
-        let Some((ver, rel, asset)) = best else {
+        let Some((ver, rel, asset, update_mode)) = best else {
             return Ok(UpdateCheckResult {
                 current_version: self.current_version.clone(),
                 update_available: false,
@@ -239,6 +255,7 @@ impl UpdaterService {
                 download_url: asset.browser_download_url,
                 asset_size: asset.size,
                 sha256,
+                update_mode,
             }),
             checked_at_utc,
         })
@@ -319,10 +336,15 @@ impl UpdaterService {
             version: release.version.clone(),
             installer_path: dest.to_string_lossy().to_string(),
             sha256_verified: expected.is_some(),
+            update_mode: release.update_mode,
         })
     }
 
-    /// Launches the downloaded NSIS `.exe` installer with `RUNASINVOKER`.
+    /// Applies a downloaded update:
+    /// - For standalone executables (`UpdateMode::InPlace`), atomically swaps the running `.exe`
+    ///   (renaming current -> `.old`, copying new `.exe` with rollback on error) and spawns the new process.
+    /// - For NSIS installers (`*-setup.exe`, `UpdateMode::Installer`), launches the installer with `RUNASINVOKER`.
+    ///
     /// Fails with `CoreError::Conflict` if any Minecraft instance is currently running.
     pub fn launch_installer(&self, installer_path: &str) -> CoreResult<()> {
         if self.instances.has_running_instance() {
@@ -332,23 +354,46 @@ impl UpdaterService {
             });
         }
 
-        let canonical_installer = validate_installer_path(&self.paths.updates_dir(), installer_path)?;
+        let canonical_update = validate_installer_path(&self.paths.updates_dir(), installer_path)?;
+        let is_nsis_installer = canonical_update
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_ascii_lowercase().ends_with("-setup.exe"))
+            .unwrap_or(false);
+
+        if !is_nsis_installer {
+            let current_exe = std::env::current_exe().map_err(|err| {
+                CoreError::storage(format!("unable to resolve current executable path: {err}"))
+            })?;
+            apply_in_place_swap(&current_exe, &canonical_update)?;
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            std::process::Command::new(&current_exe)
+                .args(&args)
+                .spawn()
+                .map_err(|err| {
+                    CoreError::storage(format!(
+                        "updated executable was placed at {}, but failed to relaunch: {err}",
+                        current_exe.display()
+                    ))
+                })?;
+            return Ok(());
+        }
 
         #[cfg(windows)]
         {
-            std::process::Command::new(&canonical_installer)
+            std::process::Command::new(&canonical_update)
                 .env("__COMPAT_LAYER", "RUNASINVOKER")
                 .spawn()
                 .map_err(|err| {
                     CoreError::storage(format!(
                         "failed to launch update installer {}: {err}",
-                        canonical_installer.display()
+                        canonical_update.display()
                     ))
                 })?;
         }
         #[cfg(not(windows))]
         {
-            let _ = canonical_installer;
+            let _ = canonical_update;
         }
 
         Ok(())
@@ -373,31 +418,111 @@ impl UpdaterService {
     }
 }
 
-fn select_windows_installer_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
+/// Renames `current_exe` -> `<current_exe>.old`, copies `new_exe` into `current_exe`,
+/// and rolls back to the original executable if the copy fails.
+pub fn apply_in_place_swap(current_exe: &Path, new_exe: &Path) -> CoreResult<()> {
+    if !new_exe.is_file() {
+        return Err(CoreError::not_found(
+            "update_binary",
+            new_exe.to_string_lossy().to_string(),
+        ));
+    }
+    let backup_exe = backup_path_for(current_exe);
+    if backup_exe.exists() {
+        let _ = std::fs::remove_file(&backup_exe);
+    }
+
+    std::fs::rename(current_exe, &backup_exe).map_err(|err| {
+        CoreError::storage(format!(
+            "failed to stage current executable for in-place update: {err}"
+        ))
+    })?;
+
+    if let Err(copy_err) = std::fs::copy(new_exe, current_exe) {
+        let _ = std::fs::remove_file(current_exe);
+        let _ = std::fs::rename(&backup_exe, current_exe);
+        return Err(CoreError::storage(format!(
+            "failed to copy updated executable (rolled back): {copy_err}"
+        )));
+    }
+
+    Ok(())
+}
+
+/// Removes leftover `<current_exe>.old` created during an in-place self-update.
+pub fn cleanup_old_executable(current_exe: &Path) {
+    let backup_exe = backup_path_for(current_exe);
+    if backup_exe.is_file() {
+        let _ = std::fs::remove_file(&backup_exe);
+    }
+}
+
+fn backup_path_for(exe_path: &Path) -> PathBuf {
+    let mut os = exe_path.as_os_str().to_os_string();
+    os.push(".old");
+    PathBuf::from(os)
+}
+
+fn is_exe_dir_writable(exe_path: &Path) -> bool {
+    let Some(dir) = exe_path.parent() else {
+        return false;
+    };
+    let probe = dir.join(format!(".onyx-update-probe-{}.onyx.tmp", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn select_windows_update_asset(
+    assets: &[GitHubAsset],
+    can_in_place: bool,
+) -> Option<(&GitHubAsset, UpdateMode)> {
     let arch_tag = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {
         "x64"
     };
 
-    // 1. Exact architecture NSIS setup.exe (e.g. Onyx Launcher_0.2.0_x64-setup.exe)
+    if can_in_place {
+        // 1. Standalone binary matching architecture (e.g. Onyx-Launcher-x64.exe)
+        if let Some(a) = assets.iter().find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower.ends_with(".exe") && !lower.ends_with("-setup.exe") && lower.contains(arch_tag)
+        }) {
+            return Some((a, UpdateMode::InPlace));
+        }
+        // 2. Any standalone .exe binary (excluding NSIS -setup.exe)
+        if let Some(a) = assets.iter().find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower.ends_with(".exe") && !lower.ends_with("-setup.exe")
+        }) {
+            return Some((a, UpdateMode::InPlace));
+        }
+    }
+
+    // 3. Fallback: exact architecture NSIS setup.exe
     if let Some(a) = assets.iter().find(|a| {
         let lower = a.name.to_ascii_lowercase();
         lower.ends_with("-setup.exe") && lower.contains(arch_tag)
     }) {
-        return Some(a);
+        return Some((a, UpdateMode::Installer));
     }
-    // 2. Any NSIS setup.exe
+    // 4. Fallback: any NSIS setup.exe
     if let Some(a) = assets
         .iter()
         .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
     {
-        return Some(a);
+        return Some((a, UpdateMode::Installer));
     }
-    // 3. Fallback to any .exe asset
-    assets
-        .iter()
-        .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+    None
 }
 
 fn sanitize_asset_name(name: &str) -> CoreResult<String> {

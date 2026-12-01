@@ -79,7 +79,7 @@ export const commands = {
 	contentImportLocalPack: (instanceId: string, kind: ContentKind, sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<LocalPackItem_Serialize>("content_import_local_pack", { instanceId, kind, sourcePath }, options),
 	contentOpenFolder: (instanceId: string, kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_open_folder", { instanceId, kind }, options),
 	updaterCheck: (includePrerelease: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("updater_check", { includePrerelease }, options),
-	updaterDownload: (release: UpdateReleaseInfo_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DownloadedUpdate>("updater_download", { release, taskId, onProgress }, options),
+	updaterDownload: (release: UpdateReleaseInfo_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DownloadedUpdate_Serialize>("updater_download", { release, taskId, onProgress }, options),
 	updaterInstall: (installerPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("updater_install", { installerPath }, options),
 	updaterSkipVersion: (version: string | null, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("updater_skip_version", { version }, options),
 };
@@ -271,10 +271,20 @@ export type DeviceCodeChallenge = {
 	intervalSecs: number | null,
 };
 
-export type DownloadedUpdate = {
+export type DownloadedUpdate = DownloadedUpdate_Serialize | DownloadedUpdate_Deserialize;
+
+export type DownloadedUpdate_Deserialize = {
 	version: string,
 	installerPath: string,
 	sha256Verified: boolean,
+	updateMode?: UpdateMode,
+};
+
+export type DownloadedUpdate_Serialize = {
+	version: string,
+	installerPath: string,
+	sha256Verified: boolean,
+	updateMode: UpdateMode,
 };
 
 export type GlobalSettings = GlobalSettings_Serialize | GlobalSettings_Deserialize;
@@ -1048,6 +1058,8 @@ export type UpdateInstanceInput_Serialize = {
 	overrides: InstanceOverrides_Serialize | null,
 };
 
+export type UpdateMode = "inPlace" | "installer";
+
 export type UpdateReleaseInfo = UpdateReleaseInfo_Serialize | UpdateReleaseInfo_Deserialize;
 
 export type UpdateReleaseInfo_Deserialize = {
@@ -1062,6 +1074,7 @@ export type UpdateReleaseInfo_Deserialize = {
 	downloadUrl: string,
 	assetSize: number | null,
 	sha256?: string | null,
+	updateMode?: UpdateMode,
 };
 
 export type UpdateReleaseInfo_Serialize = {
@@ -1076,6 +1089,7 @@ export type UpdateReleaseInfo_Serialize = {
 	downloadUrl: string,
 	assetSize: number | null,
 	sha256: string | null,
+	updateMode: UpdateMode,
 };
 
 export type UpdateSettings = UpdateSettings_Serialize | UpdateSettings_Deserialize;
