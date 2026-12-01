@@ -306,6 +306,8 @@ pub struct ModUpdateApplyInput {
 
 type ProjectCache = Arc<Mutex<HashMap<String, (Instant, ModProjectDetail)>>>;
 type CategoryCache = Arc<Mutex<HashMap<ContentKind, (Instant, Vec<ModCategory>)>>>;
+type VersionCache = Arc<Mutex<HashMap<String, (Instant, ApiModVersion)>>>;
+type IconCache = Arc<Mutex<HashMap<String, Option<String>>>>;
 
 #[derive(Clone)]
 pub struct ContentService {
@@ -316,6 +318,8 @@ pub struct ContentService {
     modrinth_base_url: String,
     project_cache: ProjectCache,
     category_cache: CategoryCache,
+    version_cache: VersionCache,
+    icon_cache: IconCache,
 }
 
 impl ContentService {
@@ -349,6 +353,8 @@ impl ContentService {
             modrinth_base_url: modrinth_base_url.trim_end_matches('/').to_string(),
             project_cache: Arc::new(Mutex::new(HashMap::new())),
             category_cache: Arc::new(Mutex::new(HashMap::new())),
+            version_cache: Arc::new(Mutex::new(HashMap::new())),
+            icon_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -1098,12 +1104,6 @@ impl ContentService {
         let file = pick_primary_file(&ver.files)
             .ok_or_else(|| CoreError::not_found("modrinth_version_file", &ver.id))?;
 
-        let proj_title = self
-            .get_project(&ver.project_id, cancel)
-            .await
-            .map(|p| p.title)
-            .unwrap_or_else(|_| ver.name.clone());
-
         let safe_filename = sanitize_filename(&file.filename)?;
 
         // Determine if we are replacing an existing entry (by explicit content_id or matching project_id)
@@ -1147,9 +1147,28 @@ impl ContentService {
             });
 
         // Download and verify SHA-512 BEFORE removing any previous file.
+        // If we already know the mod's display name (e.g. version switch), skip redundant GET /project/{id};
+        // otherwise fetch project title concurrently with the JAR download.
         let clean_url = file.url.replace(' ', "%20");
-        self.net
-            .download_cached(
+        let existing_title = matched_primary
+            .map(|r| r.name.clone())
+            .filter(|n| !n.trim().is_empty());
+
+        let proj_title = if let Some(known_title) = existing_title {
+            self.net
+                .download_cached(
+                    &clean_url,
+                    &final_dest,
+                    expected.as_ref(),
+                    false,
+                    false,
+                    cancel,
+                    None,
+                )
+                .await?;
+            known_title
+        } else {
+            let dl_fut = self.net.download_cached(
                 &clean_url,
                 &final_dest,
                 expected.as_ref(),
@@ -1157,8 +1176,14 @@ impl ContentService {
                 false,
                 cancel,
                 None,
-            )
-            .await?;
+            );
+            let title_fut = self.get_project(&ver.project_id, cancel);
+            let (dl_res, title_res) = tokio::join!(dl_fut, title_fut);
+            dl_res?;
+            title_res
+                .map(|p| p.title)
+                .unwrap_or_else(|_| ver.name.clone())
+        };
 
         let sha512 = file.hashes.get("sha512").cloned().unwrap_or_else(|| {
             compute_file_hash(&final_dest, HashAlgorithm::Sha512).unwrap_or_default()
@@ -1202,7 +1227,7 @@ impl ContentService {
         };
         self.db.upsert_content(&record)?;
         let icon_base64 = if kind == ContentKind::Mod {
-            extract_mod_jar_icon_base64(&final_dest)
+            self.get_cached_jar_icon(&final_dest, &record.sha512)
         } else {
             None
         };
@@ -1277,7 +1302,54 @@ impl ContentService {
             }
         }
 
-        self.net.get_json(url.as_str(), cancel).await
+        let versions: Vec<ApiModVersion> = self.net.get_json(url.as_str(), cancel).await?;
+        self.cache_versions(&versions);
+        Ok(versions)
+    }
+
+    fn cache_versions(&self, versions: &[ApiModVersion]) {
+        if let Ok(mut guard) = self.version_cache.lock() {
+            let now = Instant::now();
+            for v in versions {
+                guard.insert(v.id.clone(), (now, v.clone()));
+            }
+        }
+    }
+
+    async fn fetch_api_version_cached(
+        &self,
+        version_id: &str,
+        cancel: &CancellationToken,
+    ) -> CoreResult<ApiModVersion> {
+        if let Ok(guard) = self.version_cache.lock()
+            && let Some((ts, cached)) = guard.get(version_id)
+            && ts.elapsed() < PROJECT_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+        let ver_url = format!("{}/version/{version_id}", self.modrinth_base_url);
+        let ver: ApiModVersion = self.net.get_json(&ver_url, cancel).await?;
+        self.cache_versions(std::slice::from_ref(&ver));
+        Ok(ver)
+    }
+
+    fn get_cached_jar_icon(&self, jar_path: &std::path::Path, sha512: &str) -> Option<String> {
+        let key = if !sha512.is_empty() {
+            sha512.to_ascii_lowercase()
+        } else {
+            let len = std::fs::metadata(jar_path).map(|m| m.len()).unwrap_or(0);
+            format!("{}:{len}", jar_path.to_string_lossy())
+        };
+        if let Ok(guard) = self.icon_cache.lock()
+            && let Some(cached) = guard.get(&key)
+        {
+            return cached.clone();
+        }
+        let extracted = extract_mod_jar_icon_base64(jar_path);
+        if let Ok(mut guard) = self.icon_cache.lock() {
+            guard.insert(key, extracted.clone());
+        }
+        extracted
     }
 
     /// Queries Modrinth `POST /v2/version_files` in batch using SHA-512 hashes.
@@ -1404,12 +1476,16 @@ impl ContentService {
     {
         let instance = self.instances.get(instance_id)?;
         self.ensure_instance_not_running(instance_id, "switch mod version")?;
-        self.sync_local_mods(instance_id)?;
 
-        let mut rec = self
-            .db
-            .get_content(instance_id, content_id)?
-            .ok_or_else(|| CoreError::not_found("installed_mod", content_id))?;
+        let mut rec = match self.db.get_content(instance_id, content_id)? {
+            Some(r) => r,
+            None => {
+                self.sync_local_mods(instance_id)?;
+                self.db
+                    .get_content(instance_id, content_id)?
+                    .ok_or_else(|| CoreError::not_found("installed_mod", content_id))?
+            }
+        };
 
         on_progress(TaskProgressEvent {
             task_id: task_id.to_string(),
@@ -1437,8 +1513,9 @@ impl ContentService {
             }
         }
 
-        let ver_url = format!("{}/version/{target_version_id}", self.modrinth_base_url);
-        let target_ver: ApiModVersion = self.net.get_json(&ver_url, cancel).await?;
+        let target_ver = self
+            .fetch_api_version_cached(target_version_id, cancel)
+            .await?;
 
         if let Some(ref existing_pid) = rec.project_id
             && existing_pid != &target_ver.project_id
@@ -1744,7 +1821,7 @@ impl ContentService {
                 } else {
                     disabled_path_for(&mods_dir.join(&rec.filename))
                 };
-                let icon = extract_mod_jar_icon_base64(&jar_path);
+                let icon = self.get_cached_jar_icon(&jar_path, &rec.sha512);
                 record_to_installed_mod(rec, icon)
             })
             .collect())

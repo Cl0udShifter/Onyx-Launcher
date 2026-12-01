@@ -2156,6 +2156,138 @@ async fn content_queue_switches_mod_version_nonblocking_in_background() {
     assert!(!mods[0].enabled);
 }
 
+#[tokio::test]
+async fn switch_mod_version_reuses_cached_version_and_skips_redundant_project_fetch() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "FastSwitch".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+    );
+
+    let v1_bytes = b"fast-mod-v1";
+    let v1_sha = hex::encode(Sha512::digest(v1_bytes));
+    let v2_bytes = b"fast-mod-v2";
+    let v2_sha = hex::encode(Sha512::digest(v2_bytes));
+
+    // Initial install fetches project title ONCE; switching version must NOT call /project/proj_fast again.
+    Mock::given(method("GET"))
+        .and(path("/project/proj_fast"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "proj_fast",
+            "slug": "fastmod",
+            "title": "FastMod",
+            "description": "Desc",
+            "body": "Body"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/version/ver_fast_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_fast_1",
+            "project_id": "proj_fast",
+            "name": "FastMod 1.0",
+            "version_number": "1.0.0",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/fast-1.0.0.jar", server.uri()),
+                "filename": "fast-1.0.0.jar",
+                "primary": true,
+                "size": v1_bytes.len(),
+                "hashes": { "sha512": v1_sha }
+            }],
+            "dependencies": []
+        })))
+        .mount(&server)
+        .await;
+
+    // list_installed_mod_versions populates version_cache, so /version/ver_fast_2 must NEVER be hit.
+    Mock::given(method("GET"))
+        .and(path("/version/ver_fast_2"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/project/proj_fast/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "ver_fast_2",
+                "project_id": "proj_fast",
+                "name": "FastMod 2.0",
+                "version_number": "2.0.0",
+                "version_type": "release",
+                "date_published": "2025-02-01T00:00:00Z",
+                "changelog": "Faster",
+                "files": [{
+                    "url": format!("{}/cdn/fast-2.0.0.jar", server.uri()),
+                    "filename": "fast-2.0.0.jar",
+                    "primary": true,
+                    "size": v2_bytes.len(),
+                    "hashes": { "sha512": v2_sha }
+                }],
+                "dependencies": []
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/fast-1.0.0.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(v1_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/fast-2.0.0.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(v2_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+    let v1 = content
+        .install_mod(&inst.id, "ver_fast_1", "t-f1", |_| {}, &cancel)
+        .await
+        .unwrap();
+
+    // Open modal -> populates version_cache
+    let list_res = content
+        .list_installed_mod_versions(&inst.id, &v1.id, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(list_res.versions.len(), 1);
+
+    // Switch version -> hits version_cache (0 calls to /version/ver_fast_2) and reuses known name (0 calls to /project/proj_fast)
+    let switched = content
+        .switch_mod_version(&inst.id, &v1.id, "ver_fast_2", "t-f2", |_| {}, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(switched.primary.version.as_deref(), Some("2.0.0"));
+    assert_eq!(switched.primary.name, "FastMod");
+}
+
 
 #[tokio::test]
 async fn instance_overview_and_version_loader_update_with_running_guard() {
