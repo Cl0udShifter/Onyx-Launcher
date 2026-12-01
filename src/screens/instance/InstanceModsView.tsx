@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
   ArrowRightLeft,
+  ArrowUp,
   ArrowUpCircle,
   CheckSquare,
   Download,
@@ -30,6 +32,44 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
 import { ModUpdatesModal } from "../../components/ModUpdatesModal";
 import { ModVersionSwitchModal } from "../../components/ModVersionSwitchModal";
+
+type ModSortKey = "name" | "installedAt" | "status";
+type SortDir = "asc" | "desc";
+
+interface ModSortState {
+  key: ModSortKey;
+  dir: SortDir;
+}
+
+const MOD_SORT_STORAGE_KEY = "onyx.mods.sort";
+
+const DEFAULT_SORT_DIR: Record<ModSortKey, SortDir> = {
+  name: "asc",
+  installedAt: "desc",
+  status: "desc",
+};
+
+function loadModSortState(): ModSortState {
+  try {
+    const raw = window.localStorage.getItem(MOD_SORT_STORAGE_KEY);
+    if (!raw) return { key: "name", dir: "asc" };
+    const parsed = JSON.parse(raw) as Partial<ModSortState>;
+    const validKey =
+      parsed.key === "name" || parsed.key === "installedAt" || parsed.key === "status";
+    const validDir = parsed.dir === "asc" || parsed.dir === "desc";
+    if (validKey && validDir) {
+      return { key: parsed.key as ModSortKey, dir: parsed.dir as SortDir };
+    }
+  } catch {
+    // Ignore malformed storage values
+  }
+  return { key: "name", dir: "asc" };
+}
+
+function parseUtcMs(value: string): number {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
 
 interface InstanceModsViewProps {
   instance: InstanceSummary_Serialize;
@@ -140,16 +180,49 @@ export function InstanceModsView({
     prevInstalledCountRef.current = installedQueueCount;
   }, [installedQueueCount, loadMods]);
 
+  const [sortState, setSortState] = useState<ModSortState>(loadModSortState);
+
+  const handleSortClick = useCallback((key: ModSortKey) => {
+    setSortState((prev) => {
+      const next: ModSortState =
+        prev.key === key
+          ? { key, dir: prev.dir === "asc" ? "desc" : "asc" }
+          : { key, dir: DEFAULT_SORT_DIR[key] };
+      try {
+        window.localStorage.setItem(MOD_SORT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+      return next;
+    });
+  }, []);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return mods;
-    return mods.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        m.fileName.toLowerCase().includes(q) ||
-        (m.version?.toLowerCase().includes(q) ?? false),
-    );
-  }, [mods, search]);
+    const list = !q
+      ? [...mods]
+      : mods.filter(
+          (m) =>
+            m.name.toLowerCase().includes(q) ||
+            m.fileName.toLowerCase().includes(q) ||
+            (m.version?.toLowerCase().includes(q) ?? false),
+        );
+
+    const factor = sortState.dir === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      const byName = () => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      if (sortState.key === "name") {
+        return byName() * factor;
+      }
+      if (sortState.key === "installedAt") {
+        const diff = parseUtcMs(a.installedAtUtc) - parseUtcMs(b.installedAtUtc);
+        return diff !== 0 ? diff * factor : byName();
+      }
+      const statusDiff = Number(a.enabled) - Number(b.enabled);
+      return statusDiff !== 0 ? statusDiff * factor : byName();
+    });
+    return list;
+  }, [mods, search, sortState]);
 
   // Keyboard shortcuts for desktop multi-selection (Ctrl+A / Escape)
   useEffect(() => {
@@ -577,6 +650,95 @@ export function InstanceModsView({
           </div>
         ) : (
           <div className="space-y-2 select-none">
+            <div
+              role="group"
+              aria-label="Ordenar mods"
+              className="flex items-center justify-between border-b border-onyx-border/50 px-4 pb-2 text-[11px] font-medium"
+            >
+              <div className="flex items-center gap-5">
+                <button
+                  type="button"
+                  onClick={() => handleSortClick("name")}
+                  aria-pressed={sortState.key === "name"}
+                  className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                    sortState.key === "name"
+                      ? "text-onyx-accent"
+                      : "text-onyx-muted hover:text-onyx-secondary"
+                  }`}
+                  title={
+                    sortState.key === "name"
+                      ? sortState.dir === "asc"
+                        ? "Ordenado A-Z (clique para Z-A)"
+                        : "Ordenado Z-A (clique para A-Z)"
+                      : "Ordenar por nome"
+                  }
+                >
+                  <span>Nome</span>
+                  {sortState.key === "name" ? (
+                    sortState.dir === "asc" ? (
+                      <ArrowUp size={11} aria-hidden="true" />
+                    ) : (
+                      <ArrowDown size={11} aria-hidden="true" />
+                    )
+                  ) : null}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSortClick("installedAt")}
+                  aria-pressed={sortState.key === "installedAt"}
+                  className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                    sortState.key === "installedAt"
+                      ? "text-onyx-accent"
+                      : "text-onyx-muted hover:text-onyx-secondary"
+                  }`}
+                  title={
+                    sortState.key === "installedAt"
+                      ? sortState.dir === "desc"
+                        ? "Mais recentes primeiro (clique para mais antigos)"
+                        : "Mais antigos primeiro (clique para mais recentes)"
+                      : "Ordenar por ultimo instalado"
+                  }
+                >
+                  <span>Ultimo instalado</span>
+                  {sortState.key === "installedAt" ? (
+                    sortState.dir === "asc" ? (
+                      <ArrowUp size={11} aria-hidden="true" />
+                    ) : (
+                      <ArrowDown size={11} aria-hidden="true" />
+                    )
+                  ) : null}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSortClick("status")}
+                aria-pressed={sortState.key === "status"}
+                className={`mr-10 inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                  sortState.key === "status"
+                    ? "text-onyx-accent"
+                    : "text-onyx-muted hover:text-onyx-secondary"
+                }`}
+                title={
+                  sortState.key === "status"
+                    ? sortState.dir === "desc"
+                      ? "Ativos primeiro (clique para desativados primeiro)"
+                      : "Desativados primeiro (clique para ativos primeiro)"
+                    : "Ordenar por ativados/desativados"
+                }
+              >
+                <span>Status</span>
+                {sortState.key === "status" ? (
+                  sortState.dir === "asc" ? (
+                    <ArrowUp size={11} aria-hidden="true" />
+                  ) : (
+                    <ArrowDown size={11} aria-hidden="true" />
+                  )
+                ) : null}
+              </button>
+            </div>
+
             {filtered.map((mod, idx) => {
               const isSelected = selectedIds.has(mod.id);
               const iconSrc = !failedIcons.has(mod.id) ? toImageDataUri(mod.iconBase64) : null;
