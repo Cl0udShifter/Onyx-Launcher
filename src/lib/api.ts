@@ -1,5 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   commands,
   type Account_Serialize,
@@ -37,6 +38,15 @@ import {
   type ModUpdateApplyInput,
   type ModUpdateCheckResponse_Serialize,
   type ModVersionSummary_Serialize,
+  type ModpackSearchQuery_Deserialize,
+  type MrpackExportInput_Deserialize,
+  type MrpackExportResult,
+  type MrpackImportInput_Deserialize,
+  type MrpackImportResult_Serialize,
+  type MrpackInspectResult_Serialize,
+  type MrpackUpdateCheckResult_Serialize,
+  type MrpackUpdateInput_Deserialize,
+  type MrpackUpdateResult_Serialize,
   type ReleaseChannel,
   type SavedServer_Serialize,
   type SavedServerInput,
@@ -319,7 +329,14 @@ let mockInstances: (InstanceManifest_Serialize & { runState: InstanceRunState })
     createdAtUtc: new Date(Date.now() - 86400 * 1000 * 24).toISOString(),
     lastLaunchedAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
     totalPlaytimeSecs: 320640,
-    managedPack: null,
+    managedPack: {
+      provider: "modrinth",
+      projectId: "fabulously-optimized",
+      versionId: "mp-fo-6.1.0",
+      name: "Create: Astral Forge",
+      versionNumber: "2.4.0",
+      summary: "Automacao com Create + NeoForge e otimizacoes de performance.",
+    },
     runState: "idle",
   },
   {
@@ -2191,6 +2208,395 @@ export const api = {
       return;
     }
     await delay(80);
+  },
+
+  async pickMrpackFile(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Selecionar Modpack (.mrpack)",
+        filters: [{ name: "Modrinth Modpack", extensions: ["mrpack"] }],
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    return "C:\\Downloads\\Fabulously-Optimized-6.2.1.mrpack";
+  },
+
+  async pickSaveMrpackPath(defaultName: string): Promise<string | null> {
+    const safeName = defaultName.replace(/[<>:"/\\|?*]+/g, "-").trim() || "modpack";
+    const suggested = safeName.endsWith(".mrpack") ? safeName : `${safeName}.mrpack`;
+    if (isTauriRuntime()) {
+      const selected = await saveDialog({
+        title: "Exportar Modpack (.mrpack)",
+        defaultPath: suggested,
+        filters: [{ name: "Modrinth Modpack", extensions: ["mrpack"] }],
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    return `C:\\Exports\\${suggested}`;
+  },
+
+  async mrpackInspectFile(mrpackPath: string): Promise<MrpackInspectResult_Serialize> {
+    if (isTauriRuntime()) return commands.mrpackInspectFile(mrpackPath);
+    await delay(140);
+    const fileName = mrpackPath.split(/[\\/]/).pop() ?? "Modpack.mrpack";
+    const baseName = fileName.replace(/\.mrpack$/i, "");
+    return {
+      name: baseName || "Fabulously Optimized",
+      versionId: "6.2.1",
+      summary: "Pack focado em FPS alto, shaders e compatibilidade fiel ao vanilla.",
+      minecraftVersion: "1.21.4",
+      loader: "fabric",
+      loaderVersion: "0.16.10",
+      requiredFilesCount: 42,
+      optionalFiles: [
+        { path: "mods/zoomify-2.14.2.jar", fileSize: 412_800 },
+        { path: "mods/appleskin-fabric-3.0.6.jar", fileSize: 84_200 },
+        { path: "resourcepacks/Fast-Better-Grass.zip", fileSize: 1_240_000 },
+      ],
+      unsupportedFilesCount: 2,
+      overridesCount: 18,
+      totalDownloadBytes: 68_420_000,
+    };
+  },
+
+  async mrpackSearchModpacks(query: ModpackSearchQuery_Deserialize): Promise<ModSearchResponse_Serialize> {
+    if (isTauriRuntime()) return commands.mrpackSearchModpacks(query);
+    await delay(160);
+    const catalog: ModSearchResponse_Serialize["hits"] = [
+      {
+        projectId: "1KVo5zza",
+        slug: "fabulously-optimized",
+        title: "Fabulously Optimized",
+        description: "Improve your graphics and FPS with a simple, faithful Fabric modpack.",
+        iconUrl: null,
+        author: "robotkoer",
+        downloads: 14_820_000,
+        categories: ["optimization", "lightweight"],
+      },
+      {
+        projectId: "simply-optimized",
+        slug: "sop",
+        title: "Simply Optimized",
+        description: "A performance-focused modpack that maximizes FPS without altering gameplay.",
+        iconUrl: null,
+        author: "HyperSoop",
+        downloads: 6_340_000,
+        categories: ["optimization", "challenging"],
+      },
+      {
+        projectId: "additive",
+        slug: "additive",
+        title: "Additive",
+        description: "Open-source performance and vanilla-plus pack built for Fabric & Quilt.",
+        iconUrl: null,
+        author: "Devin",
+        downloads: 2_910_000,
+        categories: ["optimization", "adventure"],
+      },
+      {
+        projectId: "prominence-2",
+        slug: "prominence-2-rpg",
+        title: "Prominence II [RPG]",
+        description: "Skill trees, boss dungeons, quests and custom lore with shaders ready.",
+        iconUrl: null,
+        author: "LunaPixelStudios",
+        downloads: 5_120_000,
+        categories: ["adventure", "magic", "quests"],
+      },
+    ];
+    const q = query.query.trim().toLowerCase();
+    const filtered = q
+      ? catalog.filter(
+          (item) =>
+            item.title.toLowerCase().includes(q) ||
+            item.description.toLowerCase().includes(q) ||
+            item.author.toLowerCase().includes(q),
+        )
+      : catalog;
+    const sliced = filtered.slice(query.offset, query.offset + query.limit);
+    return {
+      hits: sliced,
+      totalHits: filtered.length,
+      offset: query.offset,
+      limit: query.limit,
+    };
+  },
+
+  async mrpackListModpackVersions(
+    projectId: string,
+    minecraftVersion: string | null,
+    loader: LoaderKind | null,
+  ): Promise<ModVersionSummary_Serialize[]> {
+    if (isTauriRuntime()) {
+      return commands.mrpackListModpackVersions(projectId, minecraftVersion, loader);
+    }
+    await delay(120);
+    return [
+      {
+        versionId: `${projectId}-v6.2.1`,
+        projectId,
+        versionNumber: "6.2.1",
+        name: "6.2.1 (MC 1.21.4 Fabric)",
+        releaseType: "release",
+        datePublishedUtc: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+        fileName: `${projectId}-6.2.1.mrpack`,
+        fileSize: 284_000,
+        sha512: "a".repeat(128),
+        changelog: "### Novidades\n- Atualizado Sodium para 0.6.5\n- Corrigido conflito de shaders com Iris",
+        dependencies: [],
+      },
+      {
+        versionId: `${projectId}-v6.1.0`,
+        projectId,
+        versionNumber: "6.1.0",
+        name: "6.1.0 (MC 1.21.1 Fabric)",
+        releaseType: "release",
+        datePublishedUtc: new Date(Date.now() - 86400 * 1000 * 18).toISOString(),
+        fileName: `${projectId}-6.1.0.mrpack`,
+        fileSize: 270_000,
+        sha512: "b".repeat(128),
+        changelog: "Atualizacao de manutencao para 1.21.1.",
+        dependencies: [],
+      },
+    ];
+  },
+
+  async mrpackImportFile(
+    mrpackPath: string,
+    input: MrpackImportInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<MrpackImportResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.mrpackImportFile(mrpackPath, input, taskId, ch);
+    }
+    const inspected = await api.mrpackInspectFile(mrpackPath);
+    const steps: [string, number, number, string][] = [
+      ["validate", 1, 4, "Validando manifesto e protecao contra path traversal..."],
+      ["download", 2, 4, "Baixando 42 arquivos do modpack em paralelo..."],
+      ["overrides", 3, 4, "Aplicando overrides/ e client-overrides/..."],
+      ["finalize", 4, 4, "Registrando instancia e indice de arquivos..."],
+    ];
+    for (const [step, current, total, message] of steps) {
+      if (cancelledTasks.has(taskId)) {
+        cancelledTasks.delete(taskId);
+        throw { code: "CANCELLED" };
+      }
+      onProgress({ taskId, kind: "mrpack_import", step, state: "running", current, total, bytesPerSec: null, message });
+      await delay(220);
+    }
+    const id = `01JONYXMR${Date.now()}`;
+    const created: InstanceManifest_Serialize = {
+      schemaVersion: 1,
+      id,
+      name: input.name?.trim() || inspected.name,
+      iconKey: input.iconKey || "crystal",
+      notes: inspected.summary ?? "",
+      groupId: null,
+      minecraftVersion: inspected.minecraftVersion,
+      loader: inspected.loader,
+      loaderVersion: inspected.loaderVersion,
+      components: [{ uid: "net.minecraft", version: inspected.minecraftVersion, dependencyOnly: false, disabled: false }],
+      overrides: {
+        memory: null,
+        window: null,
+        javaPath: null,
+        ignoreJavaCompatibility: null,
+        jvmArgs: null,
+        env: null,
+        preLaunchCommand: null,
+        postExitCommand: null,
+        accountId: null,
+      },
+      createdAtUtc: new Date().toISOString(),
+      lastLaunchedAtUtc: null,
+      totalPlaytimeSecs: 0,
+      managedPack: {
+        provider: "modrinth",
+        projectId: null,
+        versionId: null,
+        name: inspected.name,
+        versionNumber: inspected.versionId,
+        summary: inspected.summary,
+      },
+    };
+    mockInstances.unshift({ ...created, runState: "idle" });
+    onProgress({ taskId, kind: "mrpack_import", step: "done", state: "succeeded", current: 4, total: 4, bytesPerSec: null, message: "Modpack importado" });
+    return {
+      manifest: created,
+      filesDownloaded: inspected.requiredFilesCount,
+      optionalSkipped: input.optionalPolicy === "skip" ? inspected.optionalFiles.length : 0,
+      unsupportedSkipped: inspected.unsupportedFilesCount,
+      overridesApplied: inspected.overridesCount,
+    };
+  },
+
+  async mrpackInstallFromModrinth(
+    projectId: string,
+    versionId: string | null,
+    input: MrpackImportInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<MrpackImportResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.mrpackInstallFromModrinth(projectId, versionId, input, taskId, ch);
+    }
+    const steps: [string, number, number, string][] = [
+      ["resolve", 1, 4, "Baixando arquivo .mrpack do Modrinth..."],
+      ["download", 2, 4, "Baixando mods e packs em paralelo..."],
+      ["overrides", 3, 4, "Aplicando overrides/ e configuracoes..."],
+      ["finalize", 4, 4, "Finalizando instancia..."],
+    ];
+    for (const [step, current, total, message] of steps) {
+      if (cancelledTasks.has(taskId)) {
+        cancelledTasks.delete(taskId);
+        throw { code: "CANCELLED" };
+      }
+      onProgress({ taskId, kind: "mrpack_install", step, state: "running", current, total, bytesPerSec: null, message });
+      await delay(240);
+    }
+    const id = `01JONYXMP${Date.now()}`;
+    const packName = input.name?.trim() || "Fabulously Optimized";
+    const created: InstanceManifest_Serialize = {
+      schemaVersion: 1,
+      id,
+      name: packName,
+      iconKey: input.iconKey || "spark",
+      notes: "",
+      groupId: null,
+      minecraftVersion: "1.21.4",
+      loader: "fabric",
+      loaderVersion: "0.16.10",
+      components: [
+        { uid: "net.minecraft", version: "1.21.4", dependencyOnly: false, disabled: false },
+        { uid: "net.fabricmc.fabric-loader", version: "0.16.10", dependencyOnly: false, disabled: false },
+      ],
+      overrides: {
+        memory: null,
+        window: null,
+        javaPath: null,
+        ignoreJavaCompatibility: null,
+        jvmArgs: null,
+        env: null,
+        preLaunchCommand: null,
+        postExitCommand: null,
+        accountId: null,
+      },
+      createdAtUtc: new Date().toISOString(),
+      lastLaunchedAtUtc: null,
+      totalPlaytimeSecs: 0,
+      managedPack: {
+        provider: "modrinth",
+        projectId,
+        versionId: versionId ?? `${projectId}-v6.2.1`,
+        name: packName,
+        versionNumber: "6.2.1",
+        summary: "Instalado via Modrinth",
+      },
+    };
+    mockInstances.unshift({ ...created, runState: "idle" });
+    onProgress({ taskId, kind: "mrpack_install", step: "done", state: "succeeded", current: 4, total: 4, bytesPerSec: null, message: "Modpack instalado" });
+    return {
+      manifest: created,
+      filesDownloaded: 42,
+      optionalSkipped: input.optionalPolicy === "skip" ? 3 : 0,
+      unsupportedSkipped: 1,
+      overridesApplied: 18,
+    };
+  },
+
+  async mrpackCheckUpdate(
+    instanceId: string,
+    channel: ReleaseChannel | null,
+  ): Promise<MrpackUpdateCheckResult_Serialize> {
+    if (isTauriRuntime()) return commands.mrpackCheckUpdate(instanceId, channel);
+    await delay(180);
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    if (!inst || !inst.managedPack) {
+      throw { code: "NOT_FOUND", details: { entity: "managedPack", id: instanceId } };
+    }
+    return {
+      instanceId,
+      managedPack: structuredClone(inst.managedPack),
+      updateAvailable: true,
+      latestVersion: {
+        versionId: "mp-new-2.5.0",
+        projectId: inst.managedPack.projectId ?? "fabulously-optimized",
+        versionNumber: "2.5.0",
+        name: "2.5.0 (Atualizacao Incremental)",
+        releaseType: channel ?? "release",
+        datePublishedUtc: new Date(Date.now() - 86400 * 1000).toISOString(),
+        fileName: "pack-2.5.0.mrpack",
+        fileSize: 310_000,
+        sha512: "c".repeat(128),
+        changelog: "### Alteracoes\n- Atualizados 4 mods de performance\n- Novo shader preset opcional",
+        dependencies: [],
+      },
+    };
+  },
+
+  async mrpackUpdateInstance(
+    instanceId: string,
+    input: MrpackUpdateInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<MrpackUpdateResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.mrpackUpdateInstance(instanceId, input, taskId, ch);
+    }
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    if (!inst) throw { code: "NOT_FOUND", details: { entity: "instance", id: instanceId } };
+    onProgress({ taskId, kind: "mrpack_update", step: "diff", state: "running", current: 1, total: 3, bytesPerSec: null, message: "Calculando diff de hashes..." });
+    await delay(220);
+    onProgress({ taskId, kind: "mrpack_update", step: "download", state: "running", current: 2, total: 3, bytesPerSec: null, message: "Baixando apenas arquivos alterados..." });
+    await delay(240);
+    onProgress({ taskId, kind: "mrpack_update", step: "overrides", state: "running", current: 3, total: 3, bytesPerSec: null, message: "Reaplicando overrides..." });
+    await delay(180);
+    if (inst.managedPack) {
+      inst.managedPack.versionNumber = "2.5.0";
+      if (input.targetVersionId) inst.managedPack.versionId = input.targetVersionId;
+    }
+    onProgress({ taskId, kind: "mrpack_update", step: "done", state: "succeeded", current: 3, total: 3, bytesPerSec: null, message: "Atualizacao concluida" });
+    return {
+      manifest: structuredClone(inst),
+      addedCount: 2,
+      updatedCount: 4,
+      unchangedCount: 36,
+      removedCount: 1,
+      overridesApplied: 8,
+    };
+  },
+
+  async mrpackExportInstance(
+    instanceId: string,
+    input: MrpackExportInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<MrpackExportResult> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.mrpackExportInstance(instanceId, input, taskId, ch);
+    }
+    onProgress({ taskId, kind: "mrpack_export", step: "hash", state: "running", current: 1, total: 3, bytesPerSec: null, message: "Resolvendo SHA-512 no Modrinth..." });
+    await delay(220);
+    onProgress({ taskId, kind: "mrpack_export", step: "pack", state: "running", current: 2, total: 3, bytesPerSec: null, message: "Empacotando overrides e indice..." });
+    await delay(220);
+    onProgress({ taskId, kind: "mrpack_export", step: "done", state: "succeeded", current: 3, total: 3, bytesPerSec: null, message: "Exportacao concluida" });
+    return {
+      outputPath: input.outputPath,
+      indexedFilesCount: 28,
+      overridesFilesCount: 14,
+      totalSizeBytes: 12_480_000,
+    };
   },
 
   async listenInstanceStateChanged(handler: (ev: InstanceStateChangedEvent) => void): Promise<UnlistenFn> {

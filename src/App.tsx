@@ -818,8 +818,9 @@ export function App() {
       <CreateInstanceModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        onCreated={() => {
-          refreshInstances();
+        onCreated={async (manifest) => {
+          await refreshInstances();
+          openInstance(manifest.id, "overview");
         }}
       />
 

@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowUpCircle,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Cpu,
+  FileArchive,
   FolderOpen,
   Globe,
   HardDrive,
@@ -14,19 +19,29 @@ import {
   Save,
   Server,
   Sparkles,
+  X,
 } from "lucide-react";
 import { api } from "../../lib/api";
 import type {
   InstanceOverview_Serialize,
   InstanceSummary_Serialize,
   LaunchMode,
+  MrpackUpdateCheckResult_Serialize,
+  MrpackUpdateResult_Serialize,
+  ReleaseChannel,
   TaskProgressEvent_Serialize,
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
-import { formatBytes, formatPlaytime, formatRelativeUtc } from "../../lib/format";
+import {
+  createTaskId,
+  formatBytes,
+  formatPlaytime,
+  formatRelativeUtc,
+} from "../../lib/format";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import type { InstanceTab } from "../../components/KineticDock";
 import { LaunchButton } from "../../components/LaunchButton";
+import { MarkdownBody } from "../../components/MarkdownBody";
 
 interface InstanceOverviewViewProps {
   instance: InstanceSummary_Serialize;
@@ -61,6 +76,20 @@ export function InstanceOverviewView({
   const [notesDirty, setNotesDirty] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
 
+  // Managed modpack update state
+  const [packChannel, setPackChannel] = useState<ReleaseChannel>("release");
+  const [checkingPackUpdate, setCheckingPackUpdate] = useState(false);
+  const [packUpdateCheck, setPackUpdateCheck] =
+    useState<MrpackUpdateCheckResult_Serialize | null>(null);
+  const [showPackChangelog, setShowPackChangelog] = useState(false);
+  const [updatingPackTaskId, setUpdatingPackTaskId] = useState<string | null>(null);
+  const [packUpdateProgress, setPackUpdateProgress] =
+    useState<TaskProgressEvent_Serialize | null>(null);
+  const [packUpdateResult, setPackUpdateResult] =
+    useState<MrpackUpdateResult_Serialize | null>(null);
+
+  const isRunning = instance.runState === "running" || instance.runState === "preparing";
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -91,6 +120,76 @@ export function InstanceOverviewView({
       setError(normalizeCoreError(err));
     } finally {
       setSavingNotes(false);
+    }
+  }
+
+  async function handleCheckPackUpdate() {
+    setCheckingPackUpdate(true);
+    setError(null);
+    setPackUpdateResult(null);
+    try {
+      const res = await api.mrpackCheckUpdate(instance.id, packChannel);
+      setPackUpdateCheck(res);
+      setShowPackChangelog(false);
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    } finally {
+      setCheckingPackUpdate(false);
+    }
+  }
+
+  async function runPackUpdate(targetVersionId: string | null, localMrpackPath: string | null) {
+    if (isRunning || updatingPackTaskId) return;
+    const taskId = createTaskId("mrpack-update");
+    setError(null);
+    setPackUpdateResult(null);
+    setUpdatingPackTaskId(taskId);
+    setPackUpdateProgress({
+      taskId,
+      kind: "mrpack_update",
+      step: "diff",
+      state: "running",
+      current: 0,
+      total: 1,
+      bytesPerSec: null,
+      message: "Preparando atualizacao incremental...",
+    });
+    try {
+      const result = await api.mrpackUpdateInstance(
+        instance.id,
+        {
+          targetVersionId,
+          localMrpackPath,
+          optionalPolicy: "enable",
+          selectedOptionalPaths: null,
+        },
+        taskId,
+        (ev) => setPackUpdateProgress(ev),
+      );
+      setPackUpdateResult(result);
+      setPackUpdateCheck(null);
+      await loadOverview();
+      onUpdated();
+    } catch (err) {
+      const parsed = normalizeCoreError(err);
+      if (parsed.code !== "CANCELLED") {
+        setError(parsed);
+      }
+    } finally {
+      setUpdatingPackTaskId(null);
+      setPackUpdateProgress(null);
+    }
+  }
+
+  async function handleUpdateFromLocalMrpack() {
+    if (isRunning || updatingPackTaskId) return;
+    try {
+      const path = await api.pickMrpackFile();
+      if (path) {
+        await runPackUpdate(null, path);
+      }
+    } catch (err) {
+      setError(normalizeCoreError(err));
     }
   }
 
@@ -316,6 +415,178 @@ export function InstanceOverviewView({
           </p>
         </div>
       </section>
+
+      {/* Managed Modpack Update Card (only for instances linked to a .mrpack) */}
+      {overview?.manifest.managedPack ? (
+        <section className="onyx-facet rounded-xl border border-onyx-border bg-onyx-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-accent">
+                <FileArchive size={15} />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-xs font-semibold text-onyx-ink">
+                    {overview.manifest.managedPack.name}
+                  </span>
+                  <span className="font-mono-tech rounded border border-onyx-border bg-onyx-canvas px-1.5 py-0.5 text-[10px] text-onyx-secondary">
+                    v{overview.manifest.managedPack.versionNumber}
+                  </span>
+                  <span className="text-[11px] capitalize text-onyx-muted">
+                    {overview.manifest.managedPack.provider}
+                  </span>
+                </div>
+                <p className="text-[11px] text-onyx-muted">
+                  Atualizacao incremental por diff de hash preservando mods manuais.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {overview.manifest.managedPack.projectId ? (
+                <>
+                  <select
+                    value={packChannel}
+                    onChange={(e) => setPackChannel(e.target.value as ReleaseChannel)}
+                    disabled={checkingPackUpdate || Boolean(updatingPackTaskId)}
+                    aria-label="Canal de atualizacao do modpack"
+                    className="h-8 rounded-lg border border-onyx-border bg-onyx-canvas px-2 text-[11px] text-onyx-secondary focus:border-onyx-accent focus:outline-none"
+                  >
+                    <option value="release" className="bg-onyx-dock">
+                      Release
+                    </option>
+                    <option value="beta" className="bg-onyx-dock">
+                      Beta
+                    </option>
+                    <option value="alpha" className="bg-onyx-dock">
+                      Alpha
+                    </option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleCheckPackUpdate}
+                    disabled={checkingPackUpdate || Boolean(updatingPackTaskId)}
+                    className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-border-strong disabled:opacity-50"
+                  >
+                    {checkingPackUpdate ? (
+                      <Loader2 size={13} className="spin-fast text-onyx-accent" />
+                    ) : (
+                      <ArrowUpCircle size={13} className="text-onyx-accent" />
+                    )}
+                    <span>Verificar Atualizacao</span>
+                  </button>
+                </>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={handleUpdateFromLocalMrpack}
+                disabled={isRunning || Boolean(updatingPackTaskId)}
+                className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:opacity-50"
+              >
+                <FileArchive size={13} />
+                <span>Atualizar via .mrpack</span>
+              </button>
+            </div>
+          </div>
+
+          {updatingPackTaskId && packUpdateProgress ? (
+            <div className="mt-3 rounded-lg border border-onyx-border bg-onyx-canvas/70 p-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate text-onyx-secondary">{packUpdateProgress.message}</span>
+                <button
+                  type="button"
+                  onClick={() => api.taskCancel(updatingPackTaskId)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-status-danger hover:underline"
+                >
+                  <X size={11} /> Cancelar
+                </button>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-onyx-surface">
+                <div
+                  className="h-full rounded-full bg-onyx-accent transition-transform duration-150"
+                  style={{
+                    transformOrigin: "left",
+                    transform: `scaleX(${
+                      packUpdateProgress.total && packUpdateProgress.total > 0
+                        ? Math.min(1, (packUpdateProgress.current ?? 0) / packUpdateProgress.total)
+                        : 0.2
+                    })`,
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {packUpdateCheck && !updatingPackTaskId ? (
+            packUpdateCheck.updateAvailable && packUpdateCheck.latestVersion ? (
+              <div className="mt-3 rounded-lg border border-onyx-accent/40 bg-onyx-accent/8 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-onyx-ink">
+                      Nova versao disponivel:
+                    </span>
+                    <span className="font-mono-tech rounded border border-onyx-accent/45 bg-onyx-accent/14 px-1.5 py-0.5 text-[11px] text-onyx-accent">
+                      v{packUpdateCheck.latestVersion.versionNumber}
+                    </span>
+                    <span className="text-[11px] text-onyx-muted">
+                      ({packUpdateCheck.latestVersion.releaseType})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {packUpdateCheck.latestVersion.changelog ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowPackChangelog((v) => !v)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-onyx-secondary hover:text-onyx-ink"
+                      >
+                        {showPackChangelog ? (
+                          <ChevronDown size={12} />
+                        ) : (
+                          <ChevronRight size={12} />
+                        )}
+                        Changelog
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() =>
+                        runPackUpdate(packUpdateCheck.latestVersion!.versionId, null)
+                      }
+                      className="anim-btn inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-onyx-accent px-3 text-[11px] font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
+                    >
+                      <ArrowUpCircle size={12} />
+                      <span>Aplicar Atualizacao</span>
+                    </button>
+                  </div>
+                </div>
+                {showPackChangelog && packUpdateCheck.latestVersion.changelog ? (
+                  <div className="mt-2.5 max-h-40 overflow-y-auto rounded-lg border border-onyx-border bg-onyx-canvas/80 p-3">
+                    <MarkdownBody markdown={packUpdateCheck.latestVersion.changelog} />
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="mt-3 flex items-center gap-1.5 text-xs text-onyx-secondary">
+                <Check size={13} className="text-onyx-accent" />
+                <span>Modpack ja esta na versao mais recente deste canal.</span>
+              </div>
+            )
+          ) : null}
+
+          {packUpdateResult ? (
+            <div className="font-mono-tech mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-onyx-border bg-onyx-canvas/70 px-3 py-2 text-[11px] text-onyx-secondary">
+              <Check size={13} className="text-onyx-accent" />
+              <span className="text-onyx-ink">Atualizado:</span>
+              <span>+{packUpdateResult.addedCount} novos</span>
+              <span>· {packUpdateResult.updatedCount} atualizados</span>
+              <span>· {packUpdateResult.unchangedCount} mantidos</span>
+              <span>· {packUpdateResult.removedCount} removidos</span>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* Bottom Split: Recent Sessions + Notes */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">

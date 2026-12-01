@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Loader2, RotateCcw, Save, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  FileArchive,
+  Loader2,
+  RotateCcw,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
 import { api } from "../../lib/api";
 import type {
   GlobalSettings_Serialize,
@@ -9,8 +18,11 @@ import type {
   LoaderKind,
   LoaderVersionSummary,
   MinecraftVersionSummary,
+  MrpackExportResult,
+  TaskProgressEvent_Serialize,
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
+import { createTaskId, formatBytes } from "../../lib/format";
 import { INSTANCE_ICON_KEYS, InstanceCrestIcon } from "../../components/BrandIcons";
 import { ErrorBanner } from "../../components/ErrorBanner";
 
@@ -79,6 +91,13 @@ export function InstanceSettingsView({
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // Export .mrpack state
+  const [exportVersion, setExportVersion] = useState("1.0.0");
+  const [exportSummary, setExportSummary] = useState("");
+  const [exportTaskId, setExportTaskId] = useState<string | null>(null);
+  const [exportProgress, setExportProgress] = useState<TaskProgressEvent_Serialize | null>(null);
+  const [exportResult, setExportResult] = useState<MrpackExportResult | null>(null);
 
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
 
@@ -224,6 +243,52 @@ export function InstanceSettingsView({
         Carregando configuracoes...
       </div>
     );
+  }
+
+  async function handleExportMrpack() {
+    if (exportTaskId) return;
+    setError(null);
+    setExportResult(null);
+    const defaultName = `${(name.trim() || instance.name)}-${exportVersion.trim() || "1.0.0"}`;
+    const outputPath = await api.pickSaveMrpackPath(defaultName);
+    if (!outputPath) return;
+
+    const taskId = createTaskId("mrpack-export");
+    setExportTaskId(taskId);
+    setExportProgress({
+      taskId,
+      kind: "mrpack_export",
+      step: "hash",
+      state: "running",
+      current: 0,
+      total: 1,
+      bytesPerSec: null,
+      message: "Resolvendo arquivos no Modrinth...",
+    });
+    try {
+      const res = await api.mrpackExportInstance(
+        instance.id,
+        {
+          outputPath,
+          name: name.trim() || instance.name,
+          versionId: exportVersion.trim() || "1.0.0",
+          summary: exportSummary.trim() || null,
+          includePaths: null,
+          excludePaths: null,
+        },
+        taskId,
+        (ev) => setExportProgress(ev),
+      );
+      setExportResult(res);
+    } catch (err) {
+      const parsed = normalizeCoreError(err);
+      if (parsed.code !== "CANCELLED") {
+        setError(parsed);
+      }
+    } finally {
+      setExportTaskId(null);
+      setExportProgress(null);
+    }
   }
 
   return (
@@ -547,6 +612,99 @@ export function InstanceSettingsView({
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Export as .mrpack */}
+      <section className="onyx-facet rounded-xl border border-onyx-border bg-onyx-surface p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileArchive size={15} className="text-onyx-accent" />
+            <div>
+              <h3 className="text-xs font-semibold text-onyx-ink">
+                Exportar Modpack (.mrpack)
+              </h3>
+              <p className="text-[11px] text-onyx-muted">
+                Resolve mods/packs do Modrinth por SHA-512 e empacota configuracoes em overrides/ (ignora saves, logs e capturas).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={Boolean(exportTaskId)}
+            onClick={handleExportMrpack}
+            className="anim-btn inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent disabled:opacity-50"
+          >
+            {exportTaskId ? (
+              <Loader2 size={13} className="spin-fast text-onyx-accent" />
+            ) : (
+              <FileArchive size={13} />
+            )}
+            <span>Exportar .mrpack</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="space-y-1">
+            <label className="text-[11px] text-onyx-secondary">Versao do pacote</label>
+            <input
+              type="text"
+              value={exportVersion}
+              onChange={(e) => setExportVersion(e.target.value)}
+              placeholder="1.0.0"
+              className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
+            />
+          </div>
+          <div className="space-y-1 md:col-span-2">
+            <label className="text-[11px] text-onyx-secondary">Resumo (opcional)</label>
+            <input
+              type="text"
+              value={exportSummary}
+              onChange={(e) => setExportSummary(e.target.value)}
+              placeholder="Descricao curta incluida no modrinth.index.json"
+              className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {exportTaskId && exportProgress ? (
+          <div className="mt-3 rounded-lg border border-onyx-border bg-onyx-canvas/70 p-3">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate text-onyx-secondary">{exportProgress.message}</span>
+              <button
+                type="button"
+                onClick={() => api.taskCancel(exportTaskId)}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-status-danger hover:underline"
+              >
+                <X size={11} /> Cancelar
+              </button>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-onyx-surface">
+              <div
+                className="h-full rounded-full bg-onyx-accent transition-transform duration-150"
+                style={{
+                  transformOrigin: "left",
+                  transform: `scaleX(${
+                    exportProgress.total && exportProgress.total > 0
+                      ? Math.min(1, (exportProgress.current ?? 0) / exportProgress.total)
+                      : 0.2
+                  })`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {exportResult ? (
+          <div className="font-mono-tech mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-onyx-border bg-onyx-canvas/70 px-3 py-2 text-[11px] text-onyx-secondary">
+            <Check size={13} className="text-onyx-accent" />
+            <span className="truncate text-onyx-ink">{exportResult.outputPath}</span>
+            <span>· {exportResult.indexedFilesCount} indexados</span>
+            <span>· {exportResult.overridesFilesCount} overrides</span>
+            {exportResult.totalSizeBytes ? (
+              <span>· {formatBytes(exportResult.totalSizeBytes)}</span>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       {/* Danger Zone */}

@@ -112,6 +112,7 @@ pub fn run() {
     let core = OnyxCore::initialize(None).expect("failed to initialize OnyxCore");
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(core)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
