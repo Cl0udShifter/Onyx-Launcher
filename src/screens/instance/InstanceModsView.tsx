@@ -38,7 +38,14 @@ interface InstanceModsViewProps {
   queueItems: ContentQueueItem_Serialize[];
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
-  onNotify: (title: string, msg?: string) => void;
+  onNotify: (
+    title: string,
+    msg?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 export function InstanceModsView({
@@ -214,23 +221,27 @@ export function InstanceModsView({
   }
 
   async function handleRemove(mod: InstalledMod_Serialize) {
-    setBusyId(mod.id);
     setError(null);
-    try {
-      await api.contentRemoveMod(instance.id, mod.id);
-      setMods((prev) => prev.filter((m) => m.id !== mod.id));
-      setSelectedIds((prev) => {
-        if (!prev.has(mod.id)) return prev;
-        const next = new Set(prev);
-        next.delete(mod.id);
-        return next;
-      });
-      onNotify("Mod movido para a lixeira", mod.name);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setBusyId(null);
-    }
+    setMods((prev) => prev.filter((m) => m.id !== mod.id));
+    setSelectedIds((prev) => {
+      if (!prev.has(mod.id)) return prev;
+      const next = new Set(prev);
+      next.delete(mod.id);
+      return next;
+    });
+    onNotify("Mod removido", mod.name, {
+      onUndo: () => {
+        setMods((prev) => (prev.some((m) => m.id === mod.id) ? prev : [mod, ...prev]));
+      },
+      onCommit: async () => {
+        try {
+          await api.contentRemoveMod(instance.id, mod.id);
+        } catch (err) {
+          setError(normalizeCoreError(err));
+          loadMods();
+        }
+      },
+    });
   }
 
   async function handleBatchToggle(enabled: boolean) {
@@ -242,10 +253,6 @@ export function InstanceModsView({
       const updatedList = await api.contentBatchToggleMods(instance.id, ids, enabled);
       const byId = new Map(updatedList.map((u) => [u.id, u]));
       setMods((prev) => prev.map((m) => byId.get(m.id) ?? m));
-      onNotify(
-        enabled ? "Mods ativados" : "Mods desativados",
-        `${updatedList.length} mod(s) atualizados.`,
-      );
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -256,19 +263,27 @@ export function InstanceModsView({
   async function handleBatchRemove() {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
-    setBatchBusy(true);
+    const removedSet = new Set(ids);
+    const removedItems = mods.filter((m) => removedSet.has(m.id));
     setError(null);
-    try {
-      const count = await api.contentBatchRemoveMods(instance.id, ids, true);
-      const removedSet = new Set(ids);
-      setMods((prev) => prev.filter((m) => !removedSet.has(m.id)));
-      setSelectedIds(new Set());
-      onNotify("Mods movidos para a lixeira", `${count} mod(s) removidos.`);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setBatchBusy(false);
-    }
+    setMods((prev) => prev.filter((m) => !removedSet.has(m.id)));
+    setSelectedIds(new Set());
+    onNotify("Mods removidos", `${removedItems.length} mod(s)`, {
+      onUndo: () => {
+        setMods((prev) => {
+          const existing = new Set(prev.map((m) => m.id));
+          return [...removedItems.filter((m) => !existing.has(m.id)), ...prev];
+        });
+      },
+      onCommit: async () => {
+        try {
+          await api.contentBatchRemoveMods(instance.id, ids, true);
+        } catch (err) {
+          setError(normalizeCoreError(err));
+          loadMods();
+        }
+      },
+    });
   }
 
   const runUpdateCheck = useCallback(
@@ -298,12 +313,8 @@ export function InstanceModsView({
     setApplyingUpdates(true);
     setUpdateError(null);
     try {
-      const enqueued = await api.contentEnqueueModUpdates(instance.id, updates);
+      await api.contentEnqueueModUpdates(instance.id, updates);
       setUpdatesOpen(false);
-      onNotify(
-        "Atualizacoes enfileiradas",
-        `${enqueued.length} mod(s) enviados para a fila de download.`,
-      );
     } catch (err) {
       setUpdateError(normalizeCoreError(err));
     } finally {
@@ -689,9 +700,7 @@ export function InstanceModsView({
         instanceRunning={isRunning}
         mod={switchModalMod}
         onClose={() => setSwitchModalMod(null)}
-        onEnqueued={(modName, versionNumber) => {
-          onNotify("Troca de versao na fila", `${modName} -> ${versionNumber}`);
-        }}
+        onEnqueued={() => {}}
       />
 
       {/* Check Updates + Changelog Modal */}

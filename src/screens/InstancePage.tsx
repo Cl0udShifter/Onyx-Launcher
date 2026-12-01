@@ -35,7 +35,14 @@ interface InstancePageProps {
   onClearFinishedQueue: (instanceId: string | null) => void;
   onUpdated: () => void;
   onDeleted: (id: string) => void;
-  onNotify: (title: string, msg?: string) => void;
+  onNotify: (
+    title: string,
+    msg?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 export function InstancePage({
@@ -66,7 +73,6 @@ export function InstancePage({
           instance={instance}
           logs={logs}
           onClearLogs={onClearLogs}
-          onNotify={onNotify}
         />
       );
 
@@ -81,7 +87,6 @@ export function InstancePage({
           onOpenFolder={onOpenFolder}
           onSelectTab={onSelectTab}
           onUpdated={onUpdated}
-          onNotify={onNotify}
         />
       );
 

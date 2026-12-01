@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, RotateCcw, X } from "lucide-react";
 import type { RecoveryAction } from "../lib/errors";
 
 export interface ToastItem {
@@ -7,15 +7,18 @@ export interface ToastItem {
   title: string;
   message?: string;
   recovery?: RecoveryAction;
+  undoLabel?: string;
+  onUndo?: () => void | Promise<void>;
 }
 
 interface ToastHostProps {
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
+  onUndo: (id: string) => void;
   onRecover: (action: RecoveryAction) => void;
 }
 
-export function ToastHost({ toasts, onDismiss, onRecover }: ToastHostProps) {
+export function ToastHost({ toasts, onDismiss, onUndo, onRecover }: ToastHostProps) {
   if (toasts.length === 0) return null;
 
   return (
@@ -47,18 +50,30 @@ export function ToastHost({ toasts, onDismiss, onRecover }: ToastHostProps) {
               {toast.message ? (
                 <div className="text-[11px] text-onyx-secondary">{toast.message}</div>
               ) : null}
-              {toast.recovery ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRecover(toast.recovery!);
-                    onDismiss(toast.id);
-                  }}
-                  className="mt-1 cursor-pointer text-[11px] font-semibold text-onyx-accent hover:underline"
-                >
-                  {toast.recovery.label}
-                </button>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {toast.onUndo ? (
+                  <button
+                    type="button"
+                    onClick={() => onUndo(toast.id)}
+                    className="anim-btn mt-1 inline-flex cursor-pointer items-center gap-1 rounded-md border border-onyx-accent/45 bg-onyx-accent/14 px-2 py-0.5 text-[11px] font-semibold text-onyx-accent hover:bg-onyx-accent/25"
+                  >
+                    <RotateCcw size={11} />
+                    <span>{toast.undoLabel ?? "Reverter"}</span>
+                  </button>
+                ) : null}
+                {toast.recovery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRecover(toast.recovery!);
+                      onDismiss(toast.id);
+                    }}
+                    className="mt-1 cursor-pointer text-[11px] font-semibold text-onyx-accent hover:underline"
+                  >
+                    {toast.recovery.label}
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
           <button

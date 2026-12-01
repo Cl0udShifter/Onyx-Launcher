@@ -80,6 +80,24 @@ export function App() {
   const [contentQueue, setContentQueue] = useState<ContentQueueItem_Serialize[]>([]);
   const launchTasksRef = useRef<Record<string, string>>({});
   const updateTaskIdRef = useRef<string | null>(null);
+  const toastTimersRef = useRef<Record<string, number>>({});
+  const toastCommitsRef = useRef<Record<string, (() => void | Promise<void>) | undefined>>({});
+  const toastUndosRef = useRef<Record<string, (() => void | Promise<void>) | undefined>>({});
+
+  const finalizeToast = useCallback((id: string, runCommit: boolean) => {
+    const timer = toastTimersRef.current[id];
+    if (timer) {
+      window.clearTimeout(timer);
+      delete toastTimersRef.current[id];
+    }
+    const commitFn = toastCommitsRef.current[id];
+    delete toastCommitsRef.current[id];
+    delete toastUndosRef.current[id];
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+    if (runCommit && commitFn) {
+      Promise.resolve(commitFn()).catch(() => {});
+    }
+  }, []);
 
   const pushToast = useCallback(
     (
@@ -87,19 +105,86 @@ export function App() {
       title: string,
       message?: string,
       recovery?: RecoveryAction,
+      options?: {
+        undoLabel?: string;
+        onUndo?: () => void | Promise<void>;
+        onCommit?: () => void | Promise<void>;
+      },
     ) => {
       const id = createTaskId("toast");
-      setToasts((prev) => [...prev.slice(-3), { id, tone, title, message, recovery }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 5200);
+      if (options?.onCommit) toastCommitsRef.current[id] = options.onCommit;
+      if (options?.onUndo) toastUndosRef.current[id] = options.onUndo;
+
+      const durationMs = options?.onUndo ? 6000 : 4000;
+      setToasts((prev) => {
+        // Keep at most 2 simultaneous toasts; commit any evicted pending deletion cleanly.
+        const evicted = prev.length >= 2 ? prev.slice(0, prev.length - 1) : [];
+        for (const old of evicted) {
+          const t = toastTimersRef.current[old.id];
+          if (t) {
+            window.clearTimeout(t);
+            delete toastTimersRef.current[old.id];
+          }
+          const c = toastCommitsRef.current[old.id];
+          delete toastCommitsRef.current[old.id];
+          delete toastUndosRef.current[old.id];
+          if (c) Promise.resolve(c()).catch(() => {});
+        }
+        return [
+          ...prev.slice(-1),
+          {
+            id,
+            tone,
+            title,
+            message,
+            recovery,
+            undoLabel: options?.undoLabel,
+            onUndo: options?.onUndo,
+          },
+        ];
+      });
+      toastTimersRef.current[id] = window.setTimeout(() => {
+        finalizeToast(id, true);
+      }, durationMs);
     },
-    [],
+    [finalizeToast],
   );
 
-  const dismissToast = useCallback((id: string) => {
+  const dismissToast = useCallback(
+    (id: string) => {
+      finalizeToast(id, true);
+    },
+    [finalizeToast],
+  );
+
+  const undoToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current[id];
+    if (timer) {
+      window.clearTimeout(timer);
+      delete toastTimersRef.current[id];
+    }
+    const undoFn = toastUndosRef.current[id];
+    delete toastCommitsRef.current[id];
+    delete toastUndosRef.current[id];
     setToasts((prev) => prev.filter((t) => t.id !== id));
+    if (undoFn) {
+      Promise.resolve(undoFn()).catch(() => {});
+    }
   }, []);
+
+  const notifyAction = useCallback(
+    (
+      title: string,
+      message?: string,
+      options?: {
+        onUndo?: () => void | Promise<void>;
+        onCommit?: () => void | Promise<void>;
+      },
+    ) => {
+      pushToast("info", title, message, undefined, options);
+    },
+    [pushToast],
+  );
 
   const refreshInstances = useCallback(async () => {
     const instList = await api.instanceList();
@@ -305,8 +390,6 @@ export function App() {
         const parsed = normalizeCoreError(err);
         if (parsed.code !== "CANCELLED") {
           pushToast("error", parsed.title, parsed.message, parsed.recovery);
-        } else {
-          pushToast("info", "Lancamento cancelado");
         }
         setProgressByInstance((prev) => ({ ...prev, [instanceId]: undefined }));
       }
@@ -318,7 +401,6 @@ export function App() {
     async (instanceId: string) => {
       try {
         await api.launchKillInstance(instanceId);
-        pushToast("info", "Processo encerrado");
       } catch (err) {
         const parsed = normalizeCoreError(err);
         pushToast("error", parsed.title, parsed.message, parsed.recovery);
@@ -347,9 +429,8 @@ export function App() {
   const handleSwitchAccount = useCallback(
     async (accountId: string) => {
       try {
-        const acc = await api.authSetActiveAccount(accountId);
+        await api.authSetActiveAccount(accountId);
         await refreshAccounts();
-        pushToast("success", "Conta ativa alterada", acc.username);
       } catch (err) {
         const parsed = normalizeCoreError(err);
         pushToast("error", parsed.title, parsed.message);
@@ -378,11 +459,6 @@ export function App() {
       try {
         const res = await api.updaterCheck(includePrerelease);
         setUpdateCheck(res);
-        if (res.updateAvailable && res.release) {
-          pushToast("info", `Atualizacao v${res.release.version} disponivel`);
-        } else {
-          pushToast("success", "Onyx Launcher atualizado", `Versao atual: v${res.currentVersion}`);
-        }
       } catch (err) {
         const parsed = normalizeCoreError(err);
         setUpdateError(parsed);
@@ -407,18 +483,11 @@ export function App() {
         setUpdateProgress(ev);
       });
       setDownloadedUpdate(result);
-      pushToast(
-        "success",
-        `Atualizacao v${result.version} baixada`,
-        result.sha256Verified ? "SHA-256 verificado." : "Pronta para instalar.",
-      );
     } catch (err) {
       const parsed = normalizeCoreError(err);
       if (parsed.code !== "CANCELLED") {
         setUpdateError(parsed);
         pushToast("error", parsed.title, parsed.message);
-      } else {
-        pushToast("info", "Download da atualizacao cancelado");
       }
     } finally {
       setDownloadingUpdate(false);
@@ -439,7 +508,6 @@ export function App() {
     setUpdateError(null);
     try {
       await api.updaterInstall(downloadedUpdate.installerPath);
-      pushToast("success", "Instalador iniciado", "O Onyx Launcher sera reiniciado.");
     } catch (err) {
       const parsed = normalizeCoreError(err);
       setUpdateError(parsed);
@@ -465,9 +533,6 @@ export function App() {
         );
         if (version) {
           setUpdateModalOpen(false);
-          pushToast("info", `Versao v${version} ignorada`);
-        } else {
-          pushToast("info", "Aviso de atualizacao restaurado");
         }
       } catch (err) {
         const parsed = normalizeCoreError(err);
@@ -671,12 +736,30 @@ export function App() {
               }}
               onUpdated={refreshInstances}
               onDeleted={(id) => {
+                const removed = instances.find((i) => i.id === id);
                 setInstances((prev) => prev.filter((i) => i.id !== id));
                 setActiveInstanceId(null);
                 setRoute("library");
-                pushToast("info", "Instancia movida para a lixeira");
+                notifyAction("Instancia removida", removed?.name, {
+                  onUndo: () => {
+                    if (removed) {
+                      setInstances((prev) => [removed, ...prev]);
+                    } else {
+                      refreshInstances();
+                    }
+                  },
+                  onCommit: async () => {
+                    try {
+                      await api.instanceDelete(id, true);
+                    } catch (err) {
+                      const parsed = normalizeCoreError(err);
+                      pushToast("error", parsed.title, parsed.message);
+                      refreshInstances();
+                    }
+                  },
+                });
               }}
-              onNotify={(title, msg) => pushToast("success", title, msg)}
+              onNotify={notifyAction}
             />
           ) : (
             <>
@@ -697,7 +780,6 @@ export function App() {
 
               {route === "java" ? (
                 <JavaScreen
-                  onNotify={(title, msg) => pushToast("success", title, msg)}
                   requestedMajor={requestedJavaMajor}
                   onClearRequestedMajor={() => setRequestedJavaMajor(null)}
                 />
@@ -724,7 +806,7 @@ export function App() {
                   onOpenUpdateModal={() => setUpdateModalOpen(true)}
                   onSettingsSaved={(updated) => setSettings(updated)}
                   onAccountsChanged={refreshAccounts}
-                  onNotify={(title, msg) => pushToast("success", title, msg)}
+                  onNotify={notifyAction}
                 />
               ) : null}
             </>
@@ -736,9 +818,8 @@ export function App() {
       <CreateInstanceModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        onCreated={(created) => {
+        onCreated={() => {
           refreshInstances();
-          pushToast("success", "Instancia criada", `${created.name} (${created.minecraftVersion})`);
         }}
       />
 
@@ -786,7 +867,12 @@ export function App() {
         onSkipVersion={(ver) => handleSkipUpdateVersion(ver)}
       />
 
-      <ToastHost toasts={toasts} onDismiss={dismissToast} onRecover={handleRecovery} />
+      <ToastHost
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onUndo={undoToast}
+        onRecover={handleRecovery}
+      />
     </div>
   );
 }

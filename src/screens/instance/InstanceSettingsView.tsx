@@ -19,7 +19,14 @@ interface InstanceSettingsViewProps {
   globalSettings: GlobalSettings_Serialize | null;
   onUpdated: () => void;
   onDeleted: (id: string) => void;
-  onNotify: (title: string, msg?: string) => void;
+  onNotify: (
+    title: string,
+    msg?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 const LOADERS: { id: LoaderKind; label: string }[] = [
@@ -169,6 +176,7 @@ export function InstanceSettingsView({
       loader !== manifest.loader ||
       (loader !== "vanilla" && (loaderVersion || null) !== manifest.loaderVersion);
 
+    const prevSnapshot = structuredClone(manifest);
     try {
       await api.instanceUpdate(instance.id, {
         name: name.trim() || manifest.name,
@@ -181,7 +189,21 @@ export function InstanceSettingsView({
       });
       await loadManifest();
       onUpdated();
-      onNotify("Configuracoes salvas", name.trim() || manifest.name);
+      onNotify("Configuracoes da instancia alteradas", name.trim() || manifest.name, {
+        onUndo: async () => {
+          await api.instanceUpdate(instance.id, {
+            name: prevSnapshot.name,
+            iconKey: prevSnapshot.iconKey,
+            notes: prevSnapshot.notes,
+            minecraftVersion: versionChanged ? prevSnapshot.minecraftVersion : null,
+            loader: versionChanged ? prevSnapshot.loader : null,
+            loaderVersion: versionChanged ? prevSnapshot.loaderVersion : null,
+            overrides: prevSnapshot.overrides,
+          });
+          await loadManifest();
+          onUpdated();
+        },
+      });
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -189,16 +211,10 @@ export function InstanceSettingsView({
     }
   }
 
-  async function handleDelete() {
+  function handleDelete() {
     setDeleting(true);
     setError(null);
-    try {
-      await api.instanceDelete(instance.id, true);
-      onDeleted(instance.id);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-      setDeleting(false);
-    }
+    onDeleted(instance.id);
   }
 
   if (loading && !manifest) {

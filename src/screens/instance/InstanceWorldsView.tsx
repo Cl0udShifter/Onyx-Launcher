@@ -21,7 +21,14 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 interface InstanceWorldsViewProps {
   instance: InstanceSummary_Serialize;
   onQuickPlayWorld: (folderName: string) => void;
-  onNotify: (title: string, msg?: string) => void;
+  onNotify: (
+    title: string,
+    msg?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 const GAME_MODE_LABELS: Record<WorldSummary_Serialize["gameMode"], string> = {
@@ -68,8 +75,7 @@ export function InstanceWorldsView({
     setBusyFolder(world.folderName);
     setError(null);
     try {
-      const res = await api.worldBackup(instance.id, world.folderName);
-      onNotify("Backup criado", `${res.backupPath} (${formatBytes(res.sizeBytes)})`);
+      await api.worldBackup(instance.id, world.folderName);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -87,7 +93,6 @@ export function InstanceWorldsView({
       setDuplicatingFolder(null);
       setDupName("");
       await loadWorlds();
-      onNotify("Mundo duplicado", trimmed);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -96,25 +101,30 @@ export function InstanceWorldsView({
   }
 
   async function handleDelete(world: WorldSummary_Serialize) {
-    setBusyFolder(world.folderName);
     setError(null);
-    try {
-      await api.worldDelete(instance.id, world.folderName, true);
-      setWorlds((prev) => prev.filter((w) => w.folderName !== world.folderName));
-      setConfirmDelete(null);
-      onNotify("Mundo movido para a lixeira", world.name);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setBusyFolder(null);
-    }
+    setWorlds((prev) => prev.filter((w) => w.folderName !== world.folderName));
+    setConfirmDelete(null);
+    onNotify("Mundo removido", world.name, {
+      onUndo: () => {
+        setWorlds((prev) =>
+          prev.some((w) => w.folderName === world.folderName) ? prev : [world, ...prev],
+        );
+      },
+      onCommit: async () => {
+        try {
+          await api.worldDelete(instance.id, world.folderName, true);
+        } catch (err) {
+          setError(normalizeCoreError(err));
+          loadWorlds();
+        }
+      },
+    });
   }
 
   async function handleCopySeed(seed: string) {
     try {
       await navigator.clipboard.writeText(seed);
       setCopiedSeed(seed);
-      onNotify("Seed copiada", seed);
       window.setTimeout(() => setCopiedSeed(null), 1600);
     } catch {
       // Ignore

@@ -37,7 +37,6 @@ interface InstanceOverviewViewProps {
   onOpenFolder: () => void;
   onSelectTab: (tab: InstanceTab) => void;
   onUpdated: () => void;
-  onNotify: (title: string, msg?: string) => void;
 }
 
 export function InstanceOverviewView({
@@ -49,7 +48,6 @@ export function InstanceOverviewView({
   onOpenFolder,
   onSelectTab,
   onUpdated,
-  onNotify,
 }: InstanceOverviewViewProps) {
   const [overview, setOverview] = useState<InstanceOverview_Serialize | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,7 +87,6 @@ export function InstanceOverviewView({
       await api.instanceUpdate(instance.id, { notes });
       setNotesDirty(false);
       onUpdated();
-      onNotify("Notas salvas");
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {

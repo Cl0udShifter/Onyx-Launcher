@@ -28,7 +28,14 @@ interface InstancePacksViewProps {
   queueItems: ContentQueueItem_Serialize[];
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
-  onNotify: (title: string, msg?: string) => void;
+  onNotify: (
+    title: string,
+    msg?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 export function InstancePacksView({
@@ -110,17 +117,23 @@ export function InstancePacksView({
   }
 
   async function handleRemove(pack: LocalPackItem_Serialize) {
-    setBusyFile(pack.fileName);
     setError(null);
-    try {
-      await api.contentRemoveLocalPack(instance.id, kind, pack.fileName, true);
-      setPacks((prev) => prev.filter((p) => p.fileName !== pack.fileName));
-      onNotify(`${isShader ? "Shader" : "Resourcepack"} removido`, pack.name);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setBusyFile(null);
-    }
+    setPacks((prev) => prev.filter((p) => p.fileName !== pack.fileName));
+    onNotify(`${isShader ? "Shader" : "Resourcepack"} removido`, pack.name, {
+      onUndo: () => {
+        setPacks((prev) =>
+          prev.some((p) => p.fileName === pack.fileName) ? prev : [pack, ...prev],
+        );
+      },
+      onCommit: async () => {
+        try {
+          await api.contentRemoveLocalPack(instance.id, kind, pack.fileName, true);
+        } catch (err) {
+          setError(normalizeCoreError(err));
+          loadPacks();
+        }
+      },
+    });
   }
 
   async function handleOpenFolder() {

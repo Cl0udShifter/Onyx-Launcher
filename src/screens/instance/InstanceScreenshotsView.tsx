@@ -22,7 +22,14 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 
 interface InstanceScreenshotsViewProps {
   instance: InstanceSummary_Serialize;
-  onNotify: (title: string, msg?: string) => void;
+  onNotify: (
+    title: string,
+    msg?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 function getScreenshotSrc(entry: ScreenshotEntry_Serialize): string {
@@ -86,7 +93,6 @@ export function InstanceScreenshotsView({
     setError(null);
     try {
       await api.screenshotCopyToClipboard(instance.id, entry.fileName);
-      onNotify("Imagem copiada", entry.fileName);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -106,7 +112,6 @@ export function InstanceScreenshotsView({
       const updated = await api.screenshotRename(instance.id, entry.fileName, trimmed);
       setItems((prev) => prev.map((s) => (s.fileName === entry.fileName ? updated : s)));
       setRenamingFile(null);
-      onNotify("Captura renomeada", updated.fileName);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -115,24 +120,30 @@ export function InstanceScreenshotsView({
   }
 
   async function handleDelete(entry: ScreenshotEntry_Serialize) {
-    setBusyFile(entry.fileName);
     setError(null);
-    try {
-      await api.screenshotDelete(instance.id, entry.fileName, true);
-      setItems((prev) => {
-        const next = prev.filter((s) => s.fileName !== entry.fileName);
-        if (lightboxIdx !== null) {
-          if (next.length === 0) setLightboxIdx(null);
-          else if (lightboxIdx >= next.length) setLightboxIdx(next.length - 1);
+    setItems((prev) => {
+      const next = prev.filter((s) => s.fileName !== entry.fileName);
+      if (lightboxIdx !== null) {
+        if (next.length === 0) setLightboxIdx(null);
+        else if (lightboxIdx >= next.length) setLightboxIdx(next.length - 1);
+      }
+      return next;
+    });
+    onNotify("Captura removida", entry.fileName, {
+      onUndo: () => {
+        setItems((prev) =>
+          prev.some((s) => s.fileName === entry.fileName) ? prev : [entry, ...prev],
+        );
+      },
+      onCommit: async () => {
+        try {
+          await api.screenshotDelete(instance.id, entry.fileName, true);
+        } catch (err) {
+          setError(normalizeCoreError(err));
+          loadScreenshots();
         }
-        return next;
-      });
-      onNotify("Captura movida para a lixeira", entry.fileName);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setBusyFile(null);
-    }
+      },
+    });
   }
 
   const activeLightbox = lightboxIdx !== null ? items[lightboxIdx] ?? null : null;

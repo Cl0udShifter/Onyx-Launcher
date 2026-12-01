@@ -24,7 +24,14 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 interface InstanceServersViewProps {
   instance: InstanceSummary_Serialize;
   onQuickPlayServer: (ip: string) => void;
-  onNotify: (title: string, msg?: string) => void;
+  onNotify: (
+    title: string,
+    msg?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 const POLICY_LABELS: Record<ServerResourcePackPolicy, string> = {
@@ -99,7 +106,6 @@ export function InstanceServersView({
       });
       setServers(updated);
       setFormOpen(false);
-      onNotify(editingIndex === null ? "Servidor adicionado" : "Servidor atualizado", name.trim());
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -108,17 +114,26 @@ export function InstanceServersView({
   }
 
   async function handleDelete(srv: SavedServer_Serialize) {
-    setBusy(true);
     setError(null);
-    try {
-      const updated = await api.serverDelete(instance.id, srv.index);
-      setServers(updated);
-      onNotify("Servidor removido", srv.name);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setBusy(false);
-    }
+    setServers((prev) => prev.filter((s) => s.index !== srv.index));
+    onNotify("Servidor removido", srv.name, {
+      onUndo: () => {
+        setServers((prev) =>
+          prev.some((s) => s.index === srv.index && s.ip === srv.ip)
+            ? prev
+            : [...prev, srv].sort((a, b) => a.index - b.index),
+        );
+      },
+      onCommit: async () => {
+        try {
+          const updated = await api.serverDelete(instance.id, srv.index);
+          setServers(updated);
+        } catch (err) {
+          setError(normalizeCoreError(err));
+          loadServers();
+        }
+      },
+    });
   }
 
   async function handleReorder(fromIndex: number, toIndex: number) {

@@ -56,7 +56,14 @@ interface SettingsScreenProps {
   onOpenUpdateModal: () => void;
   onSettingsSaved: (updated: GlobalSettings_Serialize) => void;
   onAccountsChanged: () => void;
-  onNotify: (title: string, message?: string) => void;
+  onNotify: (
+    title: string,
+    message?: string,
+    options?: {
+      onUndo?: () => void | Promise<void>;
+      onCommit?: () => void | Promise<void>;
+    },
+  ) => void;
 }
 
 export function SettingsScreen({
@@ -107,6 +114,7 @@ export function SettingsScreen({
     setSaving(true);
     setError(null);
     try {
+      const previous = settings ? structuredClone(settings) : null;
       const payload: GlobalSettings_Serialize = {
         ...draft,
         java: {
@@ -116,7 +124,16 @@ export function SettingsScreen({
       };
       const updated = await api.settingsUpdate(payload);
       onSettingsSaved(updated);
-      onNotify("Configuracoes salvas", "Preferencias gravadas atomicamente no disco.");
+      onNotify("Configuracoes globais alteradas", undefined, {
+        onUndo: previous
+          ? async () => {
+              const reverted = await api.settingsUpdate(previous);
+              setDraft(reverted);
+              setJvmArgsText(reverted.java.extraJvmArgs.join(" "));
+              onSettingsSaved(reverted);
+            }
+          : undefined,
+      });
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -130,10 +147,9 @@ export function SettingsScreen({
     setError(null);
     setAuthBusy(true);
     try {
-      const created = await api.authAddOfflineAccount(offlineName.trim());
+      await api.authAddOfflineAccount(offlineName.trim());
       setOfflineName("");
       onAccountsChanged();
-      onNotify("Conta offline adicionada", created.username);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -145,9 +161,8 @@ export function SettingsScreen({
     setError(null);
     setAuthBusy(true);
     try {
-      const acc = await api.authLoginMsaLoopback(createTaskId("msa_loop"));
+      await api.authLoginMsaLoopback(createTaskId("msa_loop"));
       onAccountsChanged();
-      onNotify("Conta Microsoft conectada", acc.username);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -160,12 +175,11 @@ export function SettingsScreen({
     setDeviceCode(null);
     setAuthBusy(true);
     try {
-      const acc = await api.authLoginMsaDeviceCode(createTaskId("msa_dev"), (ch) => {
+      await api.authLoginMsaDeviceCode(createTaskId("msa_dev"), (ch) => {
         setDeviceCode(ch);
       });
       setDeviceCode(null);
       onAccountsChanged();
-      onNotify("Conta Microsoft conectada", acc.username);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -176,9 +190,8 @@ export function SettingsScreen({
   async function handleSetActiveAccount(id: string) {
     setError(null);
     try {
-      const acc = await api.authSetActiveAccount(id);
+      await api.authSetActiveAccount(id);
       onAccountsChanged();
-      onNotify("Conta ativa alterada", acc.username);
     } catch (err) {
       setError(normalizeCoreError(err));
     }
@@ -187,9 +200,8 @@ export function SettingsScreen({
   async function handleRefreshAccount(id: string) {
     setError(null);
     try {
-      const acc = await api.authRefreshAccount(id);
+      await api.authRefreshAccount(id);
       onAccountsChanged();
-      onNotify("Sessao atualizada", acc.username);
     } catch (err) {
       setError(normalizeCoreError(err));
     }
@@ -642,8 +654,7 @@ export function SettingsScreen({
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard.writeText(deviceCode.userCode);
-                        onNotify("Codigo copiado", deviceCode.userCode);
+                        navigator.clipboard.writeText(deviceCode.userCode).catch(() => {});
                       }}
                       className="anim-btn inline-flex cursor-pointer items-center gap-1 rounded border border-onyx-border px-2 py-1 text-[11px] text-onyx-secondary hover:text-onyx-ink"
                     >

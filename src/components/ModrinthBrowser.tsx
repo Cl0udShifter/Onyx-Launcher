@@ -330,7 +330,6 @@ export function ModrinthBrowser({
           : { kind: "latest", projectId, preferredChannel, contentKind: kind };
       try {
         await api.contentEnqueueInstall(instance.id, title, target);
-        onNotify("Adicionado a fila", `${title} -> ${instance.name}`);
       } catch (err) {
         setError(normalizeCoreError(err));
       }

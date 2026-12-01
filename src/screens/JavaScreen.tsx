@@ -16,7 +16,6 @@ import { createTaskId } from "../lib/format";
 import { ErrorBanner } from "../components/ErrorBanner";
 
 interface JavaScreenProps {
-  onNotify: (title: string, message?: string) => void;
   requestedMajor?: number | null;
   onClearRequestedMajor?: () => void;
 }
@@ -28,7 +27,6 @@ const MANAGED_MAJORS = [
 ];
 
 export function JavaScreen({
-  onNotify,
   requestedMajor,
   onClearRequestedMajor,
 }: JavaScreenProps) {
@@ -74,7 +72,6 @@ export function JavaScreen({
       const valid = await api.javaValidatePath(customPath.trim());
       setJavas((prev) => [valid, ...prev.filter((j) => j.path !== valid.path)]);
       setCustomPath("");
-      onNotify("Java validado", `${valid.vendor} ${valid.version} (${valid.arch})`);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -91,7 +88,6 @@ export function JavaScreen({
     try {
       const installed = await api.javaInstallRuntime(major, taskId, (ev) => setProgress(ev));
       setJavas((prev) => [installed, ...prev.filter((j) => j.path !== installed.path)]);
-      onNotify(`Java ${major} instalado`, installed.version);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {

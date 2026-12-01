@@ -29,7 +29,6 @@ interface InstanceLogsViewProps {
   instance: InstanceSummary_Serialize;
   logs: LogEntry_Serialize[];
   onClearLogs: () => void;
-  onNotify: (title: string, msg?: string) => void;
 }
 
 const LEVELS: LogLevel[] = ["launcher", "info", "warn", "error", "fatal", "debug", "trace"];
@@ -48,7 +47,6 @@ export function InstanceLogsView({
   instance,
   logs,
   onClearLogs,
-  onNotify,
 }: InstanceLogsViewProps) {
   const [subTab, setSubTab] = useState<"live" | "history">("live");
   const [search, setSearch] = useState("");
@@ -156,7 +154,6 @@ export function InstanceLogsView({
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      onNotify("Logs copiados", `${filteredLive.length} linhas copiadas.`);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // Ignore clipboard permission errors in preview
@@ -169,10 +166,6 @@ export function InstanceLogsView({
     try {
       const text = await api.launchExportAnonymizedLog(instance.id);
       await navigator.clipboard.writeText(text).catch(() => {});
-      onNotify(
-        "Log anonimizado exportado",
-        "Tokens e caminhos de usuario removidos e copiados para a area de transferencia.",
-      );
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -184,7 +177,6 @@ export function InstanceLogsView({
     if (!fileContent) return;
     try {
       await navigator.clipboard.writeText(fileContent);
-      onNotify("Arquivo copiado", selectedFile?.fileName);
     } catch {
       // Ignore
     }
