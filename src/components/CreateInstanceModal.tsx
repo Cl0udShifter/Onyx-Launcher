@@ -113,7 +113,7 @@ export function CreateInstanceModal({
   // Tab 2: Modrinth Modpack Browser state
   const [mpQuery, setMpQuery] = useState("");
   const [mpSort, setMpSort] = useState<ModSearchSort>("downloads");
-  const [mpMcFilter, setMpMcFilter] = useState<string>("all");
+  const [mpMcFilter, setMpMcFilter] = useState<string>("1.21.4");
   const [mpLoaderFilter, setMpLoaderFilter] = useState<LoaderKind | "all">("all");
   const [mpOpenSourceOnly, setMpOpenSourceOnly] = useState(false);
   const [mpHits, setMpHits] = useState<ModProjectSummary_Serialize[]>([]);
@@ -156,6 +156,14 @@ export function CreateInstanceModal({
     () => mcVersions.filter((v) => v.releaseType === "release").slice(0, 40),
     [mcVersions],
   );
+
+  // Keep Modrinth MC filter synced to latest available release by default
+  useEffect(() => {
+    if (releaseVersions.length === 0) return;
+    if (!releaseVersions.some((v) => v.id === mpMcFilter)) {
+      setMpMcFilter(releaseVersions[0].id);
+    }
+  }, [releaseVersions, mpMcFilter]);
 
   // Sync <dialog> open/close
   useEffect(() => {
@@ -232,7 +240,7 @@ export function CreateInstanceModal({
       try {
         const res = await api.mrpackSearchModpacks({
           query: mpQuery.trim(),
-          minecraftVersion: mpMcFilter === "all" ? null : mpMcFilter,
+          minecraftVersion: mpMcFilter || null,
           loader: mpLoaderFilter === "all" ? null : mpLoaderFilter,
           offset,
           limit: 20,
@@ -299,7 +307,7 @@ export function CreateInstanceModal({
       api
         .mrpackListModpackVersions(
           selectedHit.projectId,
-          mpMcFilter === "all" ? null : mpMcFilter,
+          mpMcFilter || null,
           mpLoaderFilter === "all" ? null : mpLoaderFilter,
         )
         .catch(() => []),
@@ -327,7 +335,7 @@ export function CreateInstanceModal({
       setImportName(info.name);
       setImportOptionalPolicy("enable");
       setSelectedOptionals(new Set(info.optionalFiles.map((f) => f.path)));
-      setOptionalsExpanded(false);
+      setOptionalsExpanded(true);
     } catch (err) {
       setError(normalizeCoreError(err));
       setMrpackPath(null);
@@ -566,8 +574,20 @@ export function CreateInstanceModal({
     return Math.min(100, Math.max(0, Math.round((cur / taskProgress.total) * 100)));
   }, [taskProgress]);
 
-  const dialogWidthClass =
-    tab === "modrinth" ? "w-[min(980px,94vw)]" : "w-[min(580px,94vw)]";
+  const progressSteps = [
+    { id: "resolve", label: "Validar manifesto" },
+    { id: "download", label: "Baixar arquivos" },
+    { id: "overrides", label: "Aplicar overrides" },
+    { id: "finalize", label: "Finalizar instancia" },
+  ] as const;
+
+  const activeStepIndex = useMemo(() => {
+    const step = (taskProgress?.step ?? "").toLowerCase();
+    if (step.includes("final") || step.includes("done")) return 3;
+    if (step.includes("override")) return 2;
+    if (step.includes("download")) return 1;
+    return 0;
+  }, [taskProgress?.step]);
 
   return (
     <dialog
@@ -578,7 +598,7 @@ export function CreateInstanceModal({
       }}
       onClose={handleSafeClose}
       onClick={handleBackdropClick}
-      className={`m-0 mx-auto my-auto ${dialogWidthClass} overflow-visible`}
+      className="m-0 mx-auto my-auto w-[min(920px,94vw)] overflow-visible"
     >
       <div className="modal-pop onyx-facet relative overflow-hidden rounded-2xl border border-onyx-border-strong bg-onyx-dock shadow-2xl">
         {/* Header */}
@@ -646,77 +666,117 @@ export function CreateInstanceModal({
           </div>
         ) : null}
 
-        {/* Active Install / Import Progress Overlay */}
+        {/* Active Install / Import Progress View */}
         {activeTaskId ? (
-          <div className="p-6">
-            <div className="onyx-facet mx-auto max-w-md space-y-4 rounded-xl border border-onyx-border-strong bg-onyx-surface p-5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-onyx-muted">
-                    Instalando modpack
-                  </p>
-                  <h2 className="mt-0.5 truncate text-sm font-semibold text-onyx-ink">
-                    {activeTaskTitle}
-                  </h2>
+          <div className="flex h-[min(520px,66vh)] flex-col">
+            <div className="flex flex-1 flex-col justify-center gap-5 overflow-y-auto p-6">
+              <div className="onyx-facet rounded-xl border border-onyx-border-strong bg-onyx-surface p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-onyx-muted">
+                      Instalando modpack
+                    </p>
+                    <h2 className="mt-0.5 truncate text-base font-semibold text-onyx-ink">
+                      {activeTaskTitle}
+                    </h2>
+                  </div>
+                  <Loader2 size={18} className="spin-fast shrink-0 text-onyx-accent" />
                 </div>
-                <Loader2 size={16} className="spin-fast shrink-0 text-onyx-accent" />
-              </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate text-onyx-secondary">
-                    {taskProgress?.message ?? "Processando arquivos..."}
-                  </span>
-                  <span className="font-mono-tech shrink-0 text-[11px] text-onyx-accent">
-                    {progressPct !== null ? `${progressPct}%` : "..."}
-                  </span>
+                {/* 4-step pipeline */}
+                <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {progressSteps.map((st, idx) => {
+                    const done = idx < activeStepIndex;
+                    const current = idx === activeStepIndex;
+                    return (
+                      <div
+                        key={st.id}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+                          current
+                            ? "border-onyx-accent/55 bg-onyx-accent/12 text-onyx-ink"
+                            : done
+                              ? "border-onyx-border bg-onyx-canvas/70 text-onyx-secondary"
+                              : "border-onyx-border/60 bg-onyx-canvas/30 text-onyx-muted"
+                        }`}
+                      >
+                        <span
+                          className={`font-mono-tech flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-semibold ${
+                            done
+                              ? "bg-onyx-accent/20 text-onyx-accent"
+                              : current
+                                ? "bg-onyx-accent text-onyx-on-accent"
+                                : "bg-onyx-raised text-onyx-muted"
+                          }`}
+                        >
+                          {done ? <Check size={11} strokeWidth={2.5} /> : idx + 1}
+                        </span>
+                        <span className="truncate font-medium">{st.label}</span>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-onyx-canvas">
-                  <div
-                    className="h-full rounded-full bg-onyx-accent transition-transform duration-150"
-                    style={{
-                      transformOrigin: "left",
-                      transform: `scaleX(${(progressPct ?? 12) / 100})`,
-                    }}
-                  />
-                </div>
-                <div className="font-mono-tech flex items-center justify-between text-[11px] text-onyx-muted">
-                  <span>
-                    {taskProgress?.current !== null &&
-                    taskProgress?.current !== undefined &&
-                    taskProgress?.total
-                      ? `${taskProgress.current} / ${taskProgress.total}`
-                      : taskProgress?.step ?? ""}
-                  </span>
-                  {taskProgress?.bytesPerSec ? (
-                    <span>{formatBytes(taskProgress.bytesPerSec)}/s</span>
-                  ) : null}
-                </div>
-              </div>
 
-              <div className="flex items-center justify-end pt-1">
-                <button
-                  type="button"
-                  onClick={handleCancelActiveTask}
-                  disabled={cancellingTask}
-                  className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-status-danger/40 bg-status-danger/12 px-3 py-1.5 text-xs font-medium text-status-danger hover:bg-status-danger/20 disabled:opacity-50"
-                >
-                  {cancellingTask ? (
-                    <Loader2 size={12} className="spin-fast" />
-                  ) : (
-                    <X size={13} />
-                  )}
-                  {cancellingTask ? "Cancelando e revertendo..." : "Cancelar instalacao"}
-                </button>
+                {/* Progress bar */}
+                <div className="mt-5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-onyx-secondary">
+                      {taskProgress?.message ?? "Processando arquivos..."}
+                    </span>
+                    <span className="font-mono-tech shrink-0 text-xs font-semibold text-onyx-accent">
+                      {progressPct !== null ? `${progressPct}%` : "..."}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-onyx-canvas">
+                    <div
+                      className="h-full rounded-full bg-onyx-accent transition-transform duration-150"
+                      style={{
+                        transformOrigin: "left",
+                        transform: `scaleX(${(progressPct ?? 12) / 100})`,
+                      }}
+                    />
+                  </div>
+                  <div className="font-mono-tech flex items-center justify-between text-[11px] text-onyx-muted">
+                    <span>
+                      {taskProgress?.current !== null &&
+                      taskProgress?.current !== undefined &&
+                      taskProgress?.total
+                        ? `${taskProgress.current} / ${taskProgress.total}`
+                        : taskProgress?.step ?? ""}
+                    </span>
+                    {taskProgress?.bytesPerSec ? (
+                      <span>{formatBytes(taskProgress.bytesPerSec)}/s</span>
+                    ) : null}
+                  </div>
+                </div>
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3">
+              <span className="text-[11px] text-onyx-muted">
+                Cancelar remove arquivos parciais automaticamente.
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelActiveTask}
+                disabled={cancellingTask}
+                className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-status-danger/40 bg-status-danger/12 px-3.5 py-2 text-xs font-medium text-status-danger hover:bg-status-danger/20 disabled:opacity-50"
+              >
+                {cancellingTask ? (
+                  <Loader2 size={12} className="spin-fast" />
+                ) : (
+                  <X size={13} />
+                )}
+                {cancellingTask ? "Cancelando e revertendo..." : "Cancelar instalacao"}
+              </button>
             </div>
           </div>
         ) : tab === "custom" ? (
           /* TAB 1: CUSTOM INSTANCE */
-          <form onSubmit={handleSubmitCustom}>
-            <div className="max-h-[68vh] space-y-4 overflow-y-auto p-5">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <label className="block space-y-1.5 sm:col-span-2">
+          <form onSubmit={handleSubmitCustom} className="flex h-[min(520px,66vh)] flex-col">
+            <div className="grid flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-12">
+              {/* Left Column: Core Configuration */}
+              <div className="space-y-4 md:col-span-7">
+                <label className="block space-y-1.5">
                   <span className="text-xs font-medium text-onyx-secondary">
                     Nome da instancia
                   </span>
@@ -731,31 +791,7 @@ export function CreateInstanceModal({
                   />
                 </label>
 
-                <div className="space-y-1.5 sm:col-span-2">
-                  <span className="text-xs font-medium text-onyx-secondary">Emblema</span>
-                  <div className="flex flex-wrap gap-2">
-                    {INSTANCE_ICON_KEYS.map((key) => {
-                      const selected = iconKey === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setIconKey(key)}
-                          aria-label={`Emblema ${key}`}
-                          className={`anim-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border ${
-                            selected
-                              ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"
-                              : "border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
-                          }`}
-                        >
-                          <InstanceCrestIcon iconKey={key} size={17} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 sm:col-span-2">
+                <div className="space-y-1.5">
                   <span className="text-xs font-medium text-onyx-secondary">Loader</span>
                   <div className="grid grid-cols-5 gap-1.5">
                     {LOADERS.map((item) => {
@@ -783,73 +819,102 @@ export function CreateInstanceModal({
                   </div>
                 </div>
 
-                <label className="block space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-onyx-secondary">
-                      Versao Minecraft
-                    </span>
-                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-onyx-muted">
-                      <input
-                        type="checkbox"
-                        checked={includeSnapshots}
-                        onChange={(e) => setIncludeSnapshots(e.target.checked)}
-                        className="rounded border-onyx-border"
-                      />
-                      Snapshots
-                    </label>
-                  </div>
-                  <select
-                    value={mcVersion}
-                    onChange={(e) => setMcVersion(e.target.value)}
-                    disabled={loadingVersions}
-                    className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
-                  >
-                    {mcVersions.map((v) => (
-                      <option key={v.id} value={v.id} className="bg-onyx-dock">
-                        {v.id} {v.releaseType !== "release" ? `(${v.releaseType})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-onyx-secondary">
-                    Versao do Loader
-                  </span>
-                  <select
-                    value={loaderVersion}
-                    onChange={(e) => setLoaderVersion(e.target.value)}
-                    disabled={loader === "vanilla" || loaderVersions.length === 0}
-                    className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink disabled:opacity-50 focus:border-onyx-accent focus:outline-none"
-                  >
-                    {loader === "vanilla" ? (
-                      <option value="">Nao aplicavel (Vanilla)</option>
-                    ) : loaderVersions.length === 0 ? (
-                      <option value="">Carregando...</option>
-                    ) : (
-                      loaderVersions.map((lv) => (
-                        <option key={lv.version} value={lv.version} className="bg-onyx-dock">
-                          {lv.version} {lv.recommended ? "(recomendada)" : ""}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-onyx-secondary">
+                        Versao Minecraft
+                      </span>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-onyx-muted">
+                        <input
+                          type="checkbox"
+                          checked={includeSnapshots}
+                          onChange={(e) => setIncludeSnapshots(e.target.checked)}
+                          className="rounded border-onyx-border"
+                        />
+                        Snapshots
+                      </label>
+                    </div>
+                    <select
+                      value={mcVersion}
+                      onChange={(e) => setMcVersion(e.target.value)}
+                      disabled={loadingVersions}
+                      className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
+                    >
+                      {mcVersions.map((v) => (
+                        <option key={v.id} value={v.id} className="bg-onyx-dock">
+                          {v.id} {v.releaseType !== "release" ? `(${v.releaseType})` : ""}
                         </option>
-                      ))
-                    )}
-                  </select>
-                </label>
+                      ))}
+                    </select>
+                  </label>
 
-                <label className="block space-y-1.5 sm:col-span-2">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-onyx-secondary">
+                      Versao do Loader
+                    </span>
+                    <select
+                      value={loaderVersion}
+                      onChange={(e) => setLoaderVersion(e.target.value)}
+                      disabled={loader === "vanilla" || loaderVersions.length === 0}
+                      className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink disabled:opacity-50 focus:border-onyx-accent focus:outline-none"
+                    >
+                      {loader === "vanilla" ? (
+                        <option value="">Nao aplicavel (Vanilla)</option>
+                      ) : loaderVersions.length === 0 ? (
+                        <option value="">Carregando...</option>
+                      ) : (
+                        loaderVersions.map((lv) => (
+                          <option key={lv.version} value={lv.version} className="bg-onyx-dock">
+                            {lv.version} {lv.recommended ? "(recomendada)" : ""}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {/* Right Column: Icon & Notes */}
+              <div className="flex flex-col space-y-4 md:col-span-5">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-onyx-secondary">Emblema</span>
+                  <div className="grid grid-cols-4 gap-2">
+                    {INSTANCE_ICON_KEYS.map((key) => {
+                      const selected = iconKey === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setIconKey(key)}
+                          aria-label={`Emblema ${key}`}
+                          className={`anim-btn flex h-10 cursor-pointer items-center justify-center rounded-lg border ${
+                            selected
+                              ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"
+                              : "border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
+                          }`}
+                        >
+                          <InstanceCrestIcon iconKey={key} size={17} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <label className="flex flex-1 flex-col space-y-1.5">
                   <span className="text-xs font-medium text-onyx-secondary">Notas</span>
                   <textarea
-                    rows={2}
+                    rows={4}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Servidor, shaderpack, configuracoes importantes..."
-                    className="w-full resize-y rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
+                    className="w-full flex-1 resize-none rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
                   />
                 </label>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3.5">
+            <div className="flex items-center justify-end gap-2 border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3">
               <button
                 type="button"
                 onClick={handleSafeClose}
@@ -873,7 +938,7 @@ export function CreateInstanceModal({
           </form>
         ) : tab === "modrinth" ? (
           /* TAB 2: MODRINTH MODPACK BROWSER */
-          <div className="flex flex-col">
+          <div className="flex h-[min(520px,66vh)] flex-col">
             {/* Search & Filters Bar */}
             <div className="flex flex-wrap items-center gap-2 border-b border-onyx-border bg-onyx-canvas/40 px-4 py-2.5">
               <div className="relative min-w-[200px] flex-1">
@@ -910,12 +975,9 @@ export function CreateInstanceModal({
                 aria-label="Versao Minecraft"
                 className="font-mono-tech rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
               >
-                <option value="all" className="bg-onyx-dock">
-                  MC: Todas
-                </option>
                 {releaseVersions.map((v) => (
                   <option key={v.id} value={v.id} className="bg-onyx-dock">
-                    {v.id}
+                    MC {v.id}
                   </option>
                 ))}
               </select>
@@ -948,7 +1010,7 @@ export function CreateInstanceModal({
             </div>
 
             {/* Split Pane: List + Detail */}
-            <div className="flex h-[min(480px,60vh)] min-h-[340px] overflow-hidden">
+            <div className="flex min-h-0 flex-1 overflow-hidden">
               {/* Left Results List */}
               <div className="flex w-[320px] shrink-0 flex-col border-r border-onyx-border bg-onyx-canvas/30">
                 <div className="flex items-center justify-between border-b border-onyx-border/60 px-3 py-1.5 text-[11px] text-onyx-muted">
@@ -1236,256 +1298,291 @@ export function CreateInstanceModal({
           </div>
         ) : (
           /* TAB 3: IMPORT LOCAL .MRPACK */
-          <div>
-            <div className="max-h-[68vh] space-y-4 overflow-y-auto p-5">
+          <div className="flex h-[min(520px,66vh)] flex-col">
+            <div className="flex-1 overflow-y-auto p-5">
               {!inspected ? (
-                <div
-                  onClick={handlePickFile}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      handlePickFile();
-                    }
-                  }}
-                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-12 text-center transition-colors ${
-                    dragHover
-                      ? "border-onyx-accent bg-onyx-accent/10"
-                      : "border-onyx-border-strong bg-onyx-surface/60 hover:border-onyx-accent/60 hover:bg-onyx-hover/60"
-                  }`}
-                >
-                  <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-onyx-border-strong bg-onyx-raised text-onyx-accent">
-                    {inspecting ? (
-                      <Loader2 size={22} className="spin-fast" />
-                    ) : (
-                      <Upload size={22} />
-                    )}
-                  </span>
-                  <p className="text-sm font-semibold text-onyx-ink">
-                    {inspecting
-                      ? "Inspecionando arquivo .mrpack..."
-                      : dragHover
-                        ? "Solte o arquivo .mrpack aqui"
-                        : "Arraste um arquivo .mrpack ou clique para escolher"}
-                  </p>
-                  <p className="mt-1 max-w-sm text-xs text-onyx-muted">
-                    Valida o manifesto, verifica protecao contra path traversal e permite escolher arquivos opcionais antes de baixar.
-                  </p>
-                  <span className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-dock px-3 py-1.5 text-xs font-medium text-onyx-ink">
-                    <FolderOpen size={13} />
-                    Selecionar .mrpack
-                  </span>
+                <div className="grid h-full grid-cols-1 gap-5 md:grid-cols-12">
+                  <div
+                    onClick={handlePickFile}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handlePickFile();
+                      }
+                    }}
+                    className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors md:col-span-7 ${
+                      dragHover
+                        ? "border-onyx-accent bg-onyx-accent/10"
+                        : "border-onyx-border-strong bg-onyx-surface/60 hover:border-onyx-accent/60 hover:bg-onyx-hover/60"
+                    }`}
+                  >
+                    <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-onyx-border-strong bg-onyx-raised text-onyx-accent">
+                      {inspecting ? (
+                        <Loader2 size={22} className="spin-fast" />
+                      ) : (
+                        <Upload size={22} />
+                      )}
+                    </span>
+                    <p className="text-sm font-semibold text-onyx-ink">
+                      {inspecting
+                        ? "Inspecionando arquivo .mrpack..."
+                        : dragHover
+                          ? "Solte o arquivo .mrpack aqui"
+                          : "Arraste um arquivo .mrpack ou clique para escolher"}
+                    </p>
+                    <p className="mt-1 max-w-sm text-xs text-onyx-muted">
+                      Selecione um pacote Modrinth local para inspecionar mods, overrides e arquivos opcionais.
+                    </p>
+                    <span className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-dock px-3 py-1.5 text-xs font-medium text-onyx-ink">
+                      <FolderOpen size={13} />
+                      Selecionar .mrpack
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col justify-center rounded-xl border border-onyx-border bg-onyx-surface/50 p-5 md:col-span-5">
+                    <h2 className="text-xs font-semibold text-onyx-ink">
+                      Verificacoes na importacao
+                    </h2>
+                    <ul className="mt-3 space-y-2.5 text-xs text-onyx-secondary">
+                      <li className="flex items-start gap-2">
+                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                        <span>Protecao contra path traversal em files[] e overrides/.</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                        <span>Respeito a env.client (required, optional e unsupported).</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                        <span>Download paralelo com validacao SHA-512 e aplicacao de client-overrides/.</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                        <span>Apos importar, a instancia fica 100% editavel como qualquer outra.</span>
+                      </li>
+                    </ul>
+                  </div>
                 </div>
               ) : (
-                <div className="space-y-4">
-                  {/* Inspected Pack Summary */}
-                  <div className="rounded-xl border border-onyx-border-strong bg-onyx-surface p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-onyx-ink">
-                            {inspected.name}
-                          </span>
-                          <span className="font-mono-tech rounded border border-onyx-border bg-onyx-raised px-1.5 py-0.5 text-[11px] text-onyx-secondary">
-                            v{inspected.versionId}
-                          </span>
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+                  {/* Left: Inspected Summary + Name + Icon */}
+                  <div className="space-y-4 md:col-span-6">
+                    <div className="rounded-xl border border-onyx-border-strong bg-onyx-surface p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-semibold text-onyx-ink">
+                              {inspected.name}
+                            </span>
+                            <span className="font-mono-tech rounded border border-onyx-border bg-onyx-raised px-1.5 py-0.5 text-[11px] text-onyx-secondary">
+                              v{inspected.versionId}
+                            </span>
+                          </div>
+                          {inspected.summary ? (
+                            <p className="mt-1 text-xs text-onyx-secondary">{inspected.summary}</p>
+                          ) : null}
                         </div>
-                        {inspected.summary ? (
-                          <p className="mt-1 text-xs text-onyx-secondary">{inspected.summary}</p>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handlePickFile}
-                        className="anim-btn shrink-0 cursor-pointer rounded-lg border border-onyx-border bg-onyx-dock px-2.5 py-1 text-[11px] font-medium text-onyx-secondary hover:text-onyx-ink"
-                      >
-                        Trocar arquivo
-                      </button>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="font-mono-tech rounded-md border border-onyx-border bg-onyx-canvas px-2 py-0.5 text-onyx-ink">
-                        MC {inspected.minecraftVersion}
-                      </span>
-                      <LoaderBadge loader={inspected.loader} />
-                      {inspected.loaderVersion ? (
-                        <span className="font-mono-tech text-onyx-muted">
-                          {inspected.loaderVersion}
-                        </span>
-                      ) : null}
-                      <span className="font-mono-tech ml-auto text-onyx-secondary">
-                        {inspected.requiredFilesCount} obrigatorios
-                        {inspected.overridesCount > 0
-                          ? ` · ${inspected.overridesCount} overrides`
-                          : ""}
-                        {inspected.totalDownloadBytes
-                          ? ` · ${formatBytes(inspected.totalDownloadBytes)}`
-                          : ""}
-                      </span>
-                    </div>
-
-                    {inspected.unsupportedFilesCount > 0 ? (
-                      <p className="mt-2 text-[11px] text-onyx-muted">
-                        {inspected.unsupportedFilesCount} arquivo(s) marcados como apenas servidor (env.client = unsupported) serao ignorados automaticamente.
-                      </p>
-                    ) : null}
-                  </div>
-
-                  {/* Editable Name & Icon */}
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-medium text-onyx-secondary">
-                      Nome da instancia
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={importName}
-                      onChange={(e) => setImportName(e.target.value)}
-                      placeholder="Nome da instancia"
-                      className="w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-[13px] text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
-                    />
-                  </label>
-
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-onyx-secondary">Emblema</span>
-                    <div className="flex flex-wrap gap-2">
-                      {INSTANCE_ICON_KEYS.map((key) => {
-                        const selected = importIconKey === key;
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => setImportIconKey(key)}
-                            aria-label={`Emblema ${key}`}
-                            className={`anim-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border ${
-                              selected
-                                ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"
-                                : "border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
-                            }`}
-                          >
-                            <InstanceCrestIcon iconKey={key} size={17} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Collapsible Optional Files */}
-                  {inspected.optionalFiles.length > 0 ? (
-                    <div className="rounded-xl border border-onyx-border bg-onyx-surface/70">
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
                         <button
                           type="button"
-                          onClick={() => setOptionalsExpanded((v) => !v)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-onyx-ink"
+                          onClick={handlePickFile}
+                          className="anim-btn shrink-0 cursor-pointer rounded-lg border border-onyx-border bg-onyx-dock px-2.5 py-1 text-[11px] font-medium text-onyx-secondary hover:text-onyx-ink"
                         >
-                          {optionalsExpanded ? (
-                            <ChevronDown size={14} className="text-onyx-muted" />
-                          ) : (
-                            <ChevronRight size={14} className="text-onyx-muted" />
-                          )}
-                          <Layers size={13} className="text-onyx-accent" />
-                          Arquivos opcionais
-                          <span className="font-mono-tech text-[11px] text-onyx-muted">
-                            ({importOptionalPolicy === "skip"
-                              ? `0/${inspected.optionalFiles.length}`
-                              : `${selectedOptionals.size}/${inspected.optionalFiles.length}`})
-                          </span>
+                          Trocar arquivo
                         </button>
-
-                        <div className="flex items-center gap-1">
-                          {(
-                            [
-                              { id: "enable", label: "Ativar" },
-                              { id: "disable", label: "Desativar" },
-                              { id: "skip", label: "Ignorar" },
-                            ] as const
-                          ).map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setImportOptionalPolicy(opt.id)}
-                              className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                                importOptionalPolicy === opt.id
-                                  ? "border-onyx-accent/50 bg-onyx-accent/14 text-onyx-accent"
-                                  : "border-onyx-border bg-onyx-dock text-onyx-muted hover:text-onyx-ink"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
                       </div>
 
-                      {optionalsExpanded && importOptionalPolicy !== "skip" ? (
-                        <div className="border-t border-onyx-border/70 px-3.5 py-2.5">
-                          <div className="mb-2 flex items-center justify-end gap-3 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedOptionals(
-                                  new Set(inspected.optionalFiles.map((f) => f.path)),
-                                )
-                              }
-                              className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
-                            >
-                              Marcar todos
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedOptionals(new Set())}
-                              className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
-                            >
-                              Desmarcar todos
-                            </button>
-                          </div>
-                          <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
-                            {inspected.optionalFiles.map((file) => {
-                              const checked = selectedOptionals.has(file.path);
-                              return (
-                                <label
-                                  key={file.path}
-                                  className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-onyx-hover"
-                                >
-                                  <span className="flex min-w-0 items-center gap-2">
-                                    <span
-                                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                        checked
-                                          ? "border-onyx-accent bg-onyx-accent text-onyx-on-accent"
-                                          : "border-onyx-border-strong bg-onyx-canvas"
-                                      }`}
-                                    >
-                                      {checked ? <Check size={11} strokeWidth={2.5} /> : null}
-                                    </span>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={() => toggleOptionalFile(file.path)}
-                                      className="sr-only"
-                                    />
-                                    <span className="font-mono-tech truncate text-[11px] text-onyx-ink">
-                                      {file.path}
-                                    </span>
-                                  </span>
-                                  {file.fileSize ? (
-                                    <span className="font-mono-tech shrink-0 text-[10px] text-onyx-muted">
-                                      {formatBytes(file.fileSize)}
-                                    </span>
-                                  ) : null}
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-mono-tech rounded-md border border-onyx-border bg-onyx-canvas px-2 py-0.5 text-onyx-ink">
+                          MC {inspected.minecraftVersion}
+                        </span>
+                        <LoaderBadge loader={inspected.loader} />
+                        {inspected.loaderVersion ? (
+                          <span className="font-mono-tech text-onyx-muted">
+                            {inspected.loaderVersion}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="font-mono-tech mt-2.5 flex flex-wrap items-center gap-2 text-[11px] text-onyx-secondary">
+                        <span>{inspected.requiredFilesCount} obrigatorios</span>
+                        {inspected.overridesCount > 0 ? (
+                          <span>· {inspected.overridesCount} overrides</span>
+                        ) : null}
+                        {inspected.totalDownloadBytes ? (
+                          <span>· {formatBytes(inspected.totalDownloadBytes)}</span>
+                        ) : null}
+                      </div>
+
+                      {inspected.unsupportedFilesCount > 0 ? (
+                        <p className="mt-2 text-[11px] text-onyx-muted">
+                          {inspected.unsupportedFilesCount} arquivo(s) apenas servidor serao ignorados.
+                        </p>
                       ) : null}
                     </div>
-                  ) : null}
+
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-medium text-onyx-secondary">
+                        Nome da instancia
+                      </span>
+                      <input
+                        type="text"
+                        required
+                        value={importName}
+                        onChange={(e) => setImportName(e.target.value)}
+                        placeholder="Nome da instancia"
+                        className="w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-[13px] text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
+                      />
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-onyx-secondary">Emblema</span>
+                      <div className="flex flex-wrap gap-2">
+                        {INSTANCE_ICON_KEYS.map((key) => {
+                          const selected = importIconKey === key;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => setImportIconKey(key)}
+                              aria-label={`Emblema ${key}`}
+                              className={`anim-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border ${
+                                selected
+                                  ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"
+                                  : "border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
+                              }`}
+                            >
+                              <InstanceCrestIcon iconKey={key} size={17} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right: Optional Files Panel */}
+                  <div className="flex flex-col md:col-span-6">
+                    {inspected.optionalFiles.length > 0 ? (
+                      <div className="flex flex-1 flex-col rounded-xl border border-onyx-border bg-onyx-surface/70">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setOptionalsExpanded((v) => !v)}
+                            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-onyx-ink"
+                          >
+                            {optionalsExpanded ? (
+                              <ChevronDown size={14} className="text-onyx-muted" />
+                            ) : (
+                              <ChevronRight size={14} className="text-onyx-muted" />
+                            )}
+                            <Layers size={13} className="text-onyx-accent" />
+                            Arquivos opcionais
+                            <span className="font-mono-tech text-[11px] text-onyx-muted">
+                              ({importOptionalPolicy === "skip"
+                                ? `0/${inspected.optionalFiles.length}`
+                                : `${selectedOptionals.size}/${inspected.optionalFiles.length}`})
+                            </span>
+                          </button>
+
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                { id: "enable", label: "Ativar" },
+                                { id: "disable", label: "Desativar" },
+                                { id: "skip", label: "Ignorar" },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setImportOptionalPolicy(opt.id)}
+                                className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                  importOptionalPolicy === opt.id
+                                    ? "border-onyx-accent/50 bg-onyx-accent/14 text-onyx-accent"
+                                    : "border-onyx-border bg-onyx-dock text-onyx-muted hover:text-onyx-ink"
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {optionalsExpanded && importOptionalPolicy !== "skip" ? (
+                          <div className="flex-1 border-t border-onyx-border/70 px-3.5 py-2.5">
+                            <div className="mb-2 flex items-center justify-end gap-3 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedOptionals(
+                                    new Set(inspected.optionalFiles.map((f) => f.path)),
+                                  )
+                                }
+                                className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
+                              >
+                                Marcar todos
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedOptionals(new Set())}
+                                className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
+                              >
+                                Desmarcar todos
+                              </button>
+                            </div>
+                            <div className="max-h-60 space-y-1 overflow-y-auto pr-1">
+                              {inspected.optionalFiles.map((file) => {
+                                const checked = selectedOptionals.has(file.path);
+                                return (
+                                  <label
+                                    key={file.path}
+                                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-onyx-hover"
+                                  >
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <span
+                                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                          checked
+                                            ? "border-onyx-accent bg-onyx-accent text-onyx-on-accent"
+                                            : "border-onyx-border-strong bg-onyx-canvas"
+                                        }`}
+                                      >
+                                        {checked ? <Check size={11} strokeWidth={2.5} /> : null}
+                                      </span>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => toggleOptionalFile(file.path)}
+                                        className="sr-only"
+                                      />
+                                      <span className="font-mono-tech truncate text-[11px] text-onyx-ink">
+                                        {file.path}
+                                      </span>
+                                    </span>
+                                    {file.fileSize ? (
+                                      <span className="font-mono-tech shrink-0 text-[10px] text-onyx-muted">
+                                        {formatBytes(file.fileSize)}
+                                      </span>
+                                    ) : null}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-onyx-border bg-onyx-surface/40 p-6 text-center text-xs text-onyx-muted">
+                        <Layers size={20} className="mb-2 text-onyx-muted/60" />
+                        Este modpack nao possui arquivos opcionais.
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3.5">
+            <div className="flex items-center justify-end gap-2 border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3">
               <button
                 type="button"
                 onClick={handleSafeClose}
