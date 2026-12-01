@@ -14,6 +14,7 @@ import {
   type GlobalSettings_Serialize,
   type InstallModResult_Serialize,
   type InstalledMod_Serialize,
+  type InstalledModVersionsResponse_Serialize,
   type InstanceGroup,
   type InstanceLogFile,
   type InstanceManifest_Serialize,
@@ -33,6 +34,8 @@ import {
   type ModProjectDetail_Serialize,
   type ModSearchQuery_Deserialize,
   type ModSearchResponse_Serialize,
+  type ModUpdateApplyInput,
+  type ModUpdateCheckResponse_Serialize,
   type ModVersionSummary_Serialize,
   type ReleaseChannel,
   type SavedServer_Serialize,
@@ -455,6 +458,19 @@ const mockInstalledMods: Record<string, InstalledMod_Serialize[]> = {
       sha512: "4a90de51b7710...",
       enabled: false,
       installedAtUtc: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+      iconBase64: null,
+    },
+    {
+      id: "mod_5",
+      instanceId: "01JONYX001SURVIVAL1214",
+      projectId: null,
+      versionId: null,
+      name: "CustomTweaks Local",
+      version: "1.0.0-custom",
+      fileName: "CustomTweaks-local-1.0.0.jar",
+      sha512: "00112233445566778899aabbccddeeff",
+      enabled: true,
+      installedAtUtc: new Date(Date.now() - 86400 * 1000 * 1).toISOString(),
       iconBase64: null,
     },
   ],
@@ -1437,6 +1453,304 @@ export const api = {
       return;
     }
     mockInstalledMods[instanceId] = (mockInstalledMods[instanceId] ?? []).filter((m) => m.id !== contentId);
+  },
+
+  async contentBatchToggleMods(
+    instanceId: string,
+    contentIds: string[],
+    enabled: boolean,
+  ): Promise<InstalledMod_Serialize[]> {
+    if (isTauriRuntime()) {
+      return commands.contentBatchToggleMods(instanceId, contentIds, enabled);
+    }
+    const idSet = new Set(contentIds);
+    const list = mockInstalledMods[instanceId] ?? [];
+    const updated: InstalledMod_Serialize[] = [];
+    for (const mod of list) {
+      if (idSet.has(mod.id)) {
+        mod.enabled = enabled;
+        updated.push(structuredClone(mod));
+      }
+    }
+    return updated;
+  },
+
+  async contentBatchRemoveMods(
+    instanceId: string,
+    contentIds: string[],
+    moveToTrash = true,
+  ): Promise<number> {
+    if (isTauriRuntime()) {
+      return commands.contentBatchRemoveMods(instanceId, contentIds, moveToTrash);
+    }
+    const idSet = new Set(contentIds);
+    const before = (mockInstalledMods[instanceId] ?? []).length;
+    mockInstalledMods[instanceId] = (mockInstalledMods[instanceId] ?? []).filter(
+      (m) => !idSet.has(m.id),
+    );
+    return before - mockInstalledMods[instanceId].length;
+  },
+
+  async contentListInstalledModVersions(
+    instanceId: string,
+    contentId: string,
+  ): Promise<InstalledModVersionsResponse_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentListInstalledModVersions(instanceId, contentId);
+    }
+    await delay(140);
+    const list = mockInstalledMods[instanceId] ?? [];
+    const mod = list.find((m) => m.id === contentId);
+    if (!mod) throw { code: "NOT_FOUND", details: { entity: "InstalledMod", id: contentId } };
+    if (!mod.projectId) {
+      return {
+        recognized: false,
+        modItem: structuredClone(mod),
+        versions: [],
+      };
+    }
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    const mcVer = inst?.minecraftVersion ?? "1.21.4";
+    const loader = inst?.loader ?? "fabric";
+    const baseSlug = mod.name.toLowerCase().replace(/\s+/g, "-");
+    const currentVerNum = mod.version ?? `0.6.5+mc${mcVer}`;
+    const versions: ModVersionSummary_Serialize[] = [
+      {
+        versionId: `ver_${baseSlug}_next`,
+        projectId: mod.projectId,
+        versionNumber: `0.6.6+mc${mcVer}`,
+        name: `${mod.name} 0.6.6`,
+        releaseType: "release",
+        datePublishedUtc: new Date(Date.now() - 86400 * 1000 * 1).toISOString(),
+        fileName: `${baseSlug}-${loader}-0.6.6+mc${mcVer}.jar`,
+        fileSize: 1_920_400,
+        sha512: "ff00aa112233445566778899aabbccdd",
+        changelog:
+          "## Correcoes e Melhorias\n- Otimizado o culling de entidades e blocos em chunks distantes.\n- Corrigido crash raro ao recarregar pacotes de recursos com F3+T.\n- Reduzido o uso de VRAM em GPUs integradas.",
+        dependencies: [{ projectId: "P7dR8mSH", versionId: null, dependencyType: "required" }],
+      },
+      {
+        versionId: mod.versionId ?? `ver_${baseSlug}_cur`,
+        projectId: mod.projectId,
+        versionNumber: currentVerNum,
+        name: `${mod.name} ${currentVerNum}`,
+        releaseType: "release",
+        datePublishedUtc: new Date(Date.now() - 86400 * 1000 * 10).toISOString(),
+        fileName: mod.fileName,
+        fileSize: 1_840_220,
+        sha512: mod.sha512,
+        changelog:
+          "## Notas da Versao Instalada\n- Compatibilidade estavel com Minecraft " +
+          mcVer +
+          ".\n- Melhorias gerais de performance.",
+        dependencies: [],
+      },
+      {
+        versionId: `ver_${baseSlug}_beta`,
+        projectId: mod.projectId,
+        versionNumber: `0.7.0-beta.1+mc${mcVer}`,
+        name: `${mod.name} 0.7.0 Beta 1`,
+        releaseType: "beta",
+        datePublishedUtc: new Date().toISOString(),
+        fileName: `${baseSlug}-${loader}-0.7.0-beta.1+mc${mcVer}.jar`,
+        fileSize: 2_010_800,
+        sha512: "bb99887766554433221100ffeeddccbb",
+        changelog:
+          "## Versao Experimental (Beta)\n- Novo pipeline assincrono de iluminacao.\n- Pode apresentar incompatibilidades com extensoes antigas.",
+        dependencies: [{ projectId: "P7dR8mSH", versionId: null, dependencyType: "required" }],
+      },
+    ];
+    return {
+      recognized: true,
+      modItem: structuredClone(mod),
+      versions,
+    };
+  },
+
+  async contentSwitchModVersion(
+    instanceId: string,
+    contentId: string,
+    targetVersionId: string,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<InstallModResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (ev) => onProgress({ ...ev, bytesPerSec: ev.bytesPerSec ?? null });
+      return commands.contentSwitchModVersion(instanceId, contentId, targetVersionId, taskId, ch);
+    }
+    const list = mockInstalledMods[instanceId] ?? [];
+    const target = list.find((m) => m.id === contentId);
+    if (!target) throw { code: "NOT_FOUND", details: { entity: "InstalledMod", id: contentId } };
+    const vers = await api.contentListInstalledModVersions(instanceId, contentId);
+    const chosen = vers.versions.find((v) => v.versionId === targetVersionId) ?? vers.versions[0];
+    for (const p of [30, 80, 100]) {
+      onProgress({
+        taskId,
+        kind: "content_install",
+        step: p < 100 ? "download" : "done",
+        current: p,
+        total: 100,
+        bytesPerSec: 14_000_000,
+        message: p < 100 ? "Baixando nova versao e dependencias..." : "Versao alterada",
+        state: p === 100 ? "succeeded" : "running",
+      });
+      await delay(120);
+    }
+    if (chosen) {
+      target.versionId = chosen.versionId;
+      target.version = chosen.versionNumber;
+      target.fileName = chosen.fileName;
+      target.sha512 = chosen.sha512;
+      target.installedAtUtc = new Date().toISOString();
+    }
+    return {
+      primary: structuredClone(target),
+      dependencies: [],
+      skippedAlreadyInstalled: [],
+    };
+  },
+
+  async contentCheckModUpdates(
+    instanceId: string,
+    contentIds: string[] | null,
+    channel: ReleaseChannel | null,
+  ): Promise<ModUpdateCheckResponse_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentCheckModUpdates(instanceId, contentIds, channel);
+    }
+    await delay(180);
+    const effChannel: ReleaseChannel = channel ?? "release";
+    const all = mockInstalledMods[instanceId] ?? [];
+    const subset =
+      contentIds && contentIds.length > 0
+        ? all.filter((m) => contentIds.includes(m.id))
+        : all;
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    const mcVer = inst?.minecraftVersion ?? "1.21.4";
+    const loader = inst?.loader ?? "fabric";
+
+    const items = subset.map((mod) => {
+      if (!mod.projectId) {
+        return {
+          contentId: mod.id,
+          name: mod.name,
+          fileName: mod.fileName,
+          enabled: mod.enabled,
+          projectId: null,
+          currentVersionId: null,
+          currentVersion: mod.version,
+          status: "unrecognized" as const,
+          latestVersion: null,
+        };
+      }
+      const slug = mod.name.toLowerCase().replace(/\s+/g, "-");
+      const nextRelId = `ver_${slug}_066`;
+      const nextBetaId = `ver_${slug}_070_beta`;
+      const wantsBeta = effChannel !== "release" && mod.projectId === "YL57xq9U";
+      const hasRelUpdate =
+        (mod.projectId === "AANobbMI" || mod.projectId === "mOgUt4GM") &&
+        mod.versionId !== nextRelId;
+
+      if (wantsBeta && mod.versionId !== nextBetaId) {
+        return {
+          contentId: mod.id,
+          name: mod.name,
+          fileName: mod.fileName,
+          enabled: mod.enabled,
+          projectId: mod.projectId,
+          currentVersionId: mod.versionId,
+          currentVersion: mod.version,
+          status: "updateAvailable" as const,
+          latestVersion: {
+            versionId: nextBetaId,
+            projectId: mod.projectId,
+            versionNumber: `1.9.0-beta.1+mc${mcVer}`,
+            name: `${mod.name} 1.9.0 Beta 1`,
+            releaseType: "beta",
+            datePublishedUtc: new Date().toISOString(),
+            fileName: `${slug}-${loader}-1.9.0-beta.1+mc${mcVer}.jar`,
+            fileSize: 2_120_000,
+            sha512: "ee112233445566778899",
+            changelog: "## Beta 1.9.0\n- Suporte antecipado a novos uniformes de shader.",
+            dependencies: [],
+          },
+        };
+      }
+      if (hasRelUpdate) {
+        return {
+          contentId: mod.id,
+          name: mod.name,
+          fileName: mod.fileName,
+          enabled: mod.enabled,
+          projectId: mod.projectId,
+          currentVersionId: mod.versionId,
+          currentVersion: mod.version,
+          status: "updateAvailable" as const,
+          latestVersion: {
+            versionId: nextRelId,
+            projectId: mod.projectId,
+            versionNumber: `0.6.6+mc${mcVer}`,
+            name: `${mod.name} 0.6.6`,
+            releaseType: "release",
+            datePublishedUtc: new Date(Date.now() - 3600 * 1000 * 6).toISOString(),
+            fileName: `${slug}-${loader}-0.6.6+mc${mcVer}.jar`,
+            fileSize: 1_940_120,
+            sha512: "cc998877665544332211",
+            changelog:
+              "## Changelog 0.6.6\n- Correcao de vazamento de memoria ao trocar de dimensao.\n- Melhoria de 12% na compilacao de chunks.",
+            dependencies: [],
+          },
+        };
+      }
+      return {
+        contentId: mod.id,
+        name: mod.name,
+        fileName: mod.fileName,
+        enabled: mod.enabled,
+        projectId: mod.projectId,
+        currentVersionId: mod.versionId,
+        currentVersion: mod.version,
+        status: "upToDate" as const,
+        latestVersion: null,
+      };
+    });
+
+    return {
+      instanceId,
+      channel: effChannel,
+      checkedCount: items.length,
+      updatesAvailableCount: items.filter((i) => i.status === "updateAvailable").length,
+      unrecognizedCount: items.filter((i) => i.status === "unrecognized").length,
+      items,
+    };
+  },
+
+  async contentEnqueueModUpdates(
+    instanceId: string,
+    updates: ModUpdateApplyInput[],
+  ): Promise<ContentQueueItem_Serialize[]> {
+    if (isTauriRuntime()) {
+      return commands.contentEnqueueModUpdates(instanceId, updates);
+    }
+    const enqueued: ContentQueueItem_Serialize[] = [];
+    for (const u of updates) {
+      const item = await api.contentEnqueueInstall(instanceId, u.title, {
+        kind: "exactVersion",
+        versionId: u.targetVersionId,
+        projectId: u.projectId,
+        contentKind: "mod",
+      });
+      // Update mock version while preserving enabled/.disabled
+      const list = mockInstalledMods[instanceId] ?? [];
+      const existing = list.find((m) => m.id === u.contentId);
+      if (existing) {
+        existing.versionId = u.targetVersionId;
+        existing.version = "0.6.6+mc1.21.4";
+      }
+      enqueued.push(item);
+    }
+    return enqueued;
   },
 
   async updaterCheck(includePrerelease: boolean | null): Promise<UpdateCheckResult_Serialize> {
