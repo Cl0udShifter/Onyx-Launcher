@@ -238,27 +238,29 @@ export function SkinsScreen({
 
   if (!currentAccount) {
     return (
-      <div className="mx-auto flex max-w-md flex-col items-center justify-center rounded-2xl border border-onyx-border bg-onyx-surface px-6 py-12 text-center">
-        <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-onyx-border-strong bg-onyx-raised text-onyx-accent">
-          <UserRound size={22} />
-        </span>
-        <h2 className="text-sm font-semibold text-onyx-ink">Nenhuma conta conectada</h2>
-        <p className="mt-1 text-xs text-onyx-secondary">
-          Adicione uma conta Microsoft (MSA) ou Offline para gerenciar skins e capes.
-        </p>
-        <button
-          type="button"
-          onClick={onOpenAccountsSettings}
-          className="anim-btn mt-4 cursor-pointer rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
-        >
-          Gerenciar Contas
-        </button>
+      <div className="flex h-full items-center justify-center p-6">
+        <div className="mx-auto flex max-w-md flex-col items-center justify-center rounded-2xl border border-onyx-border bg-onyx-surface px-6 py-12 text-center">
+          <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-onyx-border-strong bg-onyx-raised text-onyx-accent">
+            <UserRound size={22} />
+          </span>
+          <h2 className="text-sm font-semibold text-onyx-ink">Nenhuma conta conectada</h2>
+          <p className="mt-1 text-xs text-onyx-secondary">
+            Adicione uma conta Microsoft (MSA) ou Offline para gerenciar skins e capes.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenAccountsSettings}
+            className="anim-btn mt-4 cursor-pointer rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
+          >
+            Gerenciar Contas
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-5 lg:h-[calc(100vh-100px)] lg:flex-row">
+    <div className="flex flex-col gap-5 p-6 lg:h-[calc(100vh-52px)] lg:flex-row">
       {/* LEFT COLUMN: 3D CHARACTER STAGE */}
       <aside className="onyx-facet flex shrink-0 flex-col overflow-hidden rounded-2xl border border-onyx-border bg-onyx-surface lg:w-[340px] xl:w-[380px]">
         {/* Account Header */}
@@ -401,7 +403,7 @@ export function SkinsScreen({
       </aside>
 
       {/* RIGHT COLUMN: SKINS LIBRARY + CAPES */}
-      <div className="min-w-0 flex-1 space-y-6 overflow-y-auto pr-1">
+      <div className="min-w-0 flex-1 space-y-6 overflow-y-auto pt-0.5 pr-1">
         {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
 
         {currentAccount.kind === "offline" ? (
