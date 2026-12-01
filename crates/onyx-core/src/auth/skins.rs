@@ -623,6 +623,45 @@ impl AuthService {
         build_skin_preview_from_bytes(&raw, variant)
     }
 
+    /// Ensures the account's currently equipped skin PNG is present in the local skin library
+    /// (deduplicated by normalized SHA-256 so repeated calls never create duplicates).
+    fn ensure_account_skin_in_library(&self, account: &Account, raw_bytes: &[u8]) {
+        let Ok(normalized) = normalize_skin_png(raw_bytes) else {
+            return;
+        };
+        let sha256 = hex::encode(Sha256::digest(&normalized.png_bytes));
+        let Ok(_guard) = self.accounts_lock.lock() else {
+            return;
+        };
+        let Ok(mut entries) = self.load_skin_library_unlocked() else {
+            return;
+        };
+        if entries.iter().any(|e| {
+            e.sha256 == sha256 && self.skin_library_files_dir().join(&e.file_name).is_file()
+        }) {
+            return;
+        }
+        let id = Ulid::new().to_string();
+        let file_name = format!("{id}.png");
+        let dest = self.skin_library_files_dir().join(&file_name);
+        if write_bytes_atomic(&dest, &normalized.png_bytes).is_err() {
+            return;
+        }
+        entries.insert(
+            0,
+            StoredSkinEntry {
+                id,
+                name: account.username.clone(),
+                variant: account.skin_variant,
+                file_name,
+                sha256,
+                converted_from_legacy: normalized.converted_from_legacy,
+                created_at_utc: Utc::now().to_rfc3339(),
+            },
+        );
+        let _ = self.save_skin_library_unlocked(&entries);
+    }
+
     /// Returns visual preview data (`SkinPreview` + cape previews) for any MSA or Offline account.
     pub async fn get_account_visuals(
         &self,
@@ -631,9 +670,10 @@ impl AuthService {
     ) -> CoreResult<AccountProfileVisuals> {
         let account = self.get_account(account_id)?;
         let skin_preview = match account.skin_path.as_deref() {
-            Some(path) => std::fs::read(path)
-                .ok()
-                .and_then(|bytes| build_skin_preview_from_bytes(&bytes, account.skin_variant).ok()),
+            Some(path) => std::fs::read(path).ok().and_then(|bytes| {
+                self.ensure_account_skin_in_library(&account, &bytes);
+                build_skin_preview_from_bytes(&bytes, account.skin_variant).ok()
+            }),
             None => None,
         };
 

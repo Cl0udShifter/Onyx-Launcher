@@ -4616,3 +4616,43 @@ async fn skins_online_catalog_player_lookup_https_guard_import_and_apply() {
     );
     assert_eq!(auth.list_local_skins().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn account_current_skin_is_automatically_synced_to_library_without_duplicates() {
+    use onyx_core::auth::SkinVariant;
+
+    let (dir, core) = setup_test_core();
+    let offline = core.auth.add_offline_account("CloudShifter").unwrap();
+
+    let skin_png = make_test_png(64, 64, [42, 160, 95, 255]);
+    let skin_file = dir.path().join("current_skin.png");
+    std::fs::write(&skin_file, &skin_png).unwrap();
+
+    core.auth
+        .set_offline_account_skin(&offline.id, Some(&skin_file), SkinVariant::Slim)
+        .unwrap();
+
+    // Library starts empty before visuals are loaded
+    assert!(core.auth.list_local_skins().unwrap().is_empty());
+
+    // First visuals fetch auto-syncs the current account skin into the local library
+    let visuals = core
+        .auth
+        .get_account_visuals(&offline.id, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(visuals.skin_preview.is_some());
+
+    let lib = core.auth.list_local_skins().unwrap();
+    assert_eq!(lib.len(), 1);
+    assert_eq!(lib[0].name, "CloudShifter");
+    assert_eq!(lib[0].variant, SkinVariant::Slim);
+
+    // Calling get_account_visuals again must deduplicate by SHA-256 (no duplicate entries)
+    let _ = core
+        .auth
+        .get_account_visuals(&offline.id, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(core.auth.list_local_skins().unwrap().len(), 1);
+}

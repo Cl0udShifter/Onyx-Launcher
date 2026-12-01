@@ -106,12 +106,11 @@ export function SkinsScreen({
     setLoading(true);
     setError(null);
     try {
-      const [lib, vis] = await Promise.all([
-        api.skinLibraryList(),
-        currentAccount ? api.accountGetVisuals(currentAccount.id) : Promise.resolve(null),
-      ]);
-      setLibrary(lib);
+      // Fetch account visuals first so the core auto-syncs the current skin into the local library
+      const vis = currentAccount ? await api.accountGetVisuals(currentAccount.id) : null;
+      const lib = await api.skinLibraryList();
       setVisuals(vis);
+      setLibrary(lib);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {

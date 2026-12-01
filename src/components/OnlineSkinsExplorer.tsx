@@ -8,7 +8,6 @@ import {
   Loader2,
   Search,
   Shirt,
-  Sparkles,
   UserSearch,
 } from "lucide-react";
 import { api } from "../lib/api";
@@ -45,6 +44,84 @@ interface OnlineSkinsExplorerProps {
 }
 
 type OnlineSourceMode = "catalog" | "player" | "url";
+
+/**
+ * Renders the 8x8 Minecraft face (base head + 3D hat overlay) directly from a skin PNG URL
+ * without requiring CORS or extra backend round-trips, supporting both 64x64 and 64x32 skins.
+ */
+function SkinFaceThumb({
+  textureUrl,
+  cachedAvatarBase64,
+  loading,
+}: {
+  textureUrl: string;
+  cachedAvatarBase64?: string | null;
+  loading: boolean;
+}) {
+  const [imgHeight, setImgHeight] = useState<number>(64);
+  const [failed, setFailed] = useState(false);
+
+  if (loading) {
+    return <Loader2 size={14} className="spin-fast text-onyx-accent" />;
+  }
+
+  const cachedUri = toImageDataUri(cachedAvatarBase64);
+  if (cachedUri) {
+    return (
+      <img
+        src={cachedUri}
+        alt=""
+        style={{ imageRendering: "pixelated" }}
+        className="h-full w-full object-cover"
+      />
+    );
+  }
+
+  if (failed || !textureUrl) {
+    return <Shirt size={15} className="text-onyx-muted" />;
+  }
+
+  // Container is 40x40px representing an 8x8 pixel region (scale = 5x).
+  // Base face is at (8, 8); hat overlay is at (40, 8).
+  const isLegacy = imgHeight === 32;
+  const sheetHeightPx = isLegacy ? 160 : 320;
+
+  return (
+    <span className="relative block h-10 w-10 overflow-hidden bg-onyx-canvas">
+      <img
+        src={textureUrl}
+        alt=""
+        loading="lazy"
+        onLoad={(e) => {
+          const h = e.currentTarget.naturalHeight;
+          if (h === 32 || h === 64) setImgHeight(h);
+        }}
+        onError={() => setFailed(true)}
+        style={{
+          imageRendering: "pixelated",
+          width: 320,
+          height: sheetHeightPx,
+          maxWidth: "none",
+          transform: "translate(-40px, -40px)",
+        }}
+        className="pointer-events-none absolute left-0 top-0 select-none"
+      />
+      <img
+        src={textureUrl}
+        alt=""
+        loading="lazy"
+        style={{
+          imageRendering: "pixelated",
+          width: 320,
+          height: sheetHeightPx,
+          maxWidth: "none",
+          transform: "translate(-200px, -40px)",
+        }}
+        className="pointer-events-none absolute left-0 top-0 select-none"
+      />
+    </span>
+  );
+}
 
 export function OnlineSkinsExplorer({
   account,
@@ -110,7 +187,7 @@ export function OnlineSkinsExplorer({
           sort,
           after: reset ? null : cursorOverride ?? null,
           limit: 24,
-          namedOnly: true,
+          namedOnly: false,
         });
         if (epoch !== searchEpochRef.current) return;
         setNextCursor(res.nextCursor);
@@ -152,7 +229,7 @@ export function OnlineSkinsExplorer({
 
   // Automatic infinite scroll via IntersectionObserver
   useEffect(() => {
-    if (mode !== "catalog" || !nextCursor) return;
+    if (mode !== "catalog" || loadingList || !nextCursor) return;
     const sentinel = sentinelRef.current;
     const root = scrollRootRef.current;
     if (!sentinel) return;
@@ -167,7 +244,7 @@ export function OnlineSkinsExplorer({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [mode, nextCursor, skins.length, runSearch, scrollRootRef]);
+  }, [mode, loadingList, nextCursor, skins.length, runSearch, scrollRootRef]);
 
   async function handleSelectCatalogSkin(item: OnlineSkinSummary_Serialize) {
     setError(null);
@@ -500,7 +577,6 @@ export function OnlineSkinsExplorer({
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
                 {skins.map((item) => {
                   const cached = detailCache[item.uuid];
-                  const cachedAvatar = toImageDataUri(cached?.preview.avatarBase64);
                   const isSelected = selectedOnline?.key === `mineskin:${item.uuid}`;
                   const isLoadingItem = loadingUuid === item.uuid;
                   return (
@@ -515,18 +591,11 @@ export function OnlineSkinsExplorer({
                       }`}
                     >
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary">
-                        {isLoadingItem ? (
-                          <Loader2 size={14} className="spin-fast text-onyx-accent" />
-                        ) : cachedAvatar ? (
-                          <img
-                            src={cachedAvatar}
-                            alt=""
-                            style={{ imageRendering: "pixelated" }}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <Sparkles size={15} className="text-onyx-muted" />
-                        )}
+                        <SkinFaceThumb
+                          textureUrl={item.textureUrl}
+                          cachedAvatarBase64={cached?.preview.avatarBase64}
+                          loading={isLoadingItem}
+                        />
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-semibold text-onyx-ink">

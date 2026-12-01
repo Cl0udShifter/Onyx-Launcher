@@ -2593,7 +2593,7 @@ export const api = {
         shortId: item.shortId,
         name: item.name,
         textureHash: `hash_${item.uuid}`,
-        textureUrl: `https://textures.minecraft.net/texture/${item.uuid}`,
+        textureUrl: `data:image/png;base64,${makeMockSkinDataBase64(item.primary, item.accent, item.hair)}`,
         timestampMs: Date.now() - (start + idx) * 86400 * 1000,
       })),
       nextCursor: nextIdx < ordered.length ? String(nextIdx) : null,
