@@ -21,6 +21,8 @@ pub enum ContentInstallTarget {
         preferred_channel: Option<ReleaseChannel>,
         #[serde(rename = "contentKind", default)]
         content_kind: ContentKind,
+        #[serde(rename = "optionalVersionIds", default)]
+        optional_version_ids: Vec<String>,
     },
     ExactVersion {
         #[serde(rename = "versionId")]
@@ -29,6 +31,8 @@ pub enum ContentInstallTarget {
         project_id: Option<String>,
         #[serde(rename = "contentKind", default)]
         content_kind: ContentKind,
+        #[serde(rename = "optionalVersionIds", default)]
+        optional_version_ids: Vec<String>,
     },
     SwitchVersion {
         #[serde(rename = "contentId")]
@@ -126,6 +130,7 @@ impl ContentInstallQueue {
                 version_id,
                 project_id,
                 content_kind,
+                ..
             } => (project_id.clone(), Some(version_id.clone()), *content_kind),
             ContentInstallTarget::SwitchVersion {
                 version_id,
@@ -211,57 +216,101 @@ impl ContentInstallQueue {
                 });
             };
 
-            let res = match target {
+            let (mut res, optional_version_ids, optional_kind) = match target {
                 ContentInstallTarget::Latest {
                     project_id,
                     preferred_channel,
                     content_kind,
+                    optional_version_ids,
                 } => {
-                    content
+                    let r = content
                         .install_latest_for_kind(
                             &instance_id,
                             &project_id,
                             content_kind,
                             preferred_channel,
                             &tid,
-                            progress_cb,
+                            progress_cb.clone(),
                             &cancel,
                         )
-                        .await
+                        .await;
+                    (r, optional_version_ids, content_kind)
                 }
                 ContentInstallTarget::ExactVersion {
                     version_id,
                     content_kind,
+                    optional_version_ids,
                     ..
                 } => {
-                    content
+                    let r = content
                         .install_version_for_kind(
                             &instance_id,
                             &version_id,
                             content_kind,
                             &tid,
-                            progress_cb,
+                            progress_cb.clone(),
                             &cancel,
                         )
-                        .await
+                        .await;
+                    (r, optional_version_ids, content_kind)
                 }
                 ContentInstallTarget::SwitchVersion {
                     content_id,
                     version_id,
                     ..
                 } => {
-                    content
+                    let r = content
                         .switch_mod_version(
                             &instance_id,
                             &content_id,
                             &version_id,
                             &tid,
-                            progress_cb,
+                            progress_cb.clone(),
+                            &cancel,
+                        )
+                        .await;
+                    (r, Vec::new(), ContentKind::Mod)
+                }
+            };
+
+            if let Ok(ref mut installed) = res
+                && !optional_version_ids.is_empty()
+            {
+                for opt_vid in optional_version_ids {
+                    let trimmed = opt_vid.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if cancel.is_cancelled() {
+                        res = Err(CoreError::Cancelled);
+                        break;
+                    }
+                    match content
+                        .install_version_for_kind(
+                            &instance_id,
+                            trimmed,
+                            optional_kind,
+                            &tid,
+                            progress_cb.clone(),
                             &cancel,
                         )
                         .await
+                    {
+                        Ok(opt_res) => {
+                            installed.dependencies.push(opt_res.primary);
+                            installed.dependencies.extend(opt_res.dependencies);
+                        }
+                        Err(CoreError::Cancelled) => {
+                            res = Err(CoreError::Cancelled);
+                            break;
+                        }
+                        Err(err) => {
+                            res = Err(err);
+                            break;
+                        }
+                    }
                 }
-            };
+            }
 
             tasks.finish(&tid);
 
@@ -333,6 +382,7 @@ impl ContentInstallQueue {
                     version_id: upd.target_version_id,
                     project_id: Some(upd.project_id),
                     content_kind: ContentKind::Mod,
+                    optional_version_ids: Vec::new(),
                 },
                 observer.clone(),
             )?;

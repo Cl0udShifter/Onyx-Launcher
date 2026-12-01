@@ -1854,6 +1854,7 @@ async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
                 project_id: "AANobbMI".to_string(),
                 preferred_channel: Some(ReleaseChannel::Release),
                 content_kind: Default::default(),
+                optional_version_ids: Vec::new(),
             },
             Some(spy.clone()),
         )
@@ -1870,6 +1871,7 @@ async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
                 project_id: "AANobbMI".to_string(),
                 preferred_channel: Some(ReleaseChannel::Release),
                 content_kind: Default::default(),
+                optional_version_ids: Vec::new(),
             },
             Some(spy.clone()),
         )
@@ -1915,6 +1917,7 @@ fn content_queue_enqueue_does_not_panic_outside_tokio_runtime() {
                 project_id: "AANobbMI".to_string(),
                 preferred_channel: Some(ReleaseChannel::Release),
                 content_kind: Default::default(),
+                optional_version_ids: Vec::new(),
             },
             None,
         )
@@ -4615,6 +4618,292 @@ async fn skins_online_catalog_player_lookup_https_guard_import_and_apply() {
         "Notch Copy"
     );
     assert_eq!(auth.list_local_skins().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn mod_dependency_analysis_bidirectional_conflicts_optional_install_and_instance_audit() {
+    use onyx_core::content::{
+        ContentInstallTarget, ContentKind, ContentQueueStatus, ContentService,
+        ModConflictDirection, ReleaseChannel,
+    };
+    use sha2::{Digest, Sha512};
+
+    let (_dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "DepsConflictTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let mod_a_bytes = b"mod-a-bytes";
+    let mod_b_bytes = b"mod-b-bytes";
+    let req_lib_bytes = b"req-lib-bytes";
+    let opt_addon_bytes = b"opt-addon-bytes";
+    let opt_req_bytes = b"opt-req-bytes";
+
+    let mod_a_sha = hex::encode(Sha512::digest(mod_a_bytes));
+    let mod_b_sha = hex::encode(Sha512::digest(mod_b_bytes));
+    let req_lib_sha = hex::encode(Sha512::digest(req_lib_bytes));
+    let opt_addon_sha = hex::encode(Sha512::digest(opt_addon_bytes));
+    let opt_req_sha = hex::encode(Sha512::digest(opt_req_bytes));
+
+    // Installed Mod A declares incompatibility with Mod B
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_a"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_a",
+            "project_id": "proj_a",
+            "version_number": "1.0.0",
+            "name": "Mod A 1.0",
+            "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z",
+            "dependencies": [
+                { "project_id": "proj_b", "version_id": null, "dependency_type": "incompatible" }
+            ],
+            "files": [{
+                "url": format!("{base}/cdn/mod-a.jar"),
+                "filename": "mod-a-1.0.jar",
+                "primary": true,
+                "size": mod_a_bytes.len(),
+                "hashes": { "sha512": mod_a_sha }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    // Incoming Mod B requires req_lib, suggests opt_addon, and is mutually incompatible with Mod A
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_b"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_b",
+            "project_id": "proj_b",
+            "version_number": "2.0.0",
+            "name": "Mod B 2.0",
+            "version_type": "release",
+            "date_published": "2026-02-01T00:00:00Z",
+            "dependencies": [
+                { "project_id": "proj_req", "version_id": "ver_req", "dependency_type": "required" },
+                { "project_id": "proj_opt", "version_id": "ver_opt", "dependency_type": "optional" },
+                { "project_id": "proj_a", "version_id": null, "dependency_type": "incompatible" }
+            ],
+            "files": [{
+                "url": format!("{base}/cdn/mod-b.jar"),
+                "filename": "mod-b-2.0.jar",
+                "primary": true,
+                "size": mod_b_bytes.len(),
+                "hashes": { "sha512": mod_b_sha }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_req"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_req",
+            "project_id": "proj_req",
+            "version_number": "1.1.0",
+            "name": "Required Lib 1.1",
+            "version_type": "release",
+            "date_published": "2026-01-10T00:00:00Z",
+            "dependencies": [],
+            "files": [{
+                "url": format!("{base}/cdn/req-lib.jar"),
+                "filename": "req-lib-1.1.jar",
+                "primary": true,
+                "size": req_lib_bytes.len(),
+                "hashes": { "sha512": req_lib_sha }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    // Optional addon has its own required dependency (proj_opt_req)
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_opt"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_opt",
+            "project_id": "proj_opt",
+            "version_number": "0.9.0",
+            "name": "Optional Addon 0.9",
+            "version_type": "release",
+            "date_published": "2026-01-15T00:00:00Z",
+            "dependencies": [
+                { "project_id": "proj_opt_req", "version_id": "ver_opt_req", "dependency_type": "required" }
+            ],
+            "files": [{
+                "url": format!("{base}/cdn/opt-addon.jar"),
+                "filename": "opt-addon-0.9.jar",
+                "primary": true,
+                "size": opt_addon_bytes.len(),
+                "hashes": { "sha512": opt_addon_sha }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_opt_req"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_opt_req",
+            "project_id": "proj_opt_req",
+            "version_number": "1.0.0",
+            "name": "Opt Required Core",
+            "version_type": "release",
+            "date_published": "2026-01-12T00:00:00Z",
+            "dependencies": [],
+            "files": [{
+                "url": format!("{base}/cdn/opt-req.jar"),
+                "filename": "opt-req-1.0.jar",
+                "primary": true,
+                "size": opt_req_bytes.len(),
+                "hashes": { "sha512": opt_req_sha }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "id": "proj_a", "title": "Mod A", "description": "Alpha", "icon_url": null },
+            { "id": "proj_b", "title": "Mod B", "description": "Beta", "icon_url": null },
+            { "id": "proj_req", "title": "Required Lib", "description": "Core lib", "icon_url": null },
+            { "id": "proj_opt", "title": "Optional Addon", "description": "Nice extra", "icon_url": "https://cdn.modrinth.com/icon.png" }
+        ])))
+        .mount(&server)
+        .await;
+
+    for (p, body) in [
+        ("/cdn/mod-a.jar", mod_a_bytes.as_slice()),
+        ("/cdn/mod-b.jar", mod_b_bytes.as_slice()),
+        ("/cdn/req-lib.jar", req_lib_bytes.as_slice()),
+        ("/cdn/opt-addon.jar", opt_addon_bytes.as_slice()),
+        ("/cdn/opt-req.jar", opt_req_bytes.as_slice()),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
+            .mount(&server)
+            .await;
+    }
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        format!("{base}/v2"),
+    );
+
+    // 1. Install Mod A first
+    let installed_a = content
+        .install_mod(&inst.id, "ver_a", "t-install-a", |_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+
+    // 2. Analyze installing Mod B while Mod A is active -> mutual conflict + 1 required + 1 optional
+    let analysis = content
+        .analyze_mod_install(
+            &inst.id,
+            None,
+            Some("ver_b"),
+            Some(ReleaseChannel::Release),
+            false,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(analysis.has_conflicts);
+    assert_eq!(analysis.conflicts.len(), 1);
+    assert_eq!(analysis.conflicts[0].direction, ModConflictDirection::Mutual);
+    assert_eq!(analysis.conflicts[0].target_project_id, "proj_a");
+    assert_eq!(analysis.required_dependencies.len(), 1);
+    assert_eq!(analysis.required_dependencies[0].project_id, "proj_req");
+    assert_eq!(analysis.optional_dependencies.len(), 1);
+    assert_eq!(analysis.optional_dependencies[0].project_id, "proj_opt");
+    assert_eq!(analysis.optional_dependencies[0].title, "Optional Addon");
+
+    // 3. Disable Mod A -> default analysis (include_disabled=false) reports no active conflict
+    content.toggle_mod(&inst.id, &installed_a.id, false).unwrap();
+    let analysis_no_disabled = content
+        .analyze_mod_install(&inst.id, None, Some("ver_b"), None, false, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(!analysis_no_disabled.has_conflicts);
+
+    let analysis_with_disabled = content
+        .analyze_mod_install(&inst.id, None, Some("ver_b"), None, true, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(analysis_with_disabled.has_conflicts);
+
+    // 4. Enqueue Mod B + selected optionalVersionIds = ["ver_opt"]
+    let q_item = core
+        .content_queue
+        .enqueue(
+            content.clone(),
+            core.tasks.clone(),
+            inst.id.clone(),
+            "Mod B".to_string(),
+            ContentInstallTarget::ExactVersion {
+                version_id: "ver_b".to_string(),
+                project_id: Some("proj_b".to_string()),
+                content_kind: ContentKind::Mod,
+                optional_version_ids: vec!["ver_opt".to_string()],
+            },
+            None,
+        )
+        .unwrap();
+
+    for _ in 0..100 {
+        let items = core.content_queue.list(Some(&inst.id)).unwrap();
+        if let Some(it) = items.iter().find(|i| i.task_id == q_item.task_id)
+            && !it.status.is_active()
+        {
+            assert_eq!(it.status, ContentQueueStatus::Installed);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let mods_now = content.list_installed_mods(&inst.id).unwrap();
+    // Should contain Mod A (disabled), Mod B, req_lib, opt_addon, opt_req
+    assert_eq!(mods_now.len(), 5);
+    assert!(mods_now.iter().any(|m| m.project_id.as_deref() == Some("proj_opt")));
+    assert!(mods_now.iter().any(|m| m.project_id.as_deref() == Some("proj_opt_req")));
+
+    // 5. Re-enable Mod A and disable req_lib -> instance pre-launch audit catches BOTH conflict and disabled required dep!
+    content.toggle_mod(&inst.id, &installed_a.id, true).unwrap();
+    let req_mod = mods_now
+        .iter()
+        .find(|m| m.project_id.as_deref() == Some("proj_req"))
+        .unwrap();
+    content.toggle_mod(&inst.id, &req_mod.id, false).unwrap();
+
+    let report = content
+        .check_instance_conflicts(&inst.id, false, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(report.has_issues);
+    assert_eq!(report.conflicts.len(), 1);
+    assert_eq!(report.conflicts[0].direction, ModConflictDirection::Mutual);
+    assert_eq!(report.missing_required.len(), 1);
+    assert_eq!(report.missing_required[0].missing_project_id, "proj_req");
+    assert_eq!(
+        report.missing_required[0].disabled_content_id.as_deref(),
+        Some(req_mod.id.as_str())
+    );
 }
 
 #[tokio::test]

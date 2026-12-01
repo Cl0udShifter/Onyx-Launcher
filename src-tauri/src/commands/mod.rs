@@ -9,11 +9,11 @@ use onyx_core::auth::{
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
     ContentQueueUpdatedEvent, InstallModResult, InstalledMod, InstalledModVersionsResponse,
-    LocalPackItem, ModCategory, ModProjectDetail, ModSearchQuery, ModSearchResponse,
-    ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary, ModpackSearchQuery,
-    MrpackExportInput, MrpackExportResult, MrpackImportInput, MrpackImportResult,
-    MrpackInspectResult, MrpackUpdateCheckResult, MrpackUpdateInput, MrpackUpdateResult,
-    ReleaseChannel,
+    InstanceDependencyReport, LocalPackItem, ModCategory, ModInstallAnalysis, ModProjectDetail,
+    ModSearchQuery, ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse,
+    ModVersionSummary, ModpackSearchQuery, MrpackExportInput, MrpackExportResult,
+    MrpackImportInput, MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult,
+    MrpackUpdateInput, MrpackUpdateResult, ReleaseChannel,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
@@ -1001,6 +1001,44 @@ pub fn content_open_folder(
     kind: ContentKind,
 ) -> CoreResult<()> {
     core.content.open_content_folder(&instance_id, kind)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_analyze_mod_install(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    project_id: Option<String>,
+    version_id: Option<String>,
+    preferred_channel: Option<ReleaseChannel>,
+    include_disabled: Option<bool>,
+) -> CoreResult<ModInstallAnalysis> {
+    core.content
+        .analyze_mod_install(
+            &instance_id,
+            project_id.as_deref(),
+            version_id.as_deref(),
+            preferred_channel,
+            include_disabled.unwrap_or(false),
+            &CancellationToken::new(),
+        )
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_check_instance_conflicts(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    include_disabled: Option<bool>,
+) -> CoreResult<InstanceDependencyReport> {
+    core.content
+        .check_instance_conflicts(
+            &instance_id,
+            include_disabled.unwrap_or(false),
+            &CancellationToken::new(),
+        )
+        .await
 }
 
 #[tauri::command]

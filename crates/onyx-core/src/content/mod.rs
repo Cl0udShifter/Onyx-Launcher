@@ -1,3 +1,4 @@
+pub mod deps;
 pub mod mrpack;
 pub mod packs;
 pub mod queue;
@@ -22,6 +23,10 @@ use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
 use crate::storage::{ContentIndexRecord, DataPaths, Database};
 
+pub use deps::{
+    InstanceDependencyReport, MissingDependencyItem, ModConflictDirection, ModConflictItem,
+    ModInstallAnalysis, ResolvedDependencyItem,
+};
 pub use mrpack::{
     MRPACK_ALLOWED_HOSTS, ModpackSearchQuery, MrpackExportInput, MrpackExportResult,
     MrpackImportInput, MrpackImportResult, MrpackInspectResult, MrpackOptionalFileInfo,

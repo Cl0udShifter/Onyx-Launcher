@@ -174,7 +174,14 @@ Subtipos de erro:
 - `ModUpdateApplyInput`: `{ contentId: String, title: String, projectId: String, targetVersionId: String }`
 - `LocalPackItem`: `{ instanceId: String, kind: ContentKind, fileName: String, name: String, description: Option<String>, packFormat: Option<i32>, iconBase64: Option<String>, sizeBytes: u64, isDirectory: bool, enabled: bool, projectId: Option<String>, versionId: Option<String>, version: Option<String>, modifiedAtUtc: String }`
 - `InstallModResult`: `{ primary: InstalledMod, dependencies: Vec<InstalledMod>, skippedAlreadyInstalled: Vec<String> }`
-- `ContentInstallTarget`: `{ kind: "latest", projectId: String, preferredChannel?: Option<ReleaseChannel>, contentKind?: ContentKind }` ou `{ kind: "exactVersion", versionId: String, projectId?: Option<String>, contentKind?: ContentKind }`
+- `ContentInstallTarget`: `{ kind: "latest", projectId: String, preferredChannel?: Option<ReleaseChannel>, contentKind?: ContentKind, optionalVersionIds?: Vec<String> }` ou `{ kind: "exactVersion", versionId: String, projectId?: Option<String>, contentKind?: ContentKind, optionalVersionIds?: Vec<String> }`
+- **Resolução Avançada de Dependências e Conflitos**:
+  - `ResolvedDependencyItem`: `{ projectId: String, versionId: Option<String>, title: String, description: String, iconUrl: Option<String>, versionNumber: Option<String>, fileName: Option<String>, alreadyInstalled: bool, disabledInInstance: bool }`
+  - `ModConflictDirection`: `"incomingDeclaresIncompatible" | "installedDeclaresIncompatible" | "mutual"`
+  - `ModConflictItem`: `{ sourceProjectId: String, sourceName: String, targetProjectId: String, targetName: String, targetContentId: Option<String>, targetEnabled: bool, direction: ModConflictDirection }`
+  - `ModInstallAnalysis`: `{ projectId: String, versionId: String, versionNumber: String, title: String, requiredDependencies: Vec<ResolvedDependencyItem>, optionalDependencies: Vec<ResolvedDependencyItem>, conflicts: Vec<ModConflictItem>, hasConflicts: bool }`
+  - `MissingDependencyItem`: `{ requiredByContentId: String, requiredByName: String, missingProjectId: String, missingTitle: String, missingIconUrl: Option<String>, disabledContentId: Option<String>, suggestedVersionId: Option<String>, suggestedVersionNumber: Option<String> }`
+  - `InstanceDependencyReport`: `{ instanceId: String, checkedModsCount: u32, conflicts: Vec<ModConflictItem>, missingRequired: Vec<MissingDependencyItem>, hasIssues: bool }`
 - `ContentQueueStatus`: `"queued" | "resolving" | "downloading" | "installed" | "failed" | "cancelled"`
 - `ContentQueueItem`: `{ taskId: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, title: String, status: ContentQueueStatus, current: u64, total: u64, dependenciesCount: u32, error: Option<String>, updatedAtUtc: String }`
 - `ContentQueueUpdatedEvent`: `{ items: Vec<ContentQueueItem> }`
@@ -317,6 +324,8 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_remove_local_pack(instance_id: String, kind: ContentKind, file_name: String, move_to_trash: bool) -> ()`
 - `content_import_local_pack(instance_id: String, kind: ContentKind, source_path: String) -> LocalPackItem`
 - `content_open_folder(instance_id: String, kind: ContentKind) -> ()`
+- `content_analyze_mod_install(instance_id: String, project_id: Option<String>, version_id: Option<String>, preferred_channel: Option<ReleaseChannel>, include_disabled: Option<bool>) -> ModInstallAnalysis` (análise pré-instalação não bloqueante: resolve `required` recursivas, lista `optional` recomendadas com metadados para seleção do usuário e detecta conflitos `incompatible` bidirecionais contra mods ativos da instância, ou todos se `include_disabled == true`)
+- `content_check_instance_conflicts(instance_id: String, include_disabled: Option<bool>) -> InstanceDependencyReport` (auditoria pré-launch da instância: identifica pares `incompatible` bidirecionais e dependências `required` ausentes ou `.disabled` com `disabledContentId` ou `suggestedVersionId` para correção com 1 clique, resolvendo mods manuais via SHA-512)
 
 ### Modpacks Modrinth (`.mrpack`)
 - `mrpack_inspect_file(mrpack_path: String) -> MrpackInspectResult` (valida `modrinth.index.json`, aplica proteção estrita contra path traversal em `files[]`, `overrides/` e `client-overrides/`, e retorna metadados, contagem de arquivos e lista de arquivos `env.client == "optional"` sem criar instância)

@@ -95,6 +95,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::content_remove_local_pack,
         commands::content_import_local_pack,
         commands::content_open_folder,
+        commands::content_analyze_mod_install,
+        commands::content_check_instance_conflicts,
         commands::mrpack_inspect_file,
         commands::mrpack_search_modpacks,
         commands::mrpack_list_modpack_versions,
