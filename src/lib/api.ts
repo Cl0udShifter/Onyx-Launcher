@@ -49,6 +49,11 @@ import {
   type MrpackUpdateCheckResult_Serialize,
   type MrpackUpdateInput_Deserialize,
   type MrpackUpdateResult_Serialize,
+  type OnlineSkinApplyResult_Serialize,
+  type OnlineSkinDetail_Serialize,
+  type OnlineSkinSearchQuery_Deserialize,
+  type OnlineSkinSearchResponse_Serialize,
+  type PlayerSkinLookupResult_Serialize,
   type ReleaseChannel,
   type SavedServer_Serialize,
   type SavedServerInput,
@@ -2555,6 +2560,161 @@ export const api = {
       ? { primary: "#243040", accent: "#E0A958", hair: "#2A2A3B" }
       : { primary: "#2E6A8E", accent: "#38BDF8", hair: "#3B2718" };
     return structuredClone(acc);
+  },
+
+  async skinOnlineSearch(
+    query: OnlineSkinSearchQuery_Deserialize,
+  ): Promise<OnlineSkinSearchResponse_Serialize> {
+    if (isTauriRuntime()) return commands.skinOnlineSearch(query);
+    await delay(160);
+    const catalog = [
+      { uuid: "ms-obsidian-01", shortId: "obs01", name: "Obsidian Warden", primary: "#1A1926", accent: "#E0A958", hair: "#121218", variant: "classic" as SkinVariant, views: 18420, tags: ["dark", "knight", "gold"] },
+      { uuid: "ms-quartz-02", shortId: "qtz02", name: "Quartz Alchemist", primary: "#2A2E3F", accent: "#38BDF8", hair: "#3A281E", variant: "slim" as SkinVariant, views: 14110, tags: ["mage", "blue", "fantasy"] },
+      { uuid: "ms-sardonyx-03", shortId: "sdx03", name: "Sardonyx Nomad", primary: "#33221D", accent: "#F59E0B", hair: "#1F1714", variant: "classic" as SkinVariant, views: 11250, tags: ["desert", "amber", "rpg"] },
+      { uuid: "ms-amethyst-04", shortId: "amt04", name: "Amethyst Seer", primary: "#291E38", accent: "#C084FC", hair: "#241930", variant: "slim" as SkinVariant, views: 9840, tags: ["magic", "purple"] },
+      { uuid: "ms-copper-05", shortId: "cpr05", name: "Copper Engineer", primary: "#2C2420", accent: "#F97316", hair: "#4A2C1D", variant: "classic" as SkinVariant, views: 8320, tags: ["steampunk", "create"] },
+      { uuid: "ms-frost-06", shortId: "frs06", name: "Glacier Scout", primary: "#1C2B36", accent: "#60A5FA", hair: "#273444", variant: "slim" as SkinVariant, views: 6950, tags: ["winter", "scout"] },
+    ];
+    const q = (query.query ?? "").trim().toLowerCase();
+    const filtered = q
+      ? catalog.filter(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            item.tags.some((t) => t.toLowerCase().includes(q)),
+        )
+      : catalog;
+    const ordered = query.sort === "latest" ? [...filtered].reverse() : filtered;
+    const start = query.after ? Math.max(0, Number(query.after) || 0) : 0;
+    const slice = ordered.slice(start, start + query.limit);
+    const nextIdx = start + slice.length;
+    return {
+      skins: slice.map((item, idx) => ({
+        uuid: item.uuid,
+        shortId: item.shortId,
+        name: item.name,
+        textureHash: `hash_${item.uuid}`,
+        textureUrl: `https://textures.minecraft.net/texture/${item.uuid}`,
+        timestampMs: Date.now() - (start + idx) * 86400 * 1000,
+      })),
+      nextCursor: nextIdx < ordered.length ? String(nextIdx) : null,
+    };
+  },
+
+  async skinOnlineGetDetail(uuid: string): Promise<OnlineSkinDetail_Serialize> {
+    if (isTauriRuntime()) return commands.skinOnlineGetDetail(uuid);
+    await delay(130);
+    const palettes: Record<string, { name: string; primary: string; accent: string; hair: string; variant: SkinVariant; views: number; tags: string[] }> = {
+      "ms-obsidian-01": { name: "Obsidian Warden", primary: "#1A1926", accent: "#E0A958", hair: "#121218", variant: "classic", views: 18420, tags: ["dark", "knight", "gold"] },
+      "ms-quartz-02": { name: "Quartz Alchemist", primary: "#2A2E3F", accent: "#38BDF8", hair: "#3A281E", variant: "slim", views: 14110, tags: ["mage", "blue", "fantasy"] },
+      "ms-sardonyx-03": { name: "Sardonyx Nomad", primary: "#33221D", accent: "#F59E0B", hair: "#1F1714", variant: "classic", views: 11250, tags: ["desert", "amber", "rpg"] },
+      "ms-amethyst-04": { name: "Amethyst Seer", primary: "#291E38", accent: "#C084FC", hair: "#241930", variant: "slim", views: 9840, tags: ["magic", "purple"] },
+      "ms-copper-05": { name: "Copper Engineer", primary: "#2C2420", accent: "#F97316", hair: "#4A2C1D", variant: "classic", views: 8320, tags: ["steampunk", "create"] },
+      "ms-frost-06": { name: "Glacier Scout", primary: "#1C2B36", accent: "#60A5FA", hair: "#273444", variant: "slim", views: 6950, tags: ["winter", "scout"] },
+    };
+    const meta = palettes[uuid] ?? palettes["ms-obsidian-01"];
+    return {
+      uuid,
+      shortId: uuid.slice(-5),
+      name: meta.name,
+      variant: meta.variant,
+      textureHash: `hash_${uuid}`,
+      textureUrl: `https://textures.minecraft.net/texture/${uuid}`,
+      tags: meta.tags,
+      views: meta.views,
+      preview: {
+        textureBase64: makeMockSkinDataBase64(meta.primary, meta.accent, meta.hair),
+        avatarBase64: makeMockAvatarSvgBase64(meta.hair, meta.accent),
+        previewFrontBase64: makeMockFrontSvgBase64(meta.primary, meta.accent, meta.hair),
+        variant: meta.variant,
+        convertedFromLegacy: false,
+      },
+    };
+  },
+
+  async skinOnlineLookupPlayer(usernameOrUuid: string): Promise<PlayerSkinLookupResult_Serialize> {
+    if (isTauriRuntime()) return commands.skinOnlineLookupPlayer(usernameOrUuid);
+    await delay(180);
+    const cleaned = usernameOrUuid.trim();
+    if (!cleaned) {
+      throw { code: "VALIDATION", details: { field: "usernameOrUuid", message: "Informe um nick ou UUID valido." } };
+    }
+    return {
+      uuid: "069a79f444e94726a5befca90e38aaf5",
+      username: cleaned,
+      variant: "classic",
+      skinUrl: `https://textures.minecraft.net/texture/player_${cleaned.toLowerCase()}`,
+      capeUrl: null,
+      preview: {
+        textureBase64: makeMockSkinDataBase64("#1F332B", "#E0A958", "#2B1E14"),
+        avatarBase64: makeMockAvatarSvgBase64("#2B1E14", "#E0A958"),
+        previewFrontBase64: makeMockFrontSvgBase64("#1F332B", "#E0A958", "#2B1E14"),
+        variant: "classic",
+        convertedFromLegacy: false,
+      },
+    };
+  },
+
+  async skinOnlinePreviewUrl(textureUrl: string, variant: SkinVariant): Promise<SkinPreview> {
+    if (isTauriRuntime()) return commands.skinOnlinePreviewUrl(textureUrl, variant);
+    await delay(160);
+    if (!textureUrl.trim().startsWith("https://")) {
+      throw { code: "VALIDATION", details: { field: "textureUrl", message: "A URL da skin deve usar HTTPS." } };
+    }
+    return {
+      textureBase64: makeMockSkinDataBase64("#2D213B", "#F59E0B", "#1A1822"),
+      avatarBase64: makeMockAvatarSvgBase64("#1A1822", "#F59E0B"),
+      previewFrontBase64: makeMockFrontSvgBase64("#2D213B", "#F59E0B", "#1A1822"),
+      variant,
+      convertedFromLegacy: false,
+    };
+  },
+
+  async skinOnlineImportToLibrary(
+    name: string,
+    textureUrl: string,
+    variant: SkinVariant,
+  ): Promise<LocalSkinEntry> {
+    if (isTauriRuntime()) return commands.skinOnlineImportToLibrary(name, textureUrl, variant);
+    await delay(160);
+    const entry: LocalSkinEntry = {
+      id: `skin_online_${Date.now()}`,
+      name: name.trim() || "Skin Online",
+      variant,
+      filePath: textureUrl,
+      sha256: `sha_online_${Date.now()}`,
+      convertedFromLegacy: false,
+      createdAtUtc: new Date().toISOString(),
+      avatarBase64: makeMockAvatarSvgBase64("#1A1822", "#E0A958"),
+      previewFrontBase64: makeMockFrontSvgBase64("#1A1926", "#E0A958", "#1A1822"),
+    };
+    mockSkinLibrary = [entry, ...mockSkinLibrary];
+    return structuredClone(entry);
+  },
+
+  async skinOnlineApplyToAccount(
+    accountId: string,
+    textureUrl: string,
+    variant: SkinVariant,
+    saveToLibrary: boolean,
+    name: string | null,
+  ): Promise<OnlineSkinApplyResult_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.skinOnlineApplyToAccount(accountId, textureUrl, variant, saveToLibrary, name);
+    }
+    await delay(200);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "account", id: accountId } };
+    acc.skinPath = textureUrl;
+    acc.skinVariant = variant;
+    mockAccountSkinPalette[accountId] = { primary: "#1A1926", accent: "#E0A958", hair: "#121218" };
+    let savedSkin: LocalSkinEntry | null = null;
+    if (saveToLibrary) {
+      savedSkin = await api.skinOnlineImportToLibrary(name?.trim() || "Skin Online", textureUrl, variant);
+    }
+    return {
+      account: structuredClone(acc),
+      savedSkin,
+    };
   },
 
   async mrpackInspectFile(mrpackPath: string): Promise<MrpackInspectResult_Serialize> {

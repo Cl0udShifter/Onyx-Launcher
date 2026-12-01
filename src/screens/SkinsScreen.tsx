@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  Compass,
   Edit3,
   Footprints,
   Layers,
@@ -26,6 +27,10 @@ import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { toImageDataUri } from "../lib/format";
 import { AddSkinModal } from "../components/AddSkinModal";
 import { ErrorBanner } from "../components/ErrorBanner";
+import {
+  OnlineSkinsExplorer,
+  type OnlinePreviewSelection,
+} from "../components/OnlineSkinsExplorer";
 import { SkinViewer3D, type SkinAnimationMode } from "../components/SkinViewer3D";
 
 interface SkinsScreenProps {
@@ -85,6 +90,11 @@ export function SkinsScreen({
     textureBase64: string;
     variant: SkinVariant;
   } | null>(null);
+
+  // Right panel view ("library" | "online") & online preview selection
+  const [panelView, setPanelView] = useState<"library" | "online">("library");
+  const [onlineSelection, setOnlineSelection] = useState<OnlinePreviewSelection | null>(null);
+  const rightScrollRef = useRef<HTMLDivElement>(null);
 
   // Add modal & inline edit state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -228,10 +238,21 @@ export function SkinsScreen({
     [visuals?.capes],
   );
 
+  const activePreviewName =
+    panelView === "online" && onlineSelection
+      ? onlineSelection.name
+      : previewOverride?.name ?? null;
+
   const stageTextureBase64 =
-    previewOverride?.textureBase64 ?? visuals?.skinPreview?.textureBase64 ?? null;
+    (panelView === "online" && onlineSelection
+      ? onlineSelection.preview.textureBase64
+      : previewOverride?.textureBase64) ??
+    visuals?.skinPreview?.textureBase64 ??
+    null;
   const stageVariant: SkinVariant =
-    previewOverride?.variant ??
+    (panelView === "online" && onlineSelection
+      ? onlineSelection.variant
+      : previewOverride?.variant) ??
     visuals?.skinPreview?.variant ??
     currentAccount?.skinVariant ??
     "classic";
@@ -297,14 +318,17 @@ export function SkinsScreen({
 
         {/* 3D Canvas Stage */}
         <div className="relative flex-1 bg-onyx-canvas/75">
-          {previewOverride ? (
+          {activePreviewName ? (
             <div className="absolute left-3 right-3 top-3 z-10 flex items-center justify-between gap-2 rounded-lg border border-onyx-accent/45 bg-onyx-dock/90 px-2.5 py-1.5 text-[11px]">
               <span className="truncate text-onyx-ink">
-                Previa: <strong className="text-onyx-accent">{previewOverride.name}</strong>
+                Previa: <strong className="text-onyx-accent">{activePreviewName}</strong>
               </span>
               <button
                 type="button"
-                onClick={() => setPreviewOverride(null)}
+                onClick={() => {
+                  setPreviewOverride(null);
+                  setOnlineSelection(null);
+                }}
                 className="cursor-pointer text-onyx-secondary hover:text-onyx-ink"
               >
                 Voltar
@@ -402,8 +426,52 @@ export function SkinsScreen({
         </div>
       </aside>
 
-      {/* RIGHT COLUMN: SKINS LIBRARY + CAPES */}
-      <div className="min-w-0 flex-1 space-y-6 overflow-y-auto pt-0.5 pr-1">
+      {/* RIGHT COLUMN: SKINS LIBRARY + CAPES OR ONLINE EXPLORER */}
+      <div
+        ref={rightScrollRef}
+        className="min-w-0 flex-1 space-y-5 overflow-y-auto pt-0.5 pr-1"
+      >
+        {/* Top View Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-onyx-border pb-3">
+          <div className="inline-flex items-center gap-1 rounded-xl border border-onyx-border bg-onyx-surface p-1">
+            <button
+              type="button"
+              onClick={() => setPanelView("library")}
+              className={`anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                panelView === "library"
+                  ? "bg-onyx-accent/15 text-onyx-accent"
+                  : "text-onyx-secondary hover:text-onyx-ink"
+              }`}
+            >
+              <Shirt size={13} />
+              Minha Biblioteca
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelView("online")}
+              className={`anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                panelView === "online"
+                  ? "bg-onyx-accent/15 text-onyx-accent"
+                  : "text-onyx-secondary hover:text-onyx-ink"
+              }`}
+            >
+              <Compass size={13} />
+              Explorar Online
+            </button>
+          </div>
+
+          {panelView === "library" ? (
+            <button
+              type="button"
+              onClick={() => setAddModalOpen(true)}
+              className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 py-1.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
+            >
+              <Plus size={14} />
+              Adicionar Skin
+            </button>
+          ) : null}
+        </div>
+
         {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
 
         {currentAccount.kind === "offline" ? (
@@ -421,24 +489,26 @@ export function SkinsScreen({
           </div>
         ) : null}
 
-        {/* SECTION 1: SKINS LIBRARY */}
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Shirt size={15} className="text-onyx-accent" />
-              <h2 className="text-sm font-semibold text-onyx-ink">Biblioteca de Skins</h2>
-              <span className="font-mono-tech text-xs text-onyx-muted">{library.length}</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setAddModalOpen(true)}
-              className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 py-1.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
-            >
-              <Plus size={14} />
-              Adicionar Skin
-            </button>
-          </div>
+        {panelView === "online" ? (
+          <OnlineSkinsExplorer
+            account={currentAccount}
+            scrollRootRef={rightScrollRef}
+            selectedOnline={onlineSelection}
+            onSelectOnline={setOnlineSelection}
+            onSavedToLibrary={loadData}
+            onAppliedToAccount={async () => {
+              await Promise.all([loadData(), onRefreshAccounts()]);
+            }}
+          />
+        ) : (
+          <>
+            {/* SECTION 1: SKINS LIBRARY */}
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Shirt size={15} className="text-onyx-accent" />
+                <h2 className="text-sm font-semibold text-onyx-ink">Biblioteca de Skins</h2>
+                <span className="font-mono-tech text-xs text-onyx-muted">{library.length}</span>
+              </div>
 
           {library.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-onyx-border-strong bg-onyx-surface/40 px-6 py-10 text-center">
@@ -665,6 +735,8 @@ export function SkinsScreen({
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
 
       <AddSkinModal
