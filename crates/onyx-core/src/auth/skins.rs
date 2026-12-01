@@ -1027,7 +1027,7 @@ impl AuthService {
         query: &OnlineSkinSearchQuery,
         cancel: &CancellationToken,
     ) -> CoreResult<OnlineSkinSearchResponse> {
-        let size = query.limit.clamp(1, 48);
+        let size = query.limit.clamp(1, 100);
         let base = self.endpoints.mineskin_base_url.trim_end_matches('/');
         let endpoint = match query.sort {
             OnlineSkinSort::Popular => format!("{base}/skins/popular"),

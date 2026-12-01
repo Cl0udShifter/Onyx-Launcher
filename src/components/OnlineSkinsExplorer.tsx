@@ -145,6 +145,7 @@ export function OnlineSkinsExplorer({
   const [detailCache, setDetailCache] = useState<Record<string, OnlineSkinDetail_Serialize>>({});
   const searchEpochRef = useRef(0);
   const loadingMoreRef = useRef(false);
+  const popularContinuationRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   // Player Lookup (Mojang) state
@@ -174,6 +175,7 @@ export function OnlineSkinsExplorer({
       const epoch = reset ? ++searchEpochRef.current : searchEpochRef.current;
       if (reset) {
         loadingMoreRef.current = false;
+        popularContinuationRef.current = false;
         setLoadingList(true);
         setLoadingMore(false);
       } else {
@@ -182,26 +184,55 @@ export function OnlineSkinsExplorer({
       }
       setError(null);
       try {
+        // MineSkin /v2/skins/popular has a capped leaderboard whose `after` cursor is non-monotonic.
+        // Request the top 100 popular skins upfront, then seamlessly continue infinite scroll via /v2/skins.
+        const useLatestContinuation = !reset && sort === "popular" && popularContinuationRef.current;
+        const effectiveSort: OnlineSkinSort = useLatestContinuation ? "latest" : sort;
+        const effectiveLimit = reset && sort === "popular" ? 100 : 24;
+        const effectiveAfter = reset
+          ? null
+          : cursorOverride === "__latest_start__"
+            ? null
+            : cursorOverride ?? null;
+
         const res = await api.skinOnlineSearch({
           query: query.trim() || null,
-          sort,
-          after: reset ? null : cursorOverride ?? null,
-          limit: 24,
+          sort: effectiveSort,
+          after: effectiveAfter,
+          limit: effectiveLimit,
           namedOnly: false,
         });
         if (epoch !== searchEpochRef.current) return;
-        setNextCursor(res.nextCursor);
+
+        let addedCount = res.skins.length;
         if (reset) {
           setSkins(res.skins);
         } else {
           setSkins((prev) => {
             const seen = new Set(prev.map((s) => s.uuid));
             const next = [...prev];
+            let added = 0;
             for (const item of res.skins) {
-              if (!seen.has(item.uuid)) next.push(item);
+              if (!seen.has(item.uuid)) {
+                next.push(item);
+                added += 1;
+              }
             }
+            addedCount = added;
             return next;
           });
+        }
+
+        if (sort === "popular" && !popularContinuationRef.current) {
+          // After loading the top 100 popular skins (or if popular exhausted), continue smoothly into latest
+          if (reset || !res.nextCursor || addedCount === 0) {
+            popularContinuationRef.current = true;
+            setNextCursor("__latest_start__");
+          } else {
+            setNextCursor(res.nextCursor);
+          }
+        } else {
+          setNextCursor(res.nextCursor);
         }
       } catch (err) {
         if (epoch === searchEpochRef.current) {

@@ -92,7 +92,7 @@ Subtipos de erro:
 - `AccountProfileVisuals`: `{ account: Account, skinPreview: Option<SkinPreview>, capes: Vec<AccountCapeVisual> }`
 - **Skins Online (MineSkin v2, Mojang Player Lookup e URL HTTPS direta)**:
   - `OnlineSkinSort`: `"popular" | "latest"` (padrão `"popular"`)
-  - `OnlineSkinSearchQuery`: `{ query?: Option<String>, sort: OnlineSkinSort, after?: Option<String>, limit: u32, namedOnly?: bool }` (`limit` 1..48; `namedOnly` padrão `true` oculta skins sem nome do MineSkin)
+  - `OnlineSkinSearchQuery`: `{ query?: Option<String>, sort: OnlineSkinSort, after?: Option<String>, limit: u32, namedOnly?: bool }` (`limit` 1..100; `namedOnly` padrão `true` oculta skins sem nome do MineSkin)
   - `OnlineSkinSummary`: `{ uuid: String, shortId: Option<String>, name: Option<String>, textureHash: String, textureUrl: String, timestampMs: u64 }`
   - `OnlineSkinSearchResponse`: `{ skins: Vec<OnlineSkinSummary>, nextCursor: Option<String> }`
   - `OnlineSkinDetail`: `{ uuid: String, shortId: Option<String>, name: Option<String>, variant: "classic" | "slim", textureHash: String, textureUrl: String, tags: Vec<String>, views: u64, preview: SkinPreview }`
