@@ -131,6 +131,9 @@ export function CreateInstanceModal({
   const [mpOptionalPolicy, setMpOptionalPolicy] = useState<MrpackOptionalPolicy>("enable");
   const mpSearchEpochRef = useRef(0);
   const mpNextOffsetRef = useRef(0);
+  const mpLoadingMoreRef = useRef(false);
+  const mpListScrollRef = useRef<HTMLDivElement>(null);
+  const mpLoadMoreSentinelRef = useRef<HTMLDivElement>(null);
 
   // Tab 3: Local .mrpack import state
   const [mrpackPath, setMrpackPath] = useState<string | null>(null);
@@ -228,12 +231,16 @@ export function CreateInstanceModal({
   // Search Modrinth modpacks (debounced) when on Modrinth tab
   const runModpackSearch = useCallback(
     async (reset: boolean) => {
+      if (!reset && (mpLoadingMoreRef.current || mpExhausted)) return;
       const epoch = reset ? ++mpSearchEpochRef.current : mpSearchEpochRef.current;
       const offset = reset ? 0 : mpNextOffsetRef.current;
       if (reset) {
+        mpLoadingMoreRef.current = false;
         setMpLoadingList(true);
+        setMpLoadingMore(false);
         setMpExhausted(false);
       } else {
+        mpLoadingMoreRef.current = true;
         setMpLoadingMore(true);
       }
       setError(null);
@@ -274,13 +281,16 @@ export function CreateInstanceModal({
         }
       } finally {
         if (epoch === mpSearchEpochRef.current) {
+          mpLoadingMoreRef.current = false;
           setMpLoadingList(false);
           setMpLoadingMore(false);
         }
       }
     },
-    [mpQuery, mpSort, mpMcFilter, mpLoaderFilter, mpOpenSourceOnly],
+    [mpQuery, mpSort, mpMcFilter, mpLoaderFilter, mpOpenSourceOnly, mpExhausted],
   );
+
+  const mpHasMore = !mpExhausted && mpHits.length < mpTotalHits;
 
   useEffect(() => {
     if (!open || tab !== "modrinth") return;
@@ -288,7 +298,26 @@ export function CreateInstanceModal({
       runModpackSearch(true);
     }, 220);
     return () => window.clearTimeout(handle);
-  }, [open, tab, runModpackSearch]);
+  }, [open, tab, mpQuery, mpSort, mpMcFilter, mpLoaderFilter, mpOpenSourceOnly]);
+
+  // Infinite scroll on the Modrinth modpack list via IntersectionObserver
+  useEffect(() => {
+    if (!open || tab !== "modrinth" || !mpHasMore) return;
+    const root = mpListScrollRef.current;
+    const sentinel = mpLoadMoreSentinelRef.current;
+    if (!root || !sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          runModpackSearch(false);
+        }
+      },
+      { root, rootMargin: "240px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [open, tab, mpHasMore, mpHits.length, runModpackSearch]);
 
   // Load selected Modrinth modpack detail + versions
   useEffect(() => {
@@ -1018,7 +1047,10 @@ export function CreateInstanceModal({
                   <span>Modrinth</span>
                 </div>
 
-                <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+                <div
+                  ref={mpListScrollRef}
+                  className="flex-1 space-y-1.5 overflow-y-auto p-2.5"
+                >
                   {mpLoadingList ? (
                     <div className="flex h-40 items-center justify-center text-xs text-onyx-muted">
                       <Loader2 size={15} className="spin-fast mr-2 text-onyx-accent" />
@@ -1074,19 +1106,23 @@ export function CreateInstanceModal({
                         );
                       })}
 
-                      {!mpExhausted ? (
-                        <button
-                          type="button"
-                          onClick={() => runModpackSearch(false)}
-                          disabled={mpLoadingMore}
-                          className="anim-btn mt-1 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface py-1.5 text-xs font-medium text-onyx-secondary hover:text-onyx-ink disabled:opacity-50"
-                        >
-                          {mpLoadingMore ? (
-                            <Loader2 size={12} className="spin-fast" />
-                          ) : null}
-                          Carregar mais
-                        </button>
-                      ) : null}
+                      <div
+                        ref={mpLoadMoreSentinelRef}
+                        className="py-3 text-center text-[11px] text-onyx-muted"
+                      >
+                        {mpLoadingMore ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <Loader2 size={12} className="spin-fast text-onyx-accent" />
+                            Carregando mais...
+                          </span>
+                        ) : mpHasMore ? (
+                          <span>
+                            Role para carregar mais ({mpHits.length} de {mpTotalHits})
+                          </span>
+                        ) : (
+                          <span>Fim dos resultados ({mpHits.length})</span>
+                        )}
+                      </div>
                     </>
                   )}
                 </div>
