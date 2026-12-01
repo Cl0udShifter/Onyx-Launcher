@@ -448,9 +448,9 @@ export function OnlineSkinsExplorer({
         </span>
       </div>
 
-      {/* Selected Online Skin Action Bar */}
+      {/* Selected Online Skin Action Bar (sticky while scrolling catalog) */}
       {selectedOnline ? (
-        <div className="onyx-facet rounded-xl border border-onyx-accent/45 bg-onyx-surface p-4">
+        <div className="onyx-facet sticky top-0 z-20 rounded-xl border border-onyx-accent/45 bg-onyx-dock/95 p-4 shadow-lg backdrop-blur-md">
           <div className="flex flex-wrap items-center gap-3">
             {selectedAvatarSrc ? (
               <img
