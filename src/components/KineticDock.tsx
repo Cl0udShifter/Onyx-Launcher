@@ -12,6 +12,7 @@ import {
   Server,
   Settings2,
   ShieldCheck,
+  Shirt,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -20,7 +21,7 @@ import {
 import type { Account_Serialize } from "../lib/bindings";
 import { OnyxCrystalLogo } from "./BrandIcons";
 
-export type AppRoute = "library" | "java" | "settings";
+export type AppRoute = "library" | "skins" | "java" | "settings";
 
 export type InstanceTab =
   | "console"
@@ -49,6 +50,7 @@ interface KineticDockProps {
 
 const GLOBAL_ITEMS: { id: AppRoute; label: string; icon: typeof LayoutGrid }[] = [
   { id: "library", label: "Instancias", icon: LayoutGrid },
+  { id: "skins", label: "Skins", icon: Shirt },
   { id: "java", label: "Java Runtimes", icon: Cpu },
   { id: "settings", label: "Configuracoes", icon: SlidersHorizontal },
 ];

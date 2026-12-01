@@ -29,9 +29,11 @@ import { InstancePage } from "./screens/InstancePage";
 import { JavaScreen } from "./screens/JavaScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
 import { SettingsScreen, type SettingsTab } from "./screens/SettingsScreen";
+import { SkinsScreen } from "./screens/SkinsScreen";
 
 const ROUTE_TITLES: Record<AppRoute, { title: string; subtitle: string }> = {
   library: { title: "Biblioteca", subtitle: "Instancias e lancamento rapido" },
+  skins: { title: "Skins e Capes", subtitle: "Visualizador 3D, biblioteca local e perfil" },
   java: { title: "Java Runtimes", subtitle: "Deteccao local e instalacao Temurin" },
   settings: { title: "Configuracoes", subtitle: "Preferencias globais, rede e contas" },
 };
@@ -775,6 +777,18 @@ export function App() {
                   onOpenFolder={handleOpenFolder}
                   onOpenConsole={(id) => openInstance(id, "console")}
                   onCreateInstance={() => setCreateOpen(true)}
+                />
+              ) : null}
+
+              {route === "skins" ? (
+                <SkinsScreen
+                  accounts={accounts}
+                  onRefreshAccounts={refreshAccounts}
+                  onOpenAccountsSettings={() => {
+                    setSettingsTab("accounts");
+                    setRoute("settings");
+                  }}
+                  onNotify={(title, msg, opts) => notifyAction(title, msg, opts)}
                 />
               ) : null}
 

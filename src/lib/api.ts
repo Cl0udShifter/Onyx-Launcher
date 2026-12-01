@@ -4,6 +4,7 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import {
   commands,
   type Account_Serialize,
+  type AccountProfileVisuals_Serialize,
   type AppInfo,
   type ContentInstallTarget_Deserialize,
   type ContentKind,
@@ -27,6 +28,7 @@ import {
   type LoaderKind,
   type LoaderVersionSummary,
   type LocalPackItem_Serialize,
+  type LocalSkinEntry,
   type LogEntry_Deserialize,
   type LogEntry_Serialize,
   type LogFileKind,
@@ -51,6 +53,8 @@ import {
   type SavedServer_Serialize,
   type SavedServerInput,
   type ScreenshotEntry_Serialize,
+  type SkinPreview,
+  type SkinVariant,
   type TaskProgressEvent_Deserialize,
   type TaskProgressEvent_Serialize,
   type UpdateCheckResult_Serialize,
@@ -247,8 +251,30 @@ let mockAccounts: Account_Serialize[] = [
     canPlayMinecraft: true,
     skinPath: null,
     skinVariant: "classic",
-    capes: [],
-    activeCapeId: null,
+    capes: [
+      {
+        id: "cape-migrator",
+        alias: "Migrator",
+        url: "https://textures.minecraft.net/texture/migrator",
+        active: true,
+        texturePath: null,
+      },
+      {
+        id: "cape-cherry",
+        alias: "Cherry Blossom",
+        url: "https://textures.minecraft.net/texture/cherry",
+        active: false,
+        texturePath: null,
+      },
+      {
+        id: "cape-15th",
+        alias: "15th Anniversary",
+        url: "https://textures.minecraft.net/texture/15th",
+        active: false,
+        texturePath: null,
+      },
+    ],
+    activeCapeId: "cape-migrator",
     lastError: null,
   },
   {
@@ -266,6 +292,126 @@ let mockAccounts: Account_Serialize[] = [
     lastError: null,
   },
 ];
+
+function makeMockSkinDataBase64(primary: string, accent: string, hair: string): string {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = "#E8BE96";
+  ctx.fillRect(0, 8, 32, 8);
+  ctx.fillRect(8, 0, 16, 8);
+  ctx.fillStyle = hair;
+  ctx.fillRect(8, 0, 8, 8);
+  ctx.fillRect(8, 8, 8, 2);
+  ctx.fillRect(0, 8, 8, 4);
+  ctx.fillRect(16, 8, 16, 5);
+  ctx.fillStyle = "#18181F";
+  ctx.fillRect(9, 11, 2, 2);
+  ctx.fillRect(13, 11, 2, 2);
+  ctx.fillStyle = primary;
+  ctx.fillRect(16, 16, 24, 16);
+  ctx.fillStyle = accent;
+  ctx.fillRect(20, 22, 8, 3);
+  ctx.fillStyle = primary;
+  ctx.fillRect(40, 16, 16, 16);
+  ctx.fillRect(32, 48, 16, 16);
+  ctx.fillStyle = "#222533";
+  ctx.fillRect(0, 16, 16, 16);
+  ctx.fillRect(16, 48, 16, 16);
+  return c.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+}
+
+function makeMockCapeBase64(bg: string, stripe: string): string {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 32;
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 22, 17);
+  ctx.fillStyle = stripe;
+  ctx.fillRect(3, 4, 6, 10);
+  return c.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+}
+
+function makeMockAvatarSvgBase64(hair: string, eye: string): string {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = "#E8BE96";
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = hair;
+  ctx.fillRect(0, 0, 64, 18);
+  ctx.fillStyle = eye;
+  ctx.fillRect(12, 28, 12, 10);
+  ctx.fillRect(40, 28, 12, 10);
+  ctx.fillStyle = "#C4926B";
+  ctx.fillRect(22, 46, 20, 6);
+  return c.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+}
+
+function makeMockFrontSvgBase64(primary: string, accent: string, hair: string): string {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 128;
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = "#E8BE96";
+  ctx.fillRect(16, 4, 32, 32);
+  ctx.fillStyle = hair;
+  ctx.fillRect(16, 4, 32, 10);
+  ctx.fillStyle = "#18181F";
+  ctx.fillRect(22, 18, 6, 5);
+  ctx.fillRect(36, 18, 6, 5);
+  ctx.fillStyle = primary;
+  ctx.fillRect(16, 36, 32, 44);
+  ctx.fillRect(4, 36, 12, 44);
+  ctx.fillRect(48, 36, 12, 44);
+  ctx.fillStyle = accent;
+  ctx.fillRect(16, 48, 32, 8);
+  ctx.fillStyle = "#222533";
+  ctx.fillRect(16, 80, 15, 44);
+  ctx.fillRect(33, 80, 15, 44);
+  return c.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+}
+
+let mockSkinLibrary: LocalSkinEntry[] = [
+  {
+    id: "skin_onyx_knight",
+    name: "Onyx Knight",
+    variant: "classic",
+    filePath: "C:\\Users\\Daniel\\AppData\\Roaming\\OnyxLauncher\\skins\\library\\skin_onyx_knight.png",
+    sha256: "a1b2c3d4e5f6",
+    convertedFromLegacy: false,
+    createdAtUtc: new Date(Date.now() - 86400 * 1000 * 5).toISOString(),
+    avatarBase64: makeMockAvatarSvgBase64("#1F202B", "#E0A958"),
+    previewFrontBase64: makeMockFrontSvgBase64("#1E202B", "#E0A958", "#1F202B"),
+  },
+  {
+    id: "skin_sardonyx_mage",
+    name: "Sardonyx Mage",
+    variant: "slim",
+    filePath: "C:\\Users\\Daniel\\AppData\\Roaming\\OnyxLauncher\\skins\\library\\skin_sardonyx_mage.png",
+    sha256: "f6e5d4c3b2a1",
+    convertedFromLegacy: false,
+    createdAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
+    avatarBase64: makeMockAvatarSvgBase64("#3B2418", "#38BDF8"),
+    previewFrontBase64: makeMockFrontSvgBase64("#2B223B", "#38BDF8", "#3B2418"),
+  },
+];
+
+const mockAccountSkinPalette: Record<string, { primary: string; accent: string; hair: string }> = {
+  "8667ba71b85a4004af54457a9734eed7": { primary: "#1E202B", accent: "#E0A958", hair: "#1F202B" },
+  "1c7d8a3f90b13b2f8d4e1190aa77bc12": { primary: "#2B223B", accent: "#38BDF8", hair: "#3B2418" },
+};
 
 let mockGroups: InstanceGroup[] = [
   { id: "grp_fav", name: "Favoritos", collapsed: false, order: 0 },
@@ -2241,6 +2387,174 @@ export const api = {
       return typeof selected === "string" ? selected : null;
     }
     return `C:\\Exports\\${suggested}`;
+  },
+
+  async pickSkinFile(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Selecionar Skin Minecraft (.png)",
+        filters: [{ name: "Minecraft Skin PNG", extensions: ["png"] }],
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    return "C:\\Downloads\\Onyx-Ranger-Skin.png";
+  },
+
+  async skinLibraryList(): Promise<LocalSkinEntry[]> {
+    if (isTauriRuntime()) return commands.skinLibraryList();
+    return structuredClone(mockSkinLibrary);
+  },
+
+  async skinLibraryAdd(
+    name: string,
+    sourcePath: string,
+    variant: SkinVariant,
+  ): Promise<LocalSkinEntry> {
+    if (isTauriRuntime()) return commands.skinLibraryAdd(name, sourcePath, variant);
+    await delay(140);
+    const entry: LocalSkinEntry = {
+      id: `skin_${Date.now()}`,
+      name: name.trim() || "Nova Skin",
+      variant,
+      filePath: sourcePath,
+      sha256: `sha_${Date.now()}`,
+      convertedFromLegacy: sourcePath.toLowerCase().includes("legacy"),
+      createdAtUtc: new Date().toISOString(),
+      avatarBase64: makeMockAvatarSvgBase64("#2A2A3B", "#E0A958"),
+      previewFrontBase64: makeMockFrontSvgBase64("#243040", "#E0A958", "#2A2A3B"),
+    };
+    mockSkinLibrary = [entry, ...mockSkinLibrary];
+    return structuredClone(entry);
+  },
+
+  async skinLibraryUpdate(
+    skinId: string,
+    name: string | null,
+    variant: SkinVariant | null,
+  ): Promise<LocalSkinEntry> {
+    if (isTauriRuntime()) return commands.skinLibraryUpdate(skinId, name, variant);
+    const target = mockSkinLibrary.find((s) => s.id === skinId);
+    if (!target) throw { code: "NOT_FOUND", details: { entity: "skin", id: skinId } };
+    if (name !== null) target.name = name;
+    if (variant !== null) target.variant = variant;
+    return structuredClone(target);
+  },
+
+  async skinLibraryRemove(skinId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.skinLibraryRemove(skinId);
+      return;
+    }
+    mockSkinLibrary = mockSkinLibrary.filter((s) => s.id !== skinId);
+  },
+
+  async skinPreviewFile(sourcePath: string, variant: SkinVariant): Promise<SkinPreview> {
+    if (isTauriRuntime()) return commands.skinPreviewFile(sourcePath, variant);
+    await delay(120);
+    return {
+      textureBase64: makeMockSkinDataBase64("#243040", "#E0A958", "#2A2A3B"),
+      avatarBase64: makeMockAvatarSvgBase64("#2A2A3B", "#E0A958"),
+      previewFrontBase64: makeMockFrontSvgBase64("#243040", "#E0A958", "#2A2A3B"),
+      variant,
+      convertedFromLegacy: sourcePath.toLowerCase().includes("legacy"),
+    };
+  },
+
+  async accountGetVisuals(accountId: string): Promise<AccountProfileVisuals_Serialize> {
+    if (isTauriRuntime()) return commands.accountGetVisuals(accountId);
+    await delay(100);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "account", id: accountId } };
+    const palette = mockAccountSkinPalette[accountId] ?? {
+      primary: "#1E202B",
+      accent: "#E0A958",
+      hair: "#1F202B",
+    };
+    const capeColors: Record<string, [string, string]> = {
+      "cape-migrator": ["#8B1E24", "#E0A958"],
+      "cape-cherry": ["#C85A82", "#F7C5D8"],
+      "cape-15th": ["#2D5A27", "#8ED081"],
+    };
+    return {
+      account: structuredClone(acc),
+      skinPreview: {
+        textureBase64: makeMockSkinDataBase64(palette.primary, palette.accent, palette.hair),
+        avatarBase64: makeMockAvatarSvgBase64(palette.hair, palette.accent),
+        previewFrontBase64: makeMockFrontSvgBase64(palette.primary, palette.accent, palette.hair),
+        variant: acc.skinVariant,
+        convertedFromLegacy: false,
+      },
+      capes: acc.capes.map((c) => {
+        const [bg, stripe] = capeColors[c.id] ?? ["#252531", "#E0A958"];
+        const tex = makeMockCapeBase64(bg, stripe);
+        return {
+          id: c.id,
+          alias: c.alias,
+          url: c.url,
+          active: acc.activeCapeId === c.id,
+          textureBase64: tex,
+          previewBase64: tex,
+        };
+      }),
+    };
+  },
+
+  async accountUploadSkin(
+    accountId: string,
+    sourcePath: string,
+    variant: SkinVariant,
+  ): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.accountUploadSkin(accountId, sourcePath, variant);
+    await delay(220);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "account", id: accountId } };
+    acc.skinPath = sourcePath;
+    acc.skinVariant = variant;
+    mockAccountSkinPalette[accountId] =
+      variant === "slim"
+        ? { primary: "#2B223B", accent: "#38BDF8", hair: "#3B2418" }
+        : { primary: "#243040", accent: "#E0A958", hair: "#1F202B" };
+    return structuredClone(acc);
+  },
+
+  async accountResetSkin(accountId: string): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.accountResetSkin(accountId);
+    await delay(180);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "account", id: accountId } };
+    acc.skinPath = null;
+    acc.skinVariant = "classic";
+    mockAccountSkinPalette[accountId] = { primary: "#2E6A8E", accent: "#38BDF8", hair: "#3B2718" };
+    return structuredClone(acc);
+  },
+
+  async accountSetCape(accountId: string, capeId: string | null): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.accountSetCape(accountId, capeId);
+    await delay(160);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "account", id: accountId } };
+    acc.activeCapeId = capeId;
+    acc.capes = acc.capes.map((c) => ({ ...c, active: c.id === capeId }));
+    return structuredClone(acc);
+  },
+
+  async accountSetOfflineSkin(
+    accountId: string,
+    sourcePath: string | null,
+    variant: SkinVariant,
+  ): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.accountSetOfflineSkin(accountId, sourcePath, variant);
+    await delay(120);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "account", id: accountId } };
+    acc.skinPath = sourcePath;
+    acc.skinVariant = variant;
+    mockAccountSkinPalette[accountId] = sourcePath
+      ? { primary: "#243040", accent: "#E0A958", hair: "#2A2A3B" }
+      : { primary: "#2E6A8E", accent: "#38BDF8", hair: "#3B2718" };
+    return structuredClone(acc);
   },
 
   async mrpackInspectFile(mrpackPath: string): Promise<MrpackInspectResult_Serialize> {
