@@ -142,9 +142,9 @@ export type ConsoleSettings = {
 
 export type ContentInstallTarget = ContentInstallTarget_Serialize | ContentInstallTarget_Deserialize;
 
-export type ContentInstallTarget_Deserialize = { kind: "latest"; projectId: string; preferredChannel?: ReleaseChannel | null; contentKind?: ContentKind } | { kind: "exactVersion"; versionId: string; projectId?: string | null; contentKind?: ContentKind };
+export type ContentInstallTarget_Deserialize = { kind: "latest"; projectId: string; preferredChannel?: ReleaseChannel | null; contentKind?: ContentKind } | { kind: "exactVersion"; versionId: string; projectId?: string | null; contentKind?: ContentKind } | { kind: "switchVersion"; contentId: string; versionId: string; projectId?: string | null };
 
-export type ContentInstallTarget_Serialize = { kind: "latest"; projectId: string; preferredChannel: ReleaseChannel | null; contentKind: ContentKind } | { kind: "exactVersion"; versionId: string; projectId: string | null; contentKind: ContentKind };
+export type ContentInstallTarget_Serialize = { kind: "latest"; projectId: string; preferredChannel: ReleaseChannel | null; contentKind: ContentKind } | { kind: "exactVersion"; versionId: string; projectId: string | null; contentKind: ContentKind } | { kind: "switchVersion"; contentId: string; versionId: string; projectId: string | null };
 
 export type ContentKind = "mod" | "resourcepack" | "shader";
 

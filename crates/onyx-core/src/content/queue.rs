@@ -30,6 +30,14 @@ pub enum ContentInstallTarget {
         #[serde(rename = "contentKind", default)]
         content_kind: ContentKind,
     },
+    SwitchVersion {
+        #[serde(rename = "contentId")]
+        content_id: String,
+        #[serde(rename = "versionId")]
+        version_id: String,
+        #[serde(rename = "projectId", default)]
+        project_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -119,6 +127,11 @@ impl ContentInstallQueue {
                 project_id,
                 content_kind,
             } => (project_id.clone(), Some(version_id.clone()), *content_kind),
+            ContentInstallTarget::SwitchVersion {
+                version_id,
+                project_id,
+                ..
+            } => (project_id.clone(), Some(version_id.clone()), ContentKind::Mod),
         };
 
         if target_kind == ContentKind::Mod {
@@ -226,6 +239,22 @@ impl ContentInstallQueue {
                             &instance_id,
                             &version_id,
                             content_kind,
+                            &tid,
+                            progress_cb,
+                            &cancel,
+                        )
+                        .await
+                }
+                ContentInstallTarget::SwitchVersion {
+                    content_id,
+                    version_id,
+                    ..
+                } => {
+                    content
+                        .switch_mod_version(
+                            &instance_id,
+                            &content_id,
+                            &version_id,
                             &tid,
                             progress_cb,
                             &cancel,

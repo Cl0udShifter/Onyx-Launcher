@@ -13,11 +13,9 @@ import { api } from "../lib/api";
 import type {
   InstalledMod_Serialize,
   ModVersionSummary_Serialize,
-  TaskProgressEvent_Serialize,
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import {
-  createTaskId,
   formatBytes,
   formatRelativeUtc,
   toImageDataUri,
@@ -31,7 +29,7 @@ interface ModVersionSwitchModalProps {
   instanceRunning: boolean;
   mod: InstalledMod_Serialize | null;
   onClose: () => void;
-  onSwitched: (updated: InstalledMod_Serialize, depsCount: number) => void;
+  onEnqueued: (modName: string, versionNumber: string) => void;
 }
 
 type ChannelFilter = "all" | "release" | "beta" | "alpha";
@@ -48,7 +46,7 @@ export function ModVersionSwitchModal({
   instanceRunning,
   mod,
   onClose,
-  onSwitched,
+  onEnqueued,
 }: ModVersionSwitchModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [loading, setLoading] = useState(false);
@@ -58,8 +56,7 @@ export function ModVersionSwitchModal({
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>("all");
   const [query, setQuery] = useState("");
-  const [switching, setSwitching] = useState(false);
-  const [progress, setProgress] = useState<TaskProgressEvent_Serialize | null>(null);
+  const [enqueuing, setEnqueuing] = useState(false);
   const [error, setError] = useState<ParsedCoreError | null>(null);
   const [iconFailed, setIconFailed] = useState(false);
 
@@ -78,7 +75,6 @@ export function ModVersionSwitchModal({
     let active = true;
     setLoading(true);
     setError(null);
-    setProgress(null);
     setChannelFilter("all");
     setQuery("");
     setIconFailed(false);
@@ -150,30 +146,26 @@ export function ModVersionSwitchModal({
   );
 
   async function handleSwitch() {
-    if (!activeMod || !selectedVersion || switching || instanceRunning) return;
-    setSwitching(true);
+    if (!activeMod || !selectedVersion || enqueuing || instanceRunning) return;
+    setEnqueuing(true);
     setError(null);
-    const taskId = createTaskId("modswitch");
     try {
-      const res = await api.contentSwitchModVersion(
-        instanceId,
-        activeMod.id,
-        selectedVersion.versionId,
-        taskId,
-        (ev) => setProgress(ev),
-      );
-      onSwitched(res.primary, res.dependencies.length);
+      await api.contentEnqueueInstall(instanceId, activeMod.name, {
+        kind: "switchVersion",
+        contentId: activeMod.id,
+        versionId: selectedVersion.versionId,
+        projectId: activeMod.projectId ?? null,
+      });
+      onEnqueued(activeMod.name, selectedVersion.versionNumber);
       onClose();
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
-      setSwitching(false);
-      setProgress(null);
+      setEnqueuing(false);
     }
   }
 
   function handleBackdropClick(e: React.MouseEvent<HTMLDialogElement>) {
-    if (switching) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     const rect = dialog.getBoundingClientRect();
@@ -189,18 +181,12 @@ export function ModVersionSwitchModal({
 
   const iconSrc = !iconFailed ? toImageDataUri(activeMod.iconBase64) : null;
   const selectedIsCurrent = selectedVersion ? isInstalledVersion(selectedVersion) : false;
-  const pct =
-    progress && progress.total && progress.total > 0 && progress.current !== null
-      ? Math.min(100, Math.max(8, Math.round((progress.current / progress.total) * 100)))
-      : 25;
 
   return (
     <dialog
       ref={dialogRef}
       aria-label={`Alterar versao de ${activeMod.name}`}
-      onClose={() => {
-        if (!switching) onClose();
-      }}
+      onClose={onClose}
       onClick={handleBackdropClick}
       className="m-0 mx-auto mt-[7vh] w-[min(860px,94vw)] overflow-visible"
     >
@@ -244,10 +230,9 @@ export function ModVersionSwitchModal({
 
           <button
             type="button"
-            disabled={switching}
             onClick={onClose}
             aria-label="Fechar modal"
-            className="anim-btn cursor-pointer rounded-lg border border-onyx-border bg-onyx-surface p-1.5 text-onyx-secondary hover:text-onyx-ink disabled:opacity-45"
+            className="anim-btn cursor-pointer rounded-lg border border-onyx-border bg-onyx-surface p-1.5 text-onyx-secondary hover:text-onyx-ink"
           >
             <X size={15} />
           </button>
@@ -425,22 +410,7 @@ export function ModVersionSwitchModal({
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-onyx-border bg-onyx-canvas px-5 py-3">
           <div className="min-w-0 flex-1">
-            {switching ? (
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs text-onyx-secondary">
-                  <Loader2 size={13} className="spin-fast text-onyx-accent" />
-                  <span className="truncate">
-                    {progress?.message ?? "Baixando e validando SHA-512..."}
-                  </span>
-                </div>
-                <div className="h-1 w-56 overflow-hidden rounded-full bg-onyx-surface">
-                  <div
-                    className="h-full bg-onyx-accent transition-transform duration-200"
-                    style={{ width: "100%", transform: `translateX(${pct - 100}%)` }}
-                  />
-                </div>
-              </div>
-            ) : instanceRunning ? (
+            {instanceRunning ? (
               <span className="text-xs text-status-warn">
                 Feche a instancia em execucao para alterar a versao deste mod.
               </span>
@@ -450,7 +420,7 @@ export function ModVersionSwitchModal({
               </span>
             ) : (
               <span className="text-xs text-onyx-muted">
-                Dependencias obrigatorias faltantes serao baixadas automaticamente.
+                O download sera feito em segundo plano junto com dependencias obrigatorias.
               </span>
             )}
           </div>
@@ -458,16 +428,15 @@ export function ModVersionSwitchModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={switching}
               onClick={onClose}
-              className="anim-btn h-8 cursor-pointer rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-secondary hover:text-onyx-ink disabled:opacity-45"
+              className="anim-btn h-8 cursor-pointer rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-secondary hover:text-onyx-ink"
             >
               Fechar
             </button>
             {recognized && selectedVersion ? (
               <button
                 type="button"
-                disabled={switching || selectedIsCurrent || instanceRunning}
+                disabled={enqueuing || selectedIsCurrent || instanceRunning}
                 onClick={handleSwitch}
                 className={`anim-btn inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold ${
                   selectedIsCurrent || instanceRunning
@@ -475,7 +444,12 @@ export function ModVersionSwitchModal({
                     : "cursor-pointer bg-onyx-accent text-onyx-on-accent hover:bg-onyx-accent-hover"
                 }`}
               >
-                {selectedIsCurrent ? (
+                {enqueuing ? (
+                  <>
+                    <Loader2 size={13} className="spin-fast" />
+                    <span>Enfileirando...</span>
+                  </>
+                ) : selectedIsCurrent ? (
                   <>
                     <Check size={13} className="text-onyx-accent" />
                     <span>Versao Atual</span>

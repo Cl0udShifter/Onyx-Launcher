@@ -2010,6 +2010,152 @@ fn content_syncs_externally_added_toggled_and_deleted_mods() {
     assert_eq!(after_delete[0].file_name, "hotwire-example-1.2.0.jar");
 }
 
+#[tokio::test]
+async fn content_queue_switches_mod_version_nonblocking_in_background() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "SwitchQueue".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        server.uri(),
+    );
+
+    let v1_bytes = b"mod-version-1-jar";
+    let v1_sha = hex::encode(Sha512::digest(v1_bytes));
+    let v2_bytes = b"mod-version-2-jar";
+    let v2_sha = hex::encode(Sha512::digest(v2_bytes));
+
+    Mock::given(method("GET"))
+        .and(path("/project/proj_sw"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "proj_sw",
+            "slug": "switchmod",
+            "title": "SwitchMod",
+            "description": "Desc",
+            "body": "Body"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/version/ver_sw_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_sw_1",
+            "project_id": "proj_sw",
+            "name": "SwitchMod 1.0",
+            "version_number": "1.0.0",
+            "version_type": "release",
+            "date_published": "2025-01-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/switch-1.0.0.jar", server.uri()),
+                "filename": "switch-1.0.0.jar",
+                "primary": true,
+                "size": v1_bytes.len(),
+                "hashes": { "sha512": v1_sha }
+            }],
+            "dependencies": []
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/version/ver_sw_2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_sw_2",
+            "project_id": "proj_sw",
+            "name": "SwitchMod 2.0",
+            "version_number": "2.0.0",
+            "version_type": "release",
+            "date_published": "2025-02-01T00:00:00Z",
+            "files": [{
+                "url": format!("{}/cdn/switch-2.0.0.jar", server.uri()),
+                "filename": "switch-2.0.0.jar",
+                "primary": true,
+                "size": v2_bytes.len(),
+                "hashes": { "sha512": v2_sha }
+            }],
+            "dependencies": []
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/switch-1.0.0.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(v1_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/switch-2.0.0.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(v2_bytes.as_slice()))
+        .mount(&server)
+        .await;
+
+    let cancel = CancellationToken::new();
+    let installed_v1 = content
+        .install_mod(&inst.id, "ver_sw_1", "t-sw1", |_| {}, &cancel)
+        .await
+        .unwrap();
+    // Disable v1 to confirm background switch preserves disabled state.
+    content
+        .toggle_mod(&inst.id, &installed_v1.id, false)
+        .unwrap();
+
+    let queue = ContentInstallQueue::new();
+    let queued = queue
+        .enqueue(
+            content.clone(),
+            core.tasks.clone(),
+            inst.id.clone(),
+            "SwitchMod".to_string(),
+            ContentInstallTarget::SwitchVersion {
+                content_id: installed_v1.id.clone(),
+                version_id: "ver_sw_2".to_string(),
+                project_id: Some("proj_sw".to_string()),
+            },
+            None,
+        )
+        .unwrap();
+
+    let mut final_status = queued.status;
+    for _ in 0..40 {
+        let list = queue.list(Some(&inst.id)).unwrap();
+        if let Some(found) = list.iter().find(|i| i.task_id == queued.task_id) {
+            final_status = found.status;
+            if !final_status.is_active() {
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(final_status, ContentQueueStatus::Installed);
+
+    let mods_dir = core.paths.instance_game_root(&inst.id).join("mods");
+    assert!(!mods_dir.join("switch-1.0.0.jar.disabled").exists());
+    assert!(mods_dir.join("switch-2.0.0.jar.disabled").is_file());
+
+    let mods = content.list_installed_mods(&inst.id).unwrap();
+    assert_eq!(mods.len(), 1);
+    assert_eq!(mods[0].version.as_deref(), Some("2.0.0"));
+    assert!(!mods[0].enabled);
+}
+
 
 #[tokio::test]
 async fn instance_overview_and_version_loader_update_with_running_guard() {

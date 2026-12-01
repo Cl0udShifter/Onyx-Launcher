@@ -694,14 +694,8 @@ export function InstanceModsView({
         instanceRunning={isRunning}
         mod={switchModalMod}
         onClose={() => setSwitchModalMod(null)}
-        onSwitched={(updated, depsCount) => {
-          loadMods();
-          onNotify(
-            "Versao alterada",
-            `${updated.name} -> ${updated.version ?? updated.fileName}${
-              depsCount > 0 ? ` (+${depsCount} dep)` : ""
-            }`,
-          );
+        onEnqueued={(modName, versionNumber) => {
+          onNotify("Troca de versao na fila", `${modName} -> ${versionNumber}`);
         }}
       />
 

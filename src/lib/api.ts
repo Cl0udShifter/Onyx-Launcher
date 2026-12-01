@@ -1279,7 +1279,10 @@ export const api = {
   ): Promise<ContentQueueItem_Serialize> {
     if (isTauriRuntime()) return commands.contentEnqueueInstall(instanceId, title, target);
     const projectId = target.projectId ?? null;
-    const versionId = target.kind === "exactVersion" ? target.versionId : null;
+    const versionId =
+      target.kind === "exactVersion" || target.kind === "switchVersion"
+        ? target.versionId
+        : null;
     const existing = mockQueue.find(
       (q) =>
         q.instanceId === instanceId &&
