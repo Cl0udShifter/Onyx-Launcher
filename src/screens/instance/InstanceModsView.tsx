@@ -998,6 +998,7 @@ export function InstanceModsView({
       <ModDependentsModal
         open={Boolean(pendingImpact)}
         impact={pendingImpact}
+        iconByContentId={new Map(mods.map((m) => [m.id, m.iconBase64]))}
         onClose={() => setPendingImpact(null)}
         onConfirmOnlyTargets={() => {
           const current = pendingImpact;

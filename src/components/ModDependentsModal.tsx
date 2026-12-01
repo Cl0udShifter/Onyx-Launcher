@@ -6,6 +6,7 @@ import { toImageDataUri } from "../lib/format";
 interface ModDependentsModalProps {
   open: boolean;
   impact: ModDependentsImpact_Serialize | null;
+  iconByContentId: Map<string, string | null>;
   onClose: () => void;
   onConfirmOnlyTargets: () => void;
   onConfirmWithDependents: (selectedDependentIds: string[]) => void;
@@ -14,6 +15,7 @@ interface ModDependentsModalProps {
 export function ModDependentsModal({
   open,
   impact,
+  iconByContentId,
   onClose,
   onConfirmOnlyTargets,
   onConfirmWithDependents,
@@ -137,7 +139,9 @@ export function ModDependentsModal({
           <div className="space-y-1.5">
             {impact.dependents.map((dep) => {
               const checked = selectedDepIds.has(dep.contentId);
-              const iconSrc = toImageDataUri(dep.iconBase64);
+              const iconSrc = toImageDataUri(
+                dep.iconBase64 ?? iconByContentId.get(dep.contentId) ?? null,
+              );
               return (
                 <label
                   key={dep.contentId}

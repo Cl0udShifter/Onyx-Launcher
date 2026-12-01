@@ -1,4 +1,4 @@
-import { Loader2, Play, RotateCcw, Square, X } from "lucide-react";
+import { Loader2, Play, Square, X } from "lucide-react";
 import type { InstanceRunState, TaskProgressEvent_Serialize } from "../lib/bindings";
 
 interface LaunchButtonProps {
@@ -85,22 +85,6 @@ export function LaunchButton({
       >
         <Square size={compact ? 11 : 12} fill="currentColor" strokeWidth={0} />
         <span>Parar</span>
-      </button>
-    );
-  }
-
-  if (runState === "crashed") {
-    return (
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onLaunch();
-        }}
-        className={`anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-accent/60 bg-onyx-accent font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover ${pad}`}
-      >
-        <RotateCcw size={compact ? 13 : 14} strokeWidth={2} />
-        <span>Reiniciar</span>
       </button>
     );
   }

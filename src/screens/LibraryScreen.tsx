@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  AlertTriangle,
   Clock,
   FolderOpen,
   Layers,
@@ -148,9 +147,7 @@ export function LibraryScreen({
                 className={`stagger-in anim-card onyx-facet flex cursor-pointer items-center justify-between gap-3 rounded-xl border bg-onyx-surface p-3.5 ${
                   inst.runState === "running"
                     ? "border-status-running/45"
-                    : inst.runState === "crashed"
-                      ? "border-status-danger/45"
-                      : "border-onyx-border hover:border-onyx-border-strong"
+                    : "border-onyx-border hover:border-onyx-border-strong"
                 }`}
               >
                 <div className="flex min-w-0 items-center gap-3">
@@ -247,11 +244,9 @@ export function LibraryScreen({
                         className={`group stagger-in anim-card onyx-facet flex cursor-pointer flex-col justify-between gap-3.5 rounded-xl border bg-onyx-surface p-4 ${
                           inst.runState === "running"
                             ? "border-status-running/45"
-                            : inst.runState === "crashed"
-                              ? "border-status-danger/45"
-                              : inst.runState === "preparing"
-                                ? "border-onyx-accent/50"
-                                : "border-onyx-border hover:border-onyx-border-strong"
+                            : inst.runState === "preparing"
+                              ? "border-onyx-accent/50"
+                              : "border-onyx-border hover:border-onyx-border-strong"
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2.5">
@@ -283,19 +278,12 @@ export function LibraryScreen({
                         </div>
 
                         {/* Static Status Badge (no pulsing green dots) */}
-                        {inst.runState === "running" || inst.runState === "crashed" ? (
+                        {inst.runState === "running" ? (
                           <div className="flex items-center gap-2">
-                            {inst.runState === "running" ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-status-running/35 bg-status-running/12 px-2 py-0.5 text-[11px] font-medium text-status-running">
-                                <Play size={10} fill="currentColor" strokeWidth={0} />
-                                Em execucao
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-status-danger/35 bg-status-danger/12 px-2 py-0.5 text-[11px] font-medium text-status-danger">
-                                <AlertTriangle size={11} />
-                                Encerrado com erro
-                              </span>
-                            )}
+                            <span className="inline-flex items-center gap-1.5 rounded-md border border-status-running/35 bg-status-running/12 px-2 py-0.5 text-[11px] font-medium text-status-running">
+                              <Play size={10} fill="currentColor" strokeWidth={0} />
+                              Em execucao
+                            </span>
                           </div>
                         ) : null}
 
