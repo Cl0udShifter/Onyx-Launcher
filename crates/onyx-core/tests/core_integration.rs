@@ -5235,3 +5235,76 @@ async fn mod_dependents_impact_transitive_batch_disabled_and_cycle_guard() {
     assert_eq!(batch_impact.dependents[0].content_id, m_top.id);
     assert!(batch_impact.dependents[0].direct);
 }
+
+#[tokio::test]
+async fn mod_dependents_impact_detects_local_jar_fabric_mod_json_offline() {
+    use onyx_core::content::ModImpactAction;
+    use std::io::Write;
+
+    let (_dir, core) = setup_test_core();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "OfflineJarDepsTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let mods_dir = core
+        .paths
+        .instance_dir(&inst.id)
+        .join("minecraft")
+        .join("mods");
+    std::fs::create_dir_all(&mods_dir).unwrap();
+
+    let write_fabric_jar = |file_name: &str, json: &str| {
+        let path = mods_dir.join(file_name);
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("fabric.mod.json", opts).unwrap();
+        zip.write_all(json.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    };
+
+    write_fabric_jar(
+        "cloth-config-17.0.jar",
+        r#"{"schemaVersion":1,"id":"cloth-config","version":"17.0","name":"Cloth Config API","provides":["cloth-config2"]}"#,
+    );
+    write_fabric_jar(
+        "cool-hud-1.0.jar",
+        r#"{"schemaVersion":1,"id":"cool-hud","version":"1.0","name":"Cool HUD","depends":{"fabricloader":">=0.16","minecraft":"1.21.4","cloth-config2":">=15.0"}}"#,
+    );
+
+    let installed = core.content.list_installed_mods(&inst.id).unwrap();
+    let cloth = installed
+        .iter()
+        .find(|m| m.file_name == "cloth-config-17.0.jar")
+        .unwrap();
+    let hud = installed
+        .iter()
+        .find(|m| m.file_name == "cool-hud-1.0.jar")
+        .unwrap();
+
+    // Even with NO projectId/versionId and NO network calls, local fabric.mod.json detects Cool HUD!
+    let impact = core
+        .content
+        .check_mod_dependents_impact(
+            &inst.id,
+            std::slice::from_ref(&cloth.id),
+            ModImpactAction::Disable,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert!(impact.has_dependents);
+    assert_eq!(impact.dependents.len(), 1);
+    assert_eq!(impact.dependents[0].content_id, hud.id);
+    assert!(impact.dependents[0].direct);
+}
