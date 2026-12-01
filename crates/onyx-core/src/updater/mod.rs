@@ -467,7 +467,11 @@ fn is_exe_dir_writable(exe_path: &Path) -> bool {
     let Some(dir) = exe_path.parent() else {
         return false;
     };
-    let probe = dir.join(format!(".onyx-update-probe-{}.onyx.tmp", std::process::id()));
+    let probe = dir.join(format!(
+        ".onyx-update-probe-{}-{}.onyx.tmp",
+        std::process::id(),
+        ulid::Ulid::new()
+    ));
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

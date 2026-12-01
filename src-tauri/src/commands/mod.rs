@@ -2,7 +2,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use onyx_core::auth::{
-    Account, AccountProfileVisuals, DeviceCodeChallenge, LocalSkinEntry, SkinPreview, SkinVariant,
+    Account, AccountProfileVisuals, DeviceCodeChallenge, LocalSkinEntry, OnlineSkinApplyResult,
+    OnlineSkinDetail, OnlineSkinSearchQuery, OnlineSkinSearchResponse, PlayerSkinLookupResult,
+    SkinPreview, SkinVariant,
 };
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
@@ -1251,4 +1253,84 @@ pub fn account_set_offline_skin(
         source_path.as_deref().map(Path::new),
         variant,
     )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn skin_online_search(
+    core: State<'_, OnyxCore>,
+    query: OnlineSkinSearchQuery,
+) -> CoreResult<OnlineSkinSearchResponse> {
+    core.auth
+        .search_online_skins(&query, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn skin_online_get_detail(
+    core: State<'_, OnyxCore>,
+    uuid: String,
+) -> CoreResult<OnlineSkinDetail> {
+    core.auth
+        .get_online_skin_detail(&uuid, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn skin_online_lookup_player(
+    core: State<'_, OnyxCore>,
+    username_or_uuid: String,
+) -> CoreResult<PlayerSkinLookupResult> {
+    core.auth
+        .lookup_player_skin(&username_or_uuid, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn skin_online_preview_url(
+    core: State<'_, OnyxCore>,
+    texture_url: String,
+    variant: SkinVariant,
+) -> CoreResult<SkinPreview> {
+    core.auth
+        .preview_online_skin_url(&texture_url, variant, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn skin_online_import_to_library(
+    core: State<'_, OnyxCore>,
+    name: String,
+    texture_url: String,
+    variant: SkinVariant,
+) -> CoreResult<LocalSkinEntry> {
+    core.auth
+        .import_online_skin_to_library(&name, &texture_url, variant, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn skin_online_apply_to_account(
+    core: State<'_, OnyxCore>,
+    account_id: String,
+    texture_url: String,
+    variant: SkinVariant,
+    save_to_library: bool,
+    name: Option<String>,
+) -> CoreResult<OnlineSkinApplyResult> {
+    core.auth
+        .apply_online_skin_to_account(
+            &account_id,
+            &texture_url,
+            variant,
+            save_to_library,
+            name.as_deref(),
+            &CancellationToken::new(),
+        )
+        .await
 }

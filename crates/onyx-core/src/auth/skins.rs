@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use specta::Type;
 use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
+use url::Url;
 
 use crate::auth::{Account, AccountCape, AccountKind, AuthService, FetchedProfile, SkinVariant};
 use crate::error::{AuthErrorKind, CoreError, CoreResult};
@@ -938,4 +939,682 @@ impl AuthService {
 
         self.apply_profile_to_account(account, profile, cancel).await
     }
+
+    // --- Online Skins (MineSkin v2 Catalog, Mojang Player Lookup, Direct HTTPS URL) ---
+
+    fn online_skin_cache_path(&self, url: &str) -> PathBuf {
+        let digest = hex::encode(Sha256::digest(url.as_bytes()));
+        self.paths
+            .skins_dir()
+            .join("online-cache")
+            .join(format!("{digest}.png"))
+    }
+
+    async fn download_and_normalize_online_skin(
+        &self,
+        raw_url: &str,
+        cancel: &CancellationToken,
+    ) -> CoreResult<NormalizedSkin> {
+        let parsed =
+            validate_online_skin_url(raw_url, self.endpoints.allow_http_skin_urls_for_tests)?;
+        let cache_path = self.online_skin_cache_path(parsed.as_str());
+        if cache_path.is_file()
+            && let Ok(cached_bytes) = std::fs::read(&cache_path)
+            && let Ok(norm) = normalize_skin_png(&cached_bytes)
+        {
+            return Ok(norm);
+        }
+
+        let bytes = self.net.get_bytes(parsed.as_str(), cancel).await?;
+        if bytes.len() > MAX_ONLINE_SKIN_BYTES {
+            return Err(CoreError::validation(
+                Some("textureUrl".to_string()),
+                format!(
+                    "skin file exceeds maximum allowed size of {} MB",
+                    MAX_ONLINE_SKIN_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
+        let normalized = normalize_skin_png(&bytes)?;
+        let _ = write_bytes_atomic(&cache_path, &normalized.png_bytes);
+        Ok(normalized)
+    }
+
+    /// Searches the public MineSkin v2 skin catalog (`popular` or `latest`, with optional text filter,
+    /// `namedOnly` filter, and cursor pagination for infinite scroll).
+    pub async fn search_online_skins(
+        &self,
+        query: &OnlineSkinSearchQuery,
+        cancel: &CancellationToken,
+    ) -> CoreResult<OnlineSkinSearchResponse> {
+        let size = query.limit.clamp(1, 48);
+        let base = self.endpoints.mineskin_base_url.trim_end_matches('/');
+        let endpoint = match query.sort {
+            OnlineSkinSort::Popular => format!("{base}/skins/popular"),
+            OnlineSkinSort::Latest => format!("{base}/skins"),
+        };
+        let mut url = Url::parse(&endpoint)
+            .map_err(|err| CoreError::storage(format!("invalid MineSkin URL: {err}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("size", &size.to_string());
+            if let Some(q) = query
+                .query
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                pairs.append_pair("filter", q);
+            }
+            if let Some(after) = query
+                .after
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                pairs.append_pair("after", after);
+            }
+        }
+
+        #[derive(Deserialize)]
+        struct ApiSkinItem {
+            uuid: String,
+            #[serde(rename = "shortId")]
+            short_id: Option<String>,
+            name: Option<String>,
+            texture: String,
+            #[serde(default)]
+            timestamp: u64,
+        }
+        #[derive(Deserialize)]
+        struct ApiPaginationNext {
+            after: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct ApiPagination {
+            next: Option<ApiPaginationNext>,
+        }
+        #[derive(Deserialize)]
+        struct ApiListResp {
+            #[serde(default)]
+            skins: Vec<ApiSkinItem>,
+            pagination: Option<ApiPagination>,
+        }
+
+        let raw: ApiListResp = self.net.get_json(url.as_str(), cancel).await?;
+        let next_cursor = raw.pagination.and_then(|p| p.next).and_then(|n| n.after);
+
+        let skins = raw
+            .skins
+            .into_iter()
+            .filter(|s| !s.texture.trim().is_empty())
+            .filter(|s| {
+                if !query.named_only {
+                    return true;
+                }
+                s.name
+                    .as_deref()
+                    .map(str::trim)
+                    .map(|n| !n.is_empty())
+                    .unwrap_or(false)
+            })
+            .map(|s| {
+                let hash = s.texture.trim().to_string();
+                let texture_url = format!("https://textures.minecraft.net/texture/{hash}");
+                OnlineSkinSummary {
+                    uuid: s.uuid,
+                    short_id: s.short_id,
+                    name: s.name.filter(|n| !n.trim().is_empty()),
+                    texture_hash: hash,
+                    texture_url,
+                    timestamp_ms: s.timestamp,
+                }
+            })
+            .collect();
+
+        Ok(OnlineSkinSearchResponse { skins, next_cursor })
+    }
+
+    /// Fetches full details for a MineSkin v2 skin (`variant`, `tags`, `views`) and generates its `SkinPreview`.
+    pub async fn get_online_skin_detail(
+        &self,
+        uuid: &str,
+        cancel: &CancellationToken,
+    ) -> CoreResult<OnlineSkinDetail> {
+        let trimmed = uuid.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::validation(
+                Some("uuid".to_string()),
+                "skin uuid cannot be empty",
+            ));
+        }
+        let url = format!(
+            "{}/skins/{trimmed}",
+            self.endpoints.mineskin_base_url.trim_end_matches('/')
+        );
+
+        #[derive(Deserialize)]
+        struct ApiTag {
+            tag: String,
+        }
+        #[derive(Deserialize)]
+        struct ApiTextureHash {
+            skin: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct ApiTextureUrl {
+            skin: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct ApiTexture {
+            hash: Option<ApiTextureHash>,
+            url: Option<ApiTextureUrl>,
+        }
+        #[derive(Deserialize)]
+        struct ApiSkinDetail {
+            uuid: String,
+            #[serde(rename = "shortId")]
+            short_id: Option<String>,
+            name: Option<String>,
+            variant: Option<String>,
+            texture: Option<ApiTexture>,
+            #[serde(default)]
+            tags: Vec<ApiTag>,
+            #[serde(default)]
+            views: u64,
+        }
+        #[derive(Deserialize)]
+        struct ApiDetailResp {
+            skin: Option<ApiSkinDetail>,
+        }
+
+        let raw: ApiDetailResp = self.net.get_json(&url, cancel).await?;
+        let skin = raw
+            .skin
+            .ok_or_else(|| CoreError::not_found("online_skin", trimmed))?;
+
+        let variant = match skin
+            .variant
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("slim") => SkinVariant::Slim,
+            _ => SkinVariant::Classic,
+        };
+
+        let texture_hash = skin
+            .texture
+            .as_ref()
+            .and_then(|t| t.hash.as_ref())
+            .and_then(|h| h.skin.clone())
+            .unwrap_or_default();
+        let texture_url = skin
+            .texture
+            .as_ref()
+            .and_then(|t| t.url.as_ref())
+            .and_then(|u| u.skin.clone())
+            .map(|u| {
+                u.replace(
+                    "http://textures.minecraft.net",
+                    "https://textures.minecraft.net",
+                )
+            })
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| format!("https://textures.minecraft.net/texture/{texture_hash}"));
+
+        let normalized = self
+            .download_and_normalize_online_skin(&texture_url, cancel)
+            .await?;
+        let avatar_png = render_skin_avatar_png(&normalized.rgba64, AVATAR_PREVIEW_SCALE)?;
+        let front_png = render_skin_front_body_png(&normalized.rgba64, variant, BODY_PREVIEW_SCALE)?;
+        let preview = SkinPreview {
+            texture_base64: BASE64_STD.encode(&normalized.png_bytes),
+            avatar_base64: BASE64_STD.encode(&avatar_png),
+            preview_front_base64: BASE64_STD.encode(&front_png),
+            variant,
+            converted_from_legacy: normalized.converted_from_legacy,
+        };
+
+        Ok(OnlineSkinDetail {
+            uuid: skin.uuid,
+            short_id: skin.short_id,
+            name: skin.name.filter(|n| !n.trim().is_empty()),
+            variant,
+            texture_hash,
+            texture_url,
+            tags: skin.tags.into_iter().map(|t| t.tag).collect(),
+            views: skin.views,
+            preview,
+        })
+    }
+
+    /// Resolves any official Minecraft player username or UUID via Mojang's official API
+    /// (`api.mojang.com` + `sessionserver.mojang.com`) and returns their active skin and preview.
+    pub async fn lookup_player_skin(
+        &self,
+        username_or_uuid: &str,
+        cancel: &CancellationToken,
+    ) -> CoreResult<PlayerSkinLookupResult> {
+        let query = username_or_uuid.trim();
+        if query.is_empty() {
+            return Err(CoreError::validation(
+                Some("usernameOrUuid".to_string()),
+                "username or UUID cannot be empty",
+            ));
+        }
+
+        let compact_uuid = query.replace('-', "");
+        let is_uuid =
+            compact_uuid.len() == 32 && compact_uuid.chars().all(|c| c.is_ascii_hexdigit());
+
+        let uuid = if is_uuid {
+            compact_uuid.to_ascii_lowercase()
+        } else {
+            if query.len() > 16 || !query.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(CoreError::validation(
+                    Some("usernameOrUuid".to_string()),
+                    "invalid Minecraft username or UUID",
+                ));
+            }
+            #[derive(Deserialize)]
+            struct MojangUserResp {
+                id: String,
+            }
+            let user_url = format!(
+                "{}/users/profiles/minecraft/{query}",
+                self.endpoints.mojang_api_base_url.trim_end_matches('/')
+            );
+            let resp = self
+                .net
+                .http()
+                .get(&user_url)
+                .send()
+                .await
+                .map_err(|err| CoreError::network(None, format!("Mojang username lookup failed: {err}")))?;
+            let status = resp.status();
+            if status == StatusCode::NOT_FOUND || status == StatusCode::NO_CONTENT {
+                return Err(CoreError::not_found("minecraft_player", query));
+            }
+            if !status.is_success() {
+                return Err(CoreError::network(
+                    Some(status.as_u16()),
+                    format!("Mojang username lookup returned HTTP {}", status.as_u16()),
+                ));
+            }
+            let parsed: MojangUserResp = resp.json().await.map_err(|err| {
+                CoreError::network(Some(status.as_u16()), format!("invalid Mojang user JSON: {err}"))
+            })?;
+            parsed.id
+        };
+
+        #[derive(Deserialize)]
+        struct SessionProperty {
+            name: String,
+            value: String,
+        }
+        #[derive(Deserialize)]
+        struct SessionProfileResp {
+            id: String,
+            name: String,
+            #[serde(default)]
+            properties: Vec<SessionProperty>,
+        }
+        #[derive(Deserialize)]
+        struct TextureMeta {
+            model: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct TextureEntry {
+            url: String,
+            metadata: Option<TextureMeta>,
+        }
+        #[derive(Deserialize)]
+        struct TexturePayloadTextures {
+            #[serde(rename = "SKIN")]
+            skin: Option<TextureEntry>,
+            #[serde(rename = "CAPE")]
+            cape: Option<TextureEntry>,
+        }
+        #[derive(Deserialize)]
+        struct TexturePayload {
+            textures: TexturePayloadTextures,
+        }
+
+        let session_url = format!(
+            "{}/session/minecraft/profile/{uuid}",
+            self.endpoints.mojang_session_base_url.trim_end_matches('/')
+        );
+        let resp = self
+            .net
+            .http()
+            .get(&session_url)
+            .send()
+            .await
+            .map_err(|err| CoreError::network(None, format!("Mojang session lookup failed: {err}")))?;
+        let status = resp.status();
+        if status == StatusCode::NOT_FOUND || status == StatusCode::NO_CONTENT {
+            return Err(CoreError::not_found("minecraft_player", &uuid));
+        }
+        if !status.is_success() {
+            return Err(CoreError::network(
+                Some(status.as_u16()),
+                format!("Mojang session lookup returned HTTP {}", status.as_u16()),
+            ));
+        }
+
+        let session: SessionProfileResp = resp.json().await.map_err(|err| {
+            CoreError::network(
+                Some(status.as_u16()),
+                format!("invalid Mojang session JSON: {err}"),
+            )
+        })?;
+
+        let textures_prop = session
+            .properties
+            .into_iter()
+            .find(|p| p.name == "textures")
+            .ok_or_else(|| CoreError::not_found("player_skin", &session.name))?;
+        let decoded = BASE64_STD
+            .decode(textures_prop.value.trim())
+            .map_err(|err| CoreError::storage(format!("invalid base64 textures payload: {err}")))?;
+        let payload: TexturePayload = serde_json::from_slice(&decoded)
+            .map_err(|err| CoreError::storage(format!("invalid textures payload JSON: {err}")))?;
+
+        let skin_entry = payload
+            .textures
+            .skin
+            .ok_or_else(|| CoreError::not_found("player_skin", &session.name))?;
+        let skin_url = skin_entry.url.replace(
+            "http://textures.minecraft.net",
+            "https://textures.minecraft.net",
+        );
+        let cape_url = payload.textures.cape.map(|c| {
+            c.url.replace(
+                "http://textures.minecraft.net",
+                "https://textures.minecraft.net",
+            )
+        });
+        let variant = match skin_entry
+            .metadata
+            .and_then(|m| m.model)
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("slim") => SkinVariant::Slim,
+            _ => SkinVariant::Classic,
+        };
+
+        let normalized = self
+            .download_and_normalize_online_skin(&skin_url, cancel)
+            .await?;
+        let avatar_png = render_skin_avatar_png(&normalized.rgba64, AVATAR_PREVIEW_SCALE)?;
+        let front_png = render_skin_front_body_png(&normalized.rgba64, variant, BODY_PREVIEW_SCALE)?;
+        let preview = SkinPreview {
+            texture_base64: BASE64_STD.encode(&normalized.png_bytes),
+            avatar_base64: BASE64_STD.encode(&avatar_png),
+            preview_front_base64: BASE64_STD.encode(&front_png),
+            variant,
+            converted_from_legacy: normalized.converted_from_legacy,
+        };
+
+        Ok(PlayerSkinLookupResult {
+            uuid: session.id,
+            username: session.name,
+            variant,
+            skin_url,
+            cape_url,
+            preview,
+        })
+    }
+
+    /// Downloads and validates a direct HTTPS skin PNG URL and returns its normalized `SkinPreview`.
+    pub async fn preview_online_skin_url(
+        &self,
+        texture_url: &str,
+        variant: SkinVariant,
+        cancel: &CancellationToken,
+    ) -> CoreResult<SkinPreview> {
+        let normalized = self
+            .download_and_normalize_online_skin(texture_url, cancel)
+            .await?;
+        let avatar_png = render_skin_avatar_png(&normalized.rgba64, AVATAR_PREVIEW_SCALE)?;
+        let front_png = render_skin_front_body_png(&normalized.rgba64, variant, BODY_PREVIEW_SCALE)?;
+        Ok(SkinPreview {
+            texture_base64: BASE64_STD.encode(&normalized.png_bytes),
+            avatar_base64: BASE64_STD.encode(&avatar_png),
+            preview_front_base64: BASE64_STD.encode(&front_png),
+            variant,
+            converted_from_legacy: normalized.converted_from_legacy,
+        })
+    }
+
+    /// Downloads an online skin PNG (HTTPS, <= 2 MB, 64x64 or auto-converted 64x32) and saves it into the local library.
+    pub async fn import_online_skin_to_library(
+        &self,
+        name: &str,
+        texture_url: &str,
+        variant: SkinVariant,
+        cancel: &CancellationToken,
+    ) -> CoreResult<LocalSkinEntry> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::validation(
+                Some("name".to_string()),
+                "skin name cannot be empty",
+            ));
+        }
+        let normalized = self
+            .download_and_normalize_online_skin(texture_url, cancel)
+            .await?;
+        self.save_normalized_skin_to_library(trimmed, &normalized, variant)
+    }
+
+    /// Downloads an online skin PNG, applies it directly to an MSA (Mojang upload) or Offline (local visual)
+    /// account, and optionally saves a copy into the local skin library in a single operation.
+    pub async fn apply_online_skin_to_account(
+        &self,
+        account_id: &str,
+        texture_url: &str,
+        variant: SkinVariant,
+        save_to_library: bool,
+        name: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> CoreResult<OnlineSkinApplyResult> {
+        let account = self.get_account(account_id)?;
+        let normalized = self
+            .download_and_normalize_online_skin(texture_url, cancel)
+            .await?;
+
+        let digest = hex::encode(Sha256::digest(&normalized.png_bytes));
+        let staged_path = self.paths.skins_dir().join(format!("{digest}.png"));
+        if !staged_path.exists() {
+            write_bytes_atomic(&staged_path, &normalized.png_bytes)?;
+        }
+
+        let updated_account = match account.kind {
+            AccountKind::Msa => {
+                self.upload_skin(account_id, &staged_path, variant, cancel)
+                    .await?
+            }
+            AccountKind::Offline => {
+                self.set_offline_account_skin(account_id, Some(&staged_path), variant)?
+            }
+        };
+
+        let saved_skin = if save_to_library {
+            let label = name
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Online Skin");
+            Some(self.save_normalized_skin_to_library(label, &normalized, variant)?)
+        } else {
+            None
+        };
+
+        Ok(OnlineSkinApplyResult {
+            account: updated_account,
+            saved_skin,
+        })
+    }
+
+    fn save_normalized_skin_to_library(
+        &self,
+        name: &str,
+        normalized: &NormalizedSkin,
+        variant: SkinVariant,
+    ) -> CoreResult<LocalSkinEntry> {
+        let sha256 = hex::encode(Sha256::digest(&normalized.png_bytes));
+        let id = Ulid::new().to_string();
+        let file_name = format!("{id}.png");
+        let dest = self.skin_library_files_dir().join(&file_name);
+        write_bytes_atomic(&dest, &normalized.png_bytes)?;
+
+        let stored = StoredSkinEntry {
+            id,
+            name: name.to_string(),
+            variant,
+            file_name,
+            sha256,
+            converted_from_legacy: normalized.converted_from_legacy,
+            created_at_utc: Utc::now().to_rfc3339(),
+        };
+
+        let _guard = self
+            .accounts_lock
+            .lock()
+            .map_err(|_| CoreError::storage("accounts lock poisoned"))?;
+        let mut entries = self.load_skin_library_unlocked()?;
+        entries.push(stored.clone());
+        self.save_skin_library_unlocked(&entries)?;
+
+        let avatar_png = render_skin_avatar_png(&normalized.rgba64, AVATAR_PREVIEW_SCALE)?;
+        let front_png = render_skin_front_body_png(&normalized.rgba64, variant, BODY_PREVIEW_SCALE)?;
+
+        Ok(LocalSkinEntry {
+            id: stored.id,
+            name: stored.name,
+            variant: stored.variant,
+            file_path: dest.to_string_lossy().to_string(),
+            sha256: stored.sha256,
+            converted_from_legacy: stored.converted_from_legacy,
+            created_at_utc: stored.created_at_utc,
+            avatar_base64: BASE64_STD.encode(&avatar_png),
+            preview_front_base64: BASE64_STD.encode(&front_png),
+        })
+    }
+}
+
+const MAX_ONLINE_SKIN_BYTES: usize = 2 * 1024 * 1024;
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum OnlineSkinSort {
+    #[default]
+    Popular,
+    Latest,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSkinSearchQuery {
+    pub query: Option<String>,
+    #[serde(default)]
+    pub sort: OnlineSkinSort,
+    pub after: Option<String>,
+    pub limit: u32,
+    #[serde(default = "default_true")]
+    pub named_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSkinSummary {
+    pub uuid: String,
+    pub short_id: Option<String>,
+    pub name: Option<String>,
+    pub texture_hash: String,
+    pub texture_url: String,
+    #[specta(type = f64)]
+    pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSkinSearchResponse {
+    pub skins: Vec<OnlineSkinSummary>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSkinDetail {
+    pub uuid: String,
+    pub short_id: Option<String>,
+    pub name: Option<String>,
+    pub variant: SkinVariant,
+    pub texture_hash: String,
+    pub texture_url: String,
+    pub tags: Vec<String>,
+    #[specta(type = f64)]
+    pub views: u64,
+    pub preview: SkinPreview,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerSkinLookupResult {
+    pub uuid: String,
+    pub username: String,
+    pub variant: SkinVariant,
+    pub skin_url: String,
+    pub cape_url: Option<String>,
+    pub preview: SkinPreview,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSkinApplyResult {
+    pub account: Account,
+    pub saved_skin: Option<LocalSkinEntry>,
+}
+
+/// Validates an external skin download URL, strictly requiring `https://` in production.
+pub fn validate_online_skin_url(raw_url: &str, allow_http_for_tests: bool) -> CoreResult<Url> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::validation(
+            Some("textureUrl".to_string()),
+            "skin URL cannot be empty",
+        ));
+    }
+    let parsed = Url::parse(trimmed).map_err(|err| {
+        CoreError::validation(
+            Some("textureUrl".to_string()),
+            format!("invalid skin URL '{trimmed}': {err}"),
+        )
+    })?;
+    if parsed.host_str().is_none() {
+        return Err(CoreError::validation(
+            Some("textureUrl".to_string()),
+            "skin URL must contain a valid host",
+        ));
+    }
+    let allowed = if allow_http_for_tests {
+        matches!(parsed.scheme(), "https" | "http")
+    } else {
+        parsed.scheme() == "https"
+    };
+    if !allowed {
+        return Err(CoreError::validation(
+            Some("textureUrl".to_string()),
+            format!("skin URL must use https: {trimmed}"),
+        ));
+    }
+    Ok(parsed)
 }

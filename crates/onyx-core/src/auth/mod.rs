@@ -25,9 +25,11 @@ use crate::net::NetClient;
 use crate::storage::{DataPaths, SecretStore, read_json_optional, write_bytes_atomic, write_json_atomic};
 
 pub use skins::{
-    AccountCapeVisual, AccountProfileVisuals, LocalSkinEntry, NormalizedSkin, SkinPreview,
+    AccountCapeVisual, AccountProfileVisuals, LocalSkinEntry, NormalizedSkin,
+    OnlineSkinApplyResult, OnlineSkinDetail, OnlineSkinSearchQuery, OnlineSkinSearchResponse,
+    OnlineSkinSort, OnlineSkinSummary, PlayerSkinLookupResult, SkinPreview,
     build_skin_preview_from_bytes, normalize_skin_png, render_skin_avatar_png,
-    render_skin_front_body_png,
+    render_skin_front_body_png, validate_online_skin_url,
 };
 
 pub const DEFAULT_MSA_CLIENT_ID: &str = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb";
@@ -118,6 +120,10 @@ pub struct AuthEndpoints {
     pub mc_launcher_login_url: String,
     pub mc_entitlements_url: String,
     pub mc_profile_url: String,
+    pub mineskin_base_url: String,
+    pub mojang_api_base_url: String,
+    pub mojang_session_base_url: String,
+    pub allow_http_skin_urls_for_tests: bool,
 }
 
 impl Default for AuthEndpoints {
@@ -135,6 +141,10 @@ impl Default for AuthEndpoints {
             mc_entitlements_url: "https://api.minecraftservices.com/entitlements/license"
                 .to_string(),
             mc_profile_url: "https://api.minecraftservices.com/minecraft/profile".to_string(),
+            mineskin_base_url: "https://api.mineskin.org/v2".to_string(),
+            mojang_api_base_url: "https://api.mojang.com".to_string(),
+            mojang_session_base_url: "https://sessionserver.mojang.com".to_string(),
+            allow_http_skin_urls_for_tests: false,
         }
     }
 }

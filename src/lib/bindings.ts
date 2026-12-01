@@ -26,6 +26,12 @@ export const commands = {
 	accountResetSkin: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_reset_skin", { accountId }, options),
 	accountSetCape: (accountId: string, capeId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_set_cape", { accountId, capeId }, options),
 	accountSetOfflineSkin: (accountId: string, sourcePath: string | null, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_set_offline_skin", { accountId, sourcePath, variant }, options),
+	skinOnlineSearch: (query: OnlineSkinSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<OnlineSkinSearchResponse_Serialize>("skin_online_search", { query }, options),
+	skinOnlineGetDetail: (uuid: string, options?: InvokeOptions) => __TAURI_INVOKE<OnlineSkinDetail_Serialize>("skin_online_get_detail", { uuid }, options),
+	skinOnlineLookupPlayer: (usernameOrUuid: string, options?: InvokeOptions) => __TAURI_INVOKE<PlayerSkinLookupResult_Serialize>("skin_online_lookup_player", { usernameOrUuid }, options),
+	skinOnlinePreviewUrl: (textureUrl: string, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<SkinPreview>("skin_online_preview_url", { textureUrl, variant }, options),
+	skinOnlineImportToLibrary: (name: string, textureUrl: string, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<LocalSkinEntry>("skin_online_import_to_library", { name, textureUrl, variant }, options),
+	skinOnlineApplyToAccount: (accountId: string, textureUrl: string, variant: SkinVariant, saveToLibrary: boolean, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<OnlineSkinApplyResult_Serialize>("skin_online_apply_to_account", { accountId, textureUrl, variant, saveToLibrary, name }, options),
 	metaListMinecraftVersions: (includeSnapshots: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MinecraftVersionSummary[]>("meta_list_minecraft_versions", { includeSnapshots }, options),
 	metaListLoaderVersions: (loader: LoaderKind, minecraftVersion: string, options?: InvokeOptions) => __TAURI_INVOKE<LoaderVersionSummary[]>("meta_list_loader_versions", { loader, minecraftVersion }, options),
 	javaDetectAll: (options?: InvokeOptions) => __TAURI_INVOKE<JavaInstallation[]>("java_detect_all", undefined, options),
@@ -1195,6 +1201,116 @@ export type NetworkSettings = {
 	maxConcurrentDownloads: number,
 	requestTimeoutSecs: number | null,
 	retryLimit: number,
+};
+
+export type OnlineSkinApplyResult = OnlineSkinApplyResult_Serialize | OnlineSkinApplyResult_Deserialize;
+
+export type OnlineSkinApplyResult_Deserialize = {
+	account: Account_Deserialize,
+	savedSkin?: LocalSkinEntry | null,
+};
+
+export type OnlineSkinApplyResult_Serialize = {
+	account: Account_Serialize,
+	savedSkin: LocalSkinEntry | null,
+};
+
+export type OnlineSkinDetail = OnlineSkinDetail_Serialize | OnlineSkinDetail_Deserialize;
+
+export type OnlineSkinDetail_Deserialize = {
+	uuid: string,
+	shortId?: string | null,
+	name?: string | null,
+	variant: SkinVariant,
+	textureHash: string,
+	textureUrl: string,
+	tags: string[],
+	views: number | null,
+	preview: SkinPreview,
+};
+
+export type OnlineSkinDetail_Serialize = {
+	uuid: string,
+	shortId: string | null,
+	name: string | null,
+	variant: SkinVariant,
+	textureHash: string,
+	textureUrl: string,
+	tags: string[],
+	views: number | null,
+	preview: SkinPreview,
+};
+
+export type OnlineSkinSearchQuery = OnlineSkinSearchQuery_Serialize | OnlineSkinSearchQuery_Deserialize;
+
+export type OnlineSkinSearchQuery_Deserialize = {
+	query?: string | null,
+	sort?: OnlineSkinSort,
+	after?: string | null,
+	limit: number,
+	namedOnly?: boolean,
+};
+
+export type OnlineSkinSearchQuery_Serialize = {
+	query: string | null,
+	sort: OnlineSkinSort,
+	after: string | null,
+	limit: number,
+	namedOnly: boolean,
+};
+
+export type OnlineSkinSearchResponse = OnlineSkinSearchResponse_Serialize | OnlineSkinSearchResponse_Deserialize;
+
+export type OnlineSkinSearchResponse_Deserialize = {
+	skins: OnlineSkinSummary_Deserialize[],
+	nextCursor?: string | null,
+};
+
+export type OnlineSkinSearchResponse_Serialize = {
+	skins: OnlineSkinSummary_Serialize[],
+	nextCursor: string | null,
+};
+
+export type OnlineSkinSort = "popular" | "latest";
+
+export type OnlineSkinSummary = OnlineSkinSummary_Serialize | OnlineSkinSummary_Deserialize;
+
+export type OnlineSkinSummary_Deserialize = {
+	uuid: string,
+	shortId?: string | null,
+	name?: string | null,
+	textureHash: string,
+	textureUrl: string,
+	timestampMs: number | null,
+};
+
+export type OnlineSkinSummary_Serialize = {
+	uuid: string,
+	shortId: string | null,
+	name: string | null,
+	textureHash: string,
+	textureUrl: string,
+	timestampMs: number | null,
+};
+
+export type PlayerSkinLookupResult = PlayerSkinLookupResult_Serialize | PlayerSkinLookupResult_Deserialize;
+
+export type PlayerSkinLookupResult_Deserialize = {
+	uuid: string,
+	username: string,
+	variant: SkinVariant,
+	skinUrl: string,
+	capeUrl?: string | null,
+	preview: SkinPreview,
+};
+
+export type PlayerSkinLookupResult_Serialize = {
+	uuid: string,
+	username: string,
+	variant: SkinVariant,
+	skinUrl: string,
+	capeUrl: string | null,
+	preview: SkinPreview,
 };
 
 export type PlaytimeSessionDto = {

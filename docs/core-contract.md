@@ -90,6 +90,14 @@ Subtipos de erro:
 - `LocalSkinEntry`: `{ id: String, name: String, variant: "classic" | "slim", filePath: String, sha256: String, convertedFromLegacy: bool, createdAtUtc: String, avatarBase64: String, previewFrontBase64: String }` (biblioteca local persistida em `<dataDir>/skins/library.json` e `<dataDir>/skins/library/<id>.png`)
 - `AccountCapeVisual`: `{ id: String, alias: String, url: String, active: bool, textureBase64: Option<String>, previewBase64: Option<String> }`
 - `AccountProfileVisuals`: `{ account: Account, skinPreview: Option<SkinPreview>, capes: Vec<AccountCapeVisual> }`
+- **Skins Online (MineSkin v2, Mojang Player Lookup e URL HTTPS direta)**:
+  - `OnlineSkinSort`: `"popular" | "latest"` (padrão `"popular"`)
+  - `OnlineSkinSearchQuery`: `{ query?: Option<String>, sort: OnlineSkinSort, after?: Option<String>, limit: u32, namedOnly?: bool }` (`limit` 1..48; `namedOnly` padrão `true` oculta skins sem nome do MineSkin)
+  - `OnlineSkinSummary`: `{ uuid: String, shortId: Option<String>, name: Option<String>, textureHash: String, textureUrl: String, timestampMs: u64 }`
+  - `OnlineSkinSearchResponse`: `{ skins: Vec<OnlineSkinSummary>, nextCursor: Option<String> }`
+  - `OnlineSkinDetail`: `{ uuid: String, shortId: Option<String>, name: Option<String>, variant: "classic" | "slim", textureHash: String, textureUrl: String, tags: Vec<String>, views: u64, preview: SkinPreview }`
+  - `PlayerSkinLookupResult`: `{ uuid: String, username: String, variant: "classic" | "slim", skinUrl: String, capeUrl: Option<String>, preview: SkinPreview }`
+  - `OnlineSkinApplyResult`: `{ account: Account, savedSkin: Option<LocalSkinEntry> }`
 
 ### 4.3 Meta Server e Loaders
 - `LoaderKind`: `"vanilla" | "fabric" | "quilt" | "forge" | "neoforge"`
@@ -228,6 +236,12 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `account_reset_skin(account_id: String) -> Account` (exclusivo para conta MSA: `DELETE /minecraft/profile/skins/active` com fallback `GET /minecraft/profile` em HTTP 204)
 - `account_set_cape(account_id: String, cape_id: Option<String>) -> Account` (exclusivo para conta MSA: `PUT /minecraft/profile/capes/active` com `{"capeId":"..."}` quando presente ou `DELETE /minecraft/profile/capes/active` quando `null`)
 - `account_set_offline_skin(account_id: String, source_path: Option<String>, variant: SkinVariant) -> Account` (associa ou limpa uma skin local visual para conta offline no launcher sem chamar API da Mojang)
+- `skin_online_search(query: OnlineSkinSearchQuery) -> OnlineSkinSearchResponse` (busca leve no catálogo público MineSkin API v2 em `popular` ou `latest`, com `filter`, `namedOnly` e paginação por cursor `after` para scroll infinito)
+- `skin_online_get_detail(uuid: String) -> OnlineSkinDetail` (obtém `variant`, `tags`, `views` e gera `SkinPreview` completo sob demanda com cache local em `<dataDir>/skins/online-cache/`)
+- `skin_online_lookup_player(username_or_uuid: String) -> PlayerSkinLookupResult` (resolve qualquer jogador oficial via `api.mojang.com` + `sessionserver.mojang.com`, decodifica `textures`, normaliza `64x32` -> `64x64` e retorna `SkinPreview`)
+- `skin_online_preview_url(texture_url: String, variant: SkinVariant) -> SkinPreview` (baixa e valida uma URL direta HTTPS de PNG <= 2 MB e retorna `SkinPreview` normalizado)
+- `skin_online_import_to_library(name: String, texture_url: String, variant: SkinVariant) -> LocalSkinEntry` (baixa URL HTTPS <= 2 MB, valida/converte `64x32` -> `64x64` e salva na biblioteca local)
+- `skin_online_apply_to_account(account_id: String, texture_url: String, variant: SkinVariant, save_to_library: bool, name: Option<String>) -> OnlineSkinApplyResult` (baixa URL HTTPS <= 2 MB, aplica direto na conta MSA via Mojang ou Offline localmente e opcionalmente salva na biblioteca em uma única operação)
 
 ### Meta Server
 - `meta_list_minecraft_versions(include_snapshots: bool) -> Vec<MinecraftVersionSummary>`

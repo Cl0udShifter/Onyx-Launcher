@@ -294,6 +294,7 @@ async fn msa_device_code_full_chain_and_xerr() {
         mc_launcher_login_url: format!("{}/mc_login", server.uri()),
         mc_entitlements_url: format!("{}/entitlements", server.uri()),
         mc_profile_url: format!("{}/profile", server.uri()),
+        ..AuthEndpoints::default()
     };
     let auth = AuthService::with_endpoints(
         paths.clone(),
@@ -420,6 +421,7 @@ async fn msa_device_code_full_chain_and_xerr() {
         mc_launcher_login_url: format!("{}/mc_login", err_server.uri()),
         mc_entitlements_url: format!("{}/entitlements", err_server.uri()),
         mc_profile_url: format!("{}/profile", err_server.uri()),
+        ..AuthEndpoints::default()
     };
     let err_net = NetClient::new(
         &settings.network,
@@ -4333,6 +4335,7 @@ async fn skins_and_capes_mojang_upload_reset_equip_remove_and_visuals() {
             mc_launcher_login_url: format!("{base}/mc_login"),
             mc_entitlements_url: format!("{base}/entitlements"),
             mc_profile_url: format!("{base}/profile"),
+            ..AuthEndpoints::default()
         },
     );
 
@@ -4388,4 +4391,228 @@ async fn skins_and_capes_mojang_upload_reset_equip_remove_and_visuals() {
     assert_eq!(visuals.capes.len(), 2);
     assert!(visuals.capes[0].texture_base64.is_some());
     assert!(visuals.capes[0].preview_base64.is_some());
+}
+
+#[tokio::test]
+async fn skins_online_catalog_player_lookup_https_guard_import_and_apply() {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as BASE64_STD;
+    use onyx_core::auth::{
+        AuthEndpoints, AuthService, OnlineSkinSearchQuery, OnlineSkinSort, SkinVariant,
+        validate_online_skin_url,
+    };
+
+    // 1. Strict HTTPS validation in production mode
+    assert!(
+        validate_online_skin_url("https://textures.minecraft.net/texture/abc123", false).is_ok()
+    );
+    for bad in [
+        "",
+        "http://textures.minecraft.net/texture/abc123",
+        "file:///C:/skin.png",
+        "not-a-url",
+    ] {
+        assert!(
+            matches!(
+                validate_online_skin_url(bad, false),
+                Err(CoreError::Validation { .. })
+            ),
+            "expected HTTPS guard rejection for '{bad}'"
+        );
+    }
+
+    let (_dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let knight_png = make_test_png(64, 64, [180, 180, 210, 255]);
+    let notch_legacy_png = make_test_png(64, 32, [210, 160, 120, 255]);
+
+    Mock::given(method("GET"))
+        .and(path("/v2/skins/popular"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "success": true,
+            "skins": [
+                {
+                    "uuid": "skin_uuid_knight",
+                    "shortId": "kni123",
+                    "name": "Silver Knight",
+                    "texture": "hash_knight",
+                    "timestamp": 1796141750265u64
+                },
+                {
+                    "uuid": "skin_uuid_unnamed",
+                    "shortId": "unm456",
+                    "name": null,
+                    "texture": "hash_unnamed",
+                    "timestamp": 1796141750000u64
+                }
+            ],
+            "pagination": { "next": { "after": "skin_uuid_unnamed" } }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/skins/skin_uuid_knight"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "success": true,
+            "skin": {
+                "uuid": "skin_uuid_knight",
+                "shortId": "kni123",
+                "name": "Silver Knight",
+                "variant": "slim",
+                "texture": {
+                    "hash": { "skin": "hash_knight" },
+                    "url": { "skin": format!("{base}/textures/knight.png") }
+                },
+                "tags": [{ "tag": "armor" }, { "tag": "medieval" }],
+                "views": 420
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/textures/knight.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(knight_png.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/textures/notch.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(notch_legacy_png.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/users/profiles/minecraft/Notch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "069a79f444e94726a5befca90e38aaf5",
+            "name": "Notch"
+        })))
+        .mount(&server)
+        .await;
+
+    let textures_payload = BASE64_STD.encode(
+        serde_json::json!({
+            "textures": {
+                "SKIN": {
+                    "url": format!("{base}/textures/notch.png"),
+                    "metadata": { "model": "classic" }
+                },
+                "CAPE": {
+                    "url": format!("{base}/textures/notch_cape.png")
+                }
+            }
+        })
+        .to_string(),
+    );
+
+    Mock::given(method("GET"))
+        .and(path(
+            "/session/minecraft/profile/069a79f444e94726a5befca90e38aaf5",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "069a79f444e94726a5befca90e38aaf5",
+            "name": "Notch",
+            "properties": [{
+                "name": "textures",
+                "value": textures_payload
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let auth = AuthService::with_endpoints(
+        core.paths.clone(),
+        core.secrets.clone(),
+        core.net.clone(),
+        "test-client".to_string(),
+        AuthEndpoints {
+            mineskin_base_url: format!("{base}/v2"),
+            mojang_api_base_url: base.clone(),
+            mojang_session_base_url: base.clone(),
+            allow_http_skin_urls_for_tests: true,
+            ..AuthEndpoints::default()
+        },
+    );
+
+    // 2. Catalog search with namedOnly = true filters out null-named skin
+    let search = auth
+        .search_online_skins(
+            &OnlineSkinSearchQuery {
+                query: Some("knight".to_string()),
+                sort: OnlineSkinSort::Popular,
+                after: None,
+                limit: 24,
+                named_only: true,
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(search.skins.len(), 1);
+    assert_eq!(search.skins[0].uuid, "skin_uuid_knight");
+    assert_eq!(
+        search.skins[0].texture_url,
+        "https://textures.minecraft.net/texture/hash_knight"
+    );
+    assert_eq!(search.next_cursor.as_deref(), Some("skin_uuid_unnamed"));
+
+    // 3. Online skin detail + preview
+    let detail = auth
+        .get_online_skin_detail("skin_uuid_knight", &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(detail.variant, SkinVariant::Slim);
+    assert_eq!(detail.views, 420);
+    assert_eq!(detail.tags, vec!["armor".to_string(), "medieval".to_string()]);
+    assert!(!detail.preview.avatar_base64.is_empty());
+    assert!(!detail.preview.preview_front_base64.is_empty());
+
+    // 4. Mojang player lookup (Notch with legacy 64x32 auto-converted)
+    let player = auth
+        .lookup_player_skin("Notch", &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(player.username, "Notch");
+    assert_eq!(player.uuid, "069a79f444e94726a5befca90e38aaf5");
+    assert_eq!(player.variant, SkinVariant::Classic);
+    assert!(player.cape_url.is_some());
+    assert!(player.preview.converted_from_legacy);
+
+    // 5. Import online skin directly into local library
+    let imported = auth
+        .import_online_skin_to_library(
+            "Silver Knight",
+            &format!("{base}/textures/knight.png"),
+            SkinVariant::Slim,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(imported.name, "Silver Knight");
+    assert_eq!(imported.variant, SkinVariant::Slim);
+    assert!(std::path::Path::new(&imported.file_path).is_file());
+
+    // 6. Apply online skin directly to Offline account + save to library in one call
+    let offline = auth.add_offline_account("KnightLocal").unwrap();
+    let applied = auth
+        .apply_online_skin_to_account(
+            &offline.id,
+            &format!("{base}/textures/notch.png"),
+            SkinVariant::Classic,
+            true,
+            Some("Notch Copy"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(applied.account.skin_path.is_some());
+    assert_eq!(
+        applied.saved_skin.as_ref().unwrap().name,
+        "Notch Copy"
+    );
+    assert_eq!(auth.list_local_skins().unwrap().len(), 2);
 }
