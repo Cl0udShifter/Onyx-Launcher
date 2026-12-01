@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use onyx_core::auth::{Account, DeviceCodeChallenge};
+use onyx_core::auth::{
+    Account, AccountProfileVisuals, DeviceCodeChallenge, LocalSkinEntry, SkinPreview, SkinVariant,
+};
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
     ContentQueueUpdatedEvent, InstallModResult, InstalledMod, InstalledModVersionsResponse,
@@ -1135,4 +1137,118 @@ pub async fn mrpack_export_instance(
         .await;
     core.tasks.finish(&task_id);
     res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn skin_library_list(core: State<'_, OnyxCore>) -> CoreResult<Vec<LocalSkinEntry>> {
+    core.auth.list_local_skins()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn skin_library_add(
+    core: State<'_, OnyxCore>,
+    name: String,
+    source_path: String,
+    variant: SkinVariant,
+) -> CoreResult<LocalSkinEntry> {
+    core.auth
+        .add_local_skin(&name, Path::new(&source_path), variant)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn skin_library_update(
+    core: State<'_, OnyxCore>,
+    skin_id: String,
+    name: Option<String>,
+    variant: Option<SkinVariant>,
+) -> CoreResult<LocalSkinEntry> {
+    core.auth
+        .update_local_skin(&skin_id, name.as_deref(), variant)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn skin_library_remove(core: State<'_, OnyxCore>, skin_id: String) -> CoreResult<()> {
+    core.auth.remove_local_skin(&skin_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn skin_preview_file(
+    core: State<'_, OnyxCore>,
+    source_path: String,
+    variant: SkinVariant,
+) -> CoreResult<SkinPreview> {
+    core.auth
+        .preview_skin_file(Path::new(&source_path), variant)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn account_get_visuals(
+    core: State<'_, OnyxCore>,
+    account_id: String,
+) -> CoreResult<AccountProfileVisuals> {
+    core.auth
+        .get_account_visuals(&account_id, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn account_upload_skin(
+    core: State<'_, OnyxCore>,
+    account_id: String,
+    source_path: String,
+    variant: SkinVariant,
+) -> CoreResult<Account> {
+    core.auth
+        .upload_skin(
+            &account_id,
+            Path::new(&source_path),
+            variant,
+            &CancellationToken::new(),
+        )
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn account_reset_skin(
+    core: State<'_, OnyxCore>,
+    account_id: String,
+) -> CoreResult<Account> {
+    core.auth
+        .reset_skin(&account_id, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn account_set_cape(
+    core: State<'_, OnyxCore>,
+    account_id: String,
+    cape_id: Option<String>,
+) -> CoreResult<Account> {
+    core.auth
+        .set_cape(&account_id, cape_id.as_deref(), &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn account_set_offline_skin(
+    core: State<'_, OnyxCore>,
+    account_id: String,
+    source_path: Option<String>,
+    variant: SkinVariant,
+) -> CoreResult<Account> {
+    core.auth.set_offline_account_skin(
+        &account_id,
+        source_path.as_deref().map(Path::new),
+        variant,
+    )
 }

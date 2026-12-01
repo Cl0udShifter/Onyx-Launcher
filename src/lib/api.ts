@@ -247,6 +247,8 @@ let mockAccounts: Account_Serialize[] = [
     canPlayMinecraft: true,
     skinPath: null,
     skinVariant: "classic",
+    capes: [],
+    activeCapeId: null,
     lastError: null,
   },
   {
@@ -259,6 +261,8 @@ let mockAccounts: Account_Serialize[] = [
     canPlayMinecraft: true,
     skinPath: null,
     skinVariant: "slim",
+    capes: [],
+    activeCapeId: null,
     lastError: null,
   },
 ];
@@ -710,6 +714,8 @@ export const api = {
       canPlayMinecraft: true,
       skinPath: null,
       skinVariant: "classic",
+      capes: [],
+      activeCapeId: null,
       lastError: null,
     };
     mockAccounts = [...mockAccounts, created];

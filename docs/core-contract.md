@@ -70,7 +70,8 @@ Subtipos de erro:
 - `proxy`: `{ kind: "none" | "system" | "http" | "socks5", host: Option<String>, port: Option<u16>, username: Option<String>, passwordSecretKey: Option<String>, passToJvm: bool }`
 - `updates`: `{ autoCheck: bool, checkIntervalHours: u32, includePrerelease: bool, skippedVersion: Option<String>, lastCheckedAtUtc: Option<String> }`
 
-### 4.2 Autenticação e Contas
+### 4.2 Autenticação, Contas, Skins e Capes
+- `AccountCape`: `{ id: String, alias: String, url: String, active: bool, texturePath: Option<String> }`
 - `Account`:
   - `id: String` (UUID 32 hex sem hífens; para offline, UUID v3 MD5 de `"OfflinePlayer:" + username`)
   - `kind: "msa" | "offline"`
@@ -81,8 +82,14 @@ Subtipos de erro:
   - `canPlayMinecraft: bool`
   - `skinPath: Option<String>` (caminho local do PNG em cache)
   - `skinVariant: "classic" | "slim"`
+  - `capes: Vec<AccountCape>` (capes da conta MSA com cache local opcional em `skins/capes/`)
+  - `activeCapeId: Option<String>`
   - `lastError: Option<String>`
 - `DeviceCodeChallenge`: `{ userCode: String, verificationUri: String, expiresAtUtc: String, intervalSecs: u64 }`
+- `SkinPreview`: `{ textureBase64: String, avatarBase64: String, previewFrontBase64: String, variant: "classic" | "slim", convertedFromLegacy: bool }` (`textureBase64` é a textura `64x64` normalizada pronta para renderizador 3D na UI; `avatarBase64` é o rosto 2D `64x64` com camada de chapéu; `previewFrontBase64` é o corpo frontal 2D `64x128`)
+- `LocalSkinEntry`: `{ id: String, name: String, variant: "classic" | "slim", filePath: String, sha256: String, convertedFromLegacy: bool, createdAtUtc: String, avatarBase64: String, previewFrontBase64: String }` (biblioteca local persistida em `<dataDir>/skins/library.json` e `<dataDir>/skins/library/<id>.png`)
+- `AccountCapeVisual`: `{ id: String, alias: String, url: String, active: bool, textureBase64: Option<String>, previewBase64: Option<String> }`
+- `AccountProfileVisuals`: `{ account: Account, skinPreview: Option<SkinPreview>, capes: Vec<AccountCapeVisual> }`
 
 ### 4.3 Meta Server e Loaders
 - `LoaderKind`: `"vanilla" | "fabric" | "quilt" | "forge" | "neoforge"`
@@ -209,6 +216,18 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `auth_login_msa_loopback(task_id: String) -> Account`
 - `auth_login_msa_device_code(task_id: String, on_code: Channel<DeviceCodeChallenge>) -> Account`
 - `auth_refresh_account(account_id: String) -> Account`
+
+### Skins e Capes
+- `skin_library_list() -> Vec<LocalSkinEntry>` (lista skins salvas na biblioteca local em `<dataDir>/skins/library/`)
+- `skin_library_add(name: String, source_path: String, variant: SkinVariant) -> LocalSkinEntry` (valida PNG `64x64` ou `64x32`, converte automaticamente `64x32` -> `64x64` espelhando membros e salva atomicamente na biblioteca local)
+- `skin_library_update(skin_id: String, name: Option<String>, variant: Option<SkinVariant>) -> LocalSkinEntry`
+- `skin_library_remove(skin_id: String) -> ()`
+- `skin_preview_file(source_path: String, variant: SkinVariant) -> SkinPreview` (valida PNG e retorna `textureBase64`, `avatarBase64` e `previewFrontBase64` sem persistir em disco)
+- `account_get_visuals(account_id: String) -> AccountProfileVisuals` (retorna `Account`, `SkinPreview` e lista de capes com `textureBase64`/`previewBase64`)
+- `account_upload_skin(account_id: String, source_path: String, variant: SkinVariant) -> Account` (exclusivo para conta MSA: renova token se expirado, normaliza `64x32` -> `64x64`, envia `POST /minecraft/profile/skins` multipart e atualiza `Account` diretamente pelo perfil retornado; retorna `CoreError::Validation` para conta offline)
+- `account_reset_skin(account_id: String) -> Account` (exclusivo para conta MSA: `DELETE /minecraft/profile/skins/active` com fallback `GET /minecraft/profile` em HTTP 204)
+- `account_set_cape(account_id: String, cape_id: Option<String>) -> Account` (exclusivo para conta MSA: `PUT /minecraft/profile/capes/active` com `{"capeId":"..."}` quando presente ou `DELETE /minecraft/profile/capes/active` quando `null`)
+- `account_set_offline_skin(account_id: String, source_path: Option<String>, variant: SkinVariant) -> Account` (associa ou limpa uma skin local visual para conta offline no launcher sem chamar API da Mojang)
 
 ### Meta Server
 - `meta_list_minecraft_versions(include_snapshots: bool) -> Vec<MinecraftVersionSummary>`

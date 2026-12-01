@@ -3980,3 +3980,412 @@ async fn mrpack_search_and_export_instance_resolves_modrinth_and_packs_overrides
     assert!(zip.by_name("overrides/config/my-pack.toml").is_ok());
     assert!(zip.by_name("overrides/logs/latest.log").is_err());
 }
+
+fn make_test_png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for chunk in rgba.as_chunks_mut::<4>().0 {
+        chunk.copy_from_slice(&fill);
+    }
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&rgba).unwrap();
+    }
+    out
+}
+
+#[tokio::test]
+async fn skins_png_validation_legacy_conversion_previews_and_local_library() {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as BASE64_STD;
+    use onyx_core::auth::{SkinVariant, normalize_skin_png};
+
+    let (dir, core) = setup_test_core();
+
+    // 1. Validate dimensions & legacy 64x32 -> 64x64 conversion
+    let bad_png = make_test_png(32, 32, [255, 0, 0, 255]);
+    assert!(matches!(
+        normalize_skin_png(&bad_png),
+        Err(CoreError::Validation { .. })
+    ));
+
+    let modern_png = make_test_png(64, 64, [30, 144, 255, 255]);
+    let norm_modern = normalize_skin_png(&modern_png).unwrap();
+    assert!(!norm_modern.converted_from_legacy);
+    assert_eq!(norm_modern.rgba64.len(), 64 * 64 * 4);
+
+    let legacy_png = make_test_png(64, 32, [10, 200, 120, 255]);
+    let norm_legacy = normalize_skin_png(&legacy_png).unwrap();
+    assert!(norm_legacy.converted_from_legacy);
+    assert_eq!(norm_legacy.rgba64.len(), 64 * 64 * 4);
+    // Left arm front region (36, 52) must have been populated by mirroring right arm
+    let idx = ((52 * 64 + 36) * 4) as usize;
+    assert_eq!(&norm_legacy.rgba64[idx..idx + 4], &[10, 200, 120, 255]);
+
+    // 2. Preview file (returns textureBase64, avatarBase64, previewFrontBase64)
+    let legacy_file = dir.path().join("legacy_steve.png");
+    std::fs::write(&legacy_file, &legacy_png).unwrap();
+    let preview = core
+        .auth
+        .preview_skin_file(&legacy_file, SkinVariant::Slim)
+        .unwrap();
+    assert!(preview.converted_from_legacy);
+    assert_eq!(preview.variant, SkinVariant::Slim);
+    assert!(BASE64_STD.decode(&preview.texture_base64).unwrap().starts_with(b"\x89PNG"));
+    assert!(BASE64_STD.decode(&preview.avatar_base64).unwrap().starts_with(b"\x89PNG"));
+    assert!(BASE64_STD.decode(&preview.preview_front_base64).unwrap().starts_with(b"\x89PNG"));
+
+    // 3. Local skin library CRUD
+    let added = core
+        .auth
+        .add_local_skin("Retro Steve", &legacy_file, SkinVariant::Classic)
+        .unwrap();
+    assert_eq!(added.name, "Retro Steve");
+    assert!(added.converted_from_legacy);
+    assert!(std::path::Path::new(&added.file_path).is_file());
+
+    let listed = core.auth.list_local_skins().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, added.id);
+
+    let updated = core
+        .auth
+        .update_local_skin(&added.id, Some("Retro Alex"), Some(SkinVariant::Slim))
+        .unwrap();
+    assert_eq!(updated.name, "Retro Alex");
+    assert_eq!(updated.variant, SkinVariant::Slim);
+
+    // 4. Offline account visual skin association + rejection of Mojang API calls
+    let offline = core.auth.add_offline_account("SteveLocal").unwrap();
+    let with_skin = core
+        .auth
+        .set_offline_account_skin(&offline.id, Some(&legacy_file), SkinVariant::Slim)
+        .unwrap();
+    assert!(with_skin.skin_path.is_some());
+    assert_eq!(with_skin.skin_variant, SkinVariant::Slim);
+
+    let visuals = core
+        .auth
+        .get_account_visuals(&offline.id, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(visuals.skin_preview.is_some());
+
+    assert!(matches!(
+        core.auth
+            .upload_skin(
+                &offline.id,
+                &legacy_file,
+                SkinVariant::Classic,
+                &CancellationToken::new(),
+            )
+            .await,
+        Err(CoreError::Validation { .. })
+    ));
+    assert!(matches!(
+        core.auth
+            .reset_skin(&offline.id, &CancellationToken::new())
+            .await,
+        Err(CoreError::Validation { .. })
+    ));
+    assert!(matches!(
+        core.auth
+            .set_cape(&offline.id, Some("cape1"), &CancellationToken::new())
+            .await,
+        Err(CoreError::Validation { .. })
+    ));
+
+    let cleared = core
+        .auth
+        .set_offline_account_skin(&offline.id, None, SkinVariant::Classic)
+        .unwrap();
+    assert!(cleared.skin_path.is_none());
+
+    core.auth.remove_local_skin(&added.id).unwrap();
+    assert!(core.auth.list_local_skins().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn skins_and_capes_mojang_upload_reset_equip_remove_and_visuals() {
+    use onyx_core::auth::{AuthEndpoints, AuthService, SkinVariant};
+
+    let (dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let skin_v1_png = make_test_png(64, 64, [80, 120, 220, 255]);
+    let skin_v2_png = make_test_png(64, 32, [220, 80, 100, 255]);
+    let cape_png = make_test_png(64, 32, [240, 200, 40, 255]);
+
+    Mock::given(method("POST"))
+        .and(path("/devicecode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "device_code": "dev1",
+            "user_code": "SKIN-1234",
+            "verification_uri": "https://microsoft.com/link",
+            "expires_in": 900,
+            "interval": 1
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "msa_tok",
+            "refresh_token": "msa_ref",
+            "expires_in": 3600
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/xbl"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Token": "xbl_tok",
+            "DisplayClaims": { "xui": [{ "uhs": "uhs_skin" }] }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/xsts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Token": "xsts_tok",
+            "DisplayClaims": { "xui": [{ "uhs": "uhs_skin" }] }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/mc_login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "mc_jwt_skin",
+            "expires_in": 86400
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/entitlements"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "items": [{ "name": "product_minecraft" }, { "name": "game_minecraft" }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/textures/skin_v1.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(skin_v1_png.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/textures/skin_v2.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(skin_v2_png.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/textures/cape_migrator.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(cape_png.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/textures/cape_pan.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(cape_png.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/profile"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "abcdef0123456789abcdef0123456789",
+            "name": "SkinTester",
+            "skins": [{
+                "state": "ACTIVE",
+                "url": format!("{base}/textures/skin_v1.png"),
+                "variant": "CLASSIC"
+            }],
+            "capes": [
+                {
+                    "id": "cape_migrator",
+                    "state": "INACTIVE",
+                    "url": format!("{base}/textures/cape_migrator.png"),
+                    "alias": "Migrator"
+                },
+                {
+                    "id": "cape_pan",
+                    "state": "ACTIVE",
+                    "url": format!("{base}/textures/cape_pan.png"),
+                    "alias": "Pan"
+                }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/profile/skins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "abcdef0123456789abcdef0123456789",
+            "name": "SkinTester",
+            "skins": [{
+                "state": "ACTIVE",
+                "url": format!("{base}/textures/skin_v2.png"),
+                "variant": "SLIM"
+            }],
+            "capes": [
+                {
+                    "id": "cape_migrator",
+                    "state": "INACTIVE",
+                    "url": format!("{base}/textures/cape_migrator.png"),
+                    "alias": "Migrator"
+                },
+                {
+                    "id": "cape_pan",
+                    "state": "ACTIVE",
+                    "url": format!("{base}/textures/cape_pan.png"),
+                    "alias": "Pan"
+                }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("PUT"))
+        .and(path("/profile/capes/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "abcdef0123456789abcdef0123456789",
+            "name": "SkinTester",
+            "skins": [{
+                "state": "ACTIVE",
+                "url": format!("{base}/textures/skin_v2.png"),
+                "variant": "SLIM"
+            }],
+            "capes": [
+                {
+                    "id": "cape_migrator",
+                    "state": "ACTIVE",
+                    "url": format!("{base}/textures/cape_migrator.png"),
+                    "alias": "Migrator"
+                },
+                {
+                    "id": "cape_pan",
+                    "state": "INACTIVE",
+                    "url": format!("{base}/textures/cape_pan.png"),
+                    "alias": "Pan"
+                }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/profile/capes/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "abcdef0123456789abcdef0123456789",
+            "name": "SkinTester",
+            "skins": [{
+                "state": "ACTIVE",
+                "url": format!("{base}/textures/skin_v2.png"),
+                "variant": "SLIM"
+            }],
+            "capes": [
+                {
+                    "id": "cape_migrator",
+                    "state": "INACTIVE",
+                    "url": format!("{base}/textures/cape_migrator.png"),
+                    "alias": "Migrator"
+                },
+                {
+                    "id": "cape_pan",
+                    "state": "INACTIVE",
+                    "url": format!("{base}/textures/cape_pan.png"),
+                    "alias": "Pan"
+                }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/profile/skins/active"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    let auth = AuthService::with_endpoints(
+        core.paths.clone(),
+        core.secrets.clone(),
+        core.net.clone(),
+        "test-client".to_string(),
+        AuthEndpoints {
+            msa_authorize_url: format!("{base}/authorize"),
+            msa_token_url: format!("{base}/token"),
+            msa_device_code_url: format!("{base}/devicecode"),
+            xbox_user_auth_url: format!("{base}/xbl"),
+            xbox_xsts_auth_url: format!("{base}/xsts"),
+            mc_launcher_login_url: format!("{base}/mc_login"),
+            mc_entitlements_url: format!("{base}/entitlements"),
+            mc_profile_url: format!("{base}/profile"),
+        },
+    );
+
+    let acc = auth
+        .login_msa_device_code(|_| {}, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(acc.capes.len(), 2);
+    assert_eq!(acc.active_cape_id.as_deref(), Some("cape_pan"));
+
+    // Upload legacy 64x32 skin as Slim
+    let upload_file = dir.path().join("upload_slim.png");
+    std::fs::write(&upload_file, &skin_v2_png).unwrap();
+    let after_upload = auth
+        .upload_skin(
+            &acc.id,
+            &upload_file,
+            SkinVariant::Slim,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after_upload.skin_variant, SkinVariant::Slim);
+    assert!(after_upload.skin_path.is_some());
+
+    // Equip Migrator cape
+    let after_equip = auth
+        .set_cape(&acc.id, Some("cape_migrator"), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(after_equip.active_cape_id.as_deref(), Some("cape_migrator"));
+
+    // Remove cape
+    let after_remove = auth
+        .set_cape(&acc.id, None, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(after_remove.active_cape_id.is_none());
+
+    // Reset skin (204 fallback -> GET /profile)
+    let after_reset = auth
+        .reset_skin(&acc.id, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(after_reset.skin_variant, SkinVariant::Classic);
+
+    // Account visuals include both skin and cape previews
+    let visuals = auth
+        .get_account_visuals(&acc.id, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(visuals.skin_preview.is_some());
+    assert_eq!(visuals.capes.len(), 2);
+    assert!(visuals.capes[0].texture_base64.is_some());
+    assert!(visuals.capes[0].preview_base64.is_some());
+}

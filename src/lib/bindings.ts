@@ -16,6 +16,16 @@ export const commands = {
 	authLoginMsaLoopback: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("auth_login_msa_loopback", { taskId }, options),
 	authLoginMsaDeviceCode: (taskId: string, onCode: Channel<DeviceCodeChallenge>, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("auth_login_msa_device_code", { taskId, onCode }, options),
 	authRefreshAccount: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("auth_refresh_account", { accountId }, options),
+	skinLibraryList: (options?: InvokeOptions) => __TAURI_INVOKE<LocalSkinEntry[]>("skin_library_list", undefined, options),
+	skinLibraryAdd: (name: string, sourcePath: string, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<LocalSkinEntry>("skin_library_add", { name, sourcePath, variant }, options),
+	skinLibraryUpdate: (skinId: string, name: string | null, variant: SkinVariant | null, options?: InvokeOptions) => __TAURI_INVOKE<LocalSkinEntry>("skin_library_update", { skinId, name, variant }, options),
+	skinLibraryRemove: (skinId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("skin_library_remove", { skinId }, options),
+	skinPreviewFile: (sourcePath: string, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<SkinPreview>("skin_preview_file", { sourcePath, variant }, options),
+	accountGetVisuals: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<AccountProfileVisuals_Serialize>("account_get_visuals", { accountId }, options),
+	accountUploadSkin: (accountId: string, sourcePath: string, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_upload_skin", { accountId, sourcePath, variant }, options),
+	accountResetSkin: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_reset_skin", { accountId }, options),
+	accountSetCape: (accountId: string, capeId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_set_cape", { accountId, capeId }, options),
+	accountSetOfflineSkin: (accountId: string, sourcePath: string | null, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_set_offline_skin", { accountId, sourcePath, variant }, options),
 	metaListMinecraftVersions: (includeSnapshots: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MinecraftVersionSummary[]>("meta_list_minecraft_versions", { includeSnapshots }, options),
 	metaListLoaderVersions: (loader: LoaderKind, minecraftVersion: string, options?: InvokeOptions) => __TAURI_INVOKE<LoaderVersionSummary[]>("meta_list_loader_versions", { loader, minecraftVersion }, options),
 	javaDetectAll: (options?: InvokeOptions) => __TAURI_INVOKE<JavaInstallation[]>("java_detect_all", undefined, options),
@@ -95,7 +105,59 @@ export const commands = {
 /* Types */
 export type Account = Account_Serialize | Account_Deserialize;
 
+export type AccountCape = AccountCape_Serialize | AccountCape_Deserialize;
+
+export type AccountCapeVisual = AccountCapeVisual_Serialize | AccountCapeVisual_Deserialize;
+
+export type AccountCapeVisual_Deserialize = {
+	id: string,
+	alias: string,
+	url: string,
+	active: boolean,
+	textureBase64?: string | null,
+	previewBase64?: string | null,
+};
+
+export type AccountCapeVisual_Serialize = {
+	id: string,
+	alias: string,
+	url: string,
+	active: boolean,
+	textureBase64: string | null,
+	previewBase64: string | null,
+};
+
+export type AccountCape_Deserialize = {
+	id: string,
+	alias: string,
+	url: string,
+	active: boolean,
+	texturePath?: string | null,
+};
+
+export type AccountCape_Serialize = {
+	id: string,
+	alias: string,
+	url: string,
+	active: boolean,
+	texturePath: string | null,
+};
+
 export type AccountKind = "msa" | "offline";
+
+export type AccountProfileVisuals = AccountProfileVisuals_Serialize | AccountProfileVisuals_Deserialize;
+
+export type AccountProfileVisuals_Deserialize = {
+	account: Account_Deserialize,
+	skinPreview?: SkinPreview | null,
+	capes: AccountCapeVisual_Deserialize[],
+};
+
+export type AccountProfileVisuals_Serialize = {
+	account: Account_Serialize,
+	skinPreview: SkinPreview | null,
+	capes: AccountCapeVisual_Serialize[],
+};
 
 export type AccountState = "online" | "offline" | "working" | "disabled" | "errored" | "expired";
 
@@ -109,6 +171,8 @@ export type Account_Deserialize = {
 	canPlayMinecraft: boolean,
 	skinPath?: string | null,
 	skinVariant: SkinVariant,
+	capes?: AccountCape_Deserialize[],
+	activeCapeId?: string | null,
 	lastError?: string | null,
 };
 
@@ -122,6 +186,8 @@ export type Account_Serialize = {
 	canPlayMinecraft: boolean,
 	skinPath: string | null,
 	skinVariant: SkinVariant,
+	capes: AccountCape_Serialize[],
+	activeCapeId: string | null,
 	lastError: string | null,
 };
 
@@ -626,6 +692,18 @@ export type LocalPackItem_Serialize = {
 	versionId: string | null,
 	version: string | null,
 	modifiedAtUtc: string,
+};
+
+export type LocalSkinEntry = {
+	id: string,
+	name: string,
+	variant: SkinVariant,
+	filePath: string,
+	sha256: string,
+	convertedFromLegacy: boolean,
+	createdAtUtc: string,
+	avatarBase64: string,
+	previewFrontBase64: string,
 };
 
 export type LogEntry = LogEntry_Serialize | LogEntry_Deserialize;
@@ -1195,6 +1273,14 @@ export type ScreenshotEntry_Serialize = {
 };
 
 export type ServerResourcePackPolicy = "prompt" | "enabled" | "disabled";
+
+export type SkinPreview = {
+	textureBase64: string,
+	avatarBase64: string,
+	previewFrontBase64: string,
+	variant: SkinVariant,
+	convertedFromLegacy: boolean,
+};
 
 export type SkinVariant = "classic" | "slim";
 

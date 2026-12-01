@@ -12,10 +12,11 @@ flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
 md-5 = "0.10"
+png = "0.17"
 quick-xml = "0.37"
 rand = "0.8"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "deflate"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream", "rustls-tls", "gzip", "deflate"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 semver = "1"
 serde.workspace = true

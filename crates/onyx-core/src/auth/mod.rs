@@ -1,3 +1,5 @@
+pub mod skins;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -21,6 +23,12 @@ use uuid::Uuid;
 use crate::error::{AuthErrorKind, CoreError, CoreResult};
 use crate::net::NetClient;
 use crate::storage::{DataPaths, SecretStore, read_json_optional, write_bytes_atomic, write_json_atomic};
+
+pub use skins::{
+    AccountCapeVisual, AccountProfileVisuals, LocalSkinEntry, NormalizedSkin, SkinPreview,
+    build_skin_preview_from_bytes, normalize_skin_png, render_skin_avatar_png,
+    render_skin_front_body_png,
+};
 
 pub const DEFAULT_MSA_CLIENT_ID: &str = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb";
 const MSA_SCOPE: &str = "XboxLive.SignIn XboxLive.offline_access";
@@ -52,6 +60,16 @@ pub enum SkinVariant {
     Slim,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountCape {
+    pub id: String,
+    pub alias: String,
+    pub url: String,
+    pub active: bool,
+    pub texture_path: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
@@ -64,6 +82,10 @@ pub struct Account {
     pub can_play_minecraft: bool,
     pub skin_path: Option<String>,
     pub skin_variant: SkinVariant,
+    #[serde(default)]
+    pub capes: Vec<AccountCape>,
+    #[serde(default)]
+    pub active_cape_id: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -320,6 +342,8 @@ impl AuthService {
             can_play_minecraft: true,
             skin_path: None,
             skin_variant: SkinVariant::Classic,
+            capes: Vec::new(),
+            active_cape_id: None,
             last_error: None,
         };
         self.upsert_account(account)
@@ -751,11 +775,27 @@ impl AuthService {
         // Step 6: Minecraft Profile
         let profile = self.fetch_minecraft_profile(&mc_access_token).await?;
 
-        // Step 7: Skin download (non-fatal)
+        // Step 7: Skin & cape download (non-fatal)
         let skin_path = match profile.skin_url.as_deref() {
             Some(url) => self.download_skin_cached(url, cancel).await.ok(),
             None => None,
         };
+        let mut capes = Vec::with_capacity(profile.capes.len());
+        for cape in profile.capes {
+            let texture_path = self
+                .download_cape_cached(&cape.url, cancel)
+                .await
+                .ok()
+                .map(|p| p.to_string_lossy().to_string());
+            capes.push(AccountCape {
+                id: cape.id,
+                alias: cape.alias,
+                url: cape.url,
+                active: cape.active,
+                texture_path,
+            });
+        }
+        let active_cape_id = capes.iter().find(|c| c.active).map(|c| c.id.clone());
 
         let tokens = StoredMsaTokens {
             client_id: self.client_id.clone(),
@@ -778,6 +818,8 @@ impl AuthService {
             can_play_minecraft: can_play_minecraft || owns_minecraft,
             skin_path: skin_path.map(|p| p.to_string_lossy().to_string()),
             skin_variant: profile.skin_variant,
+            capes,
+            active_cape_id,
             last_error: None,
         };
 
@@ -996,13 +1038,15 @@ impl AuthService {
         Ok((owns, can_play))
     }
 
-    async fn fetch_minecraft_profile(&self, mc_token: &str) -> CoreResult<FetchedProfile> {
+    pub(super) fn parse_profile_json(bytes: &[u8]) -> CoreResult<FetchedProfile> {
         #[derive(Deserialize)]
         struct ProfileResp {
             id: String,
             name: String,
             #[serde(default)]
             skins: Vec<ProfileSkin>,
+            #[serde(default)]
+            capes: Vec<ProfileCape>,
         }
         #[derive(Deserialize)]
         struct ProfileSkin {
@@ -1010,7 +1054,59 @@ impl AuthService {
             url: String,
             variant: Option<String>,
         }
+        #[derive(Deserialize)]
+        struct ProfileCape {
+            id: String,
+            #[serde(default)]
+            state: String,
+            url: String,
+            #[serde(default)]
+            alias: String,
+        }
 
+        let parsed: ProfileResp = serde_json::from_slice(bytes)
+            .map_err(|err| CoreError::network(None, format!("invalid profile JSON: {err}")))?;
+
+        let active_skin = parsed
+            .skins
+            .into_iter()
+            .find(|s| s.state.eq_ignore_ascii_case("ACTIVE"));
+        let skin_url = active_skin
+            .as_ref()
+            .map(|s| s.url.replace("http://textures.minecraft.net", "https://textures.minecraft.net"));
+        let skin_variant = match active_skin
+            .and_then(|s| s.variant)
+            .as_deref()
+            .map(str::to_ascii_uppercase)
+            .as_deref()
+        {
+            Some("SLIM") => SkinVariant::Slim,
+            _ => SkinVariant::Classic,
+        };
+
+        let capes = parsed
+            .capes
+            .into_iter()
+            .map(|c| FetchedCape {
+                id: c.id,
+                alias: c.alias,
+                url: c
+                    .url
+                    .replace("http://textures.minecraft.net", "https://textures.minecraft.net"),
+                active: c.state.eq_ignore_ascii_case("ACTIVE"),
+            })
+            .collect();
+
+        Ok(FetchedProfile {
+            id: parsed.id,
+            name: parsed.name,
+            skin_url,
+            skin_variant,
+            capes,
+        })
+    }
+
+    async fn fetch_minecraft_profile(&self, mc_token: &str) -> CoreResult<FetchedProfile> {
         let resp = self
             .net
             .http()
@@ -1032,33 +1128,10 @@ impl AuthService {
             return Err(classify_xbox_http_error(status, "Minecraft profile fetch"));
         }
 
-        let parsed: ProfileResp = resp.json().await.map_err(|err| {
-            CoreError::network(Some(status.as_u16()), format!("invalid profile JSON: {err}"))
+        let bytes = resp.bytes().await.map_err(|err| {
+            CoreError::network(Some(status.as_u16()), format!("failed reading profile JSON: {err}"))
         })?;
-
-        let active_skin = parsed
-            .skins
-            .into_iter()
-            .find(|s| s.state.eq_ignore_ascii_case("ACTIVE"));
-        let skin_url = active_skin
-            .as_ref()
-            .map(|s| s.url.replace("http://textures.minecraft.net", "https://textures.minecraft.net"));
-        let skin_variant = match active_skin
-            .and_then(|s| s.variant)
-            .as_deref()
-            .map(str::to_ascii_uppercase)
-            .as_deref()
-        {
-            Some("SLIM") => SkinVariant::Slim,
-            _ => SkinVariant::Classic,
-        };
-
-        Ok(FetchedProfile {
-            id: parsed.id,
-            name: parsed.name,
-            skin_url,
-            skin_variant,
-        })
+        Self::parse_profile_json(&bytes)
     }
 
     async fn download_skin_cached(
@@ -1069,6 +1142,24 @@ impl AuthService {
         let bytes = self.net.get_bytes(url, cancel).await?;
         let digest = hex::encode(Sha256::digest(&bytes));
         let path = self.paths.skins_dir().join(format!("{digest}.png"));
+        if !path.exists() {
+            write_bytes_atomic(&path, &bytes)?;
+        }
+        Ok(path)
+    }
+
+    async fn download_cape_cached(
+        &self,
+        url: &str,
+        cancel: &CancellationToken,
+    ) -> CoreResult<PathBuf> {
+        let bytes = self.net.get_bytes(url, cancel).await?;
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let path = self
+            .paths
+            .skins_dir()
+            .join("capes")
+            .join(format!("{digest}.png"));
         if !path.exists() {
             write_bytes_atomic(&path, &bytes)?;
         }
@@ -1131,11 +1222,19 @@ struct MsaTokenSuccess {
     refresh_token: Option<String>,
 }
 
-struct FetchedProfile {
-    id: String,
-    name: String,
-    skin_url: Option<String>,
-    skin_variant: SkinVariant,
+pub(super) struct FetchedCape {
+    pub id: String,
+    pub alias: String,
+    pub url: String,
+    pub active: bool,
+}
+
+pub(super) struct FetchedProfile {
+    pub id: String,
+    pub name: String,
+    pub skin_url: Option<String>,
+    pub skin_variant: SkinVariant,
+    pub capes: Vec<FetchedCape>,
 }
 
 fn classify_xbox_http_error(status: StatusCode, context: &str) -> CoreError {
