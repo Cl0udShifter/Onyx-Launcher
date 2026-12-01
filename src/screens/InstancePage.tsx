@@ -1,7 +1,6 @@
 import type {
   ContentQueueItem_Serialize,
   GlobalSettings_Serialize,
-  InstanceGroup,
   InstanceSummary_Serialize,
   LaunchMode,
   LogEntry_Serialize,
@@ -22,7 +21,6 @@ interface InstancePageProps {
   tab: InstanceTab;
   browsingModrinth: boolean;
   onSetBrowsingModrinth: (open: boolean) => void;
-  groups: InstanceGroup[];
   globalSettings: GlobalSettings_Serialize | null;
   progress?: TaskProgressEvent_Serialize;
   logs: LogEntry_Serialize[];
@@ -45,7 +43,6 @@ export function InstancePage({
   tab,
   browsingModrinth,
   onSetBrowsingModrinth,
-  groups,
   globalSettings,
   progress,
   logs,
@@ -156,7 +153,6 @@ export function InstancePage({
       return (
         <InstanceSettingsView
           instance={instance}
-          groups={groups}
           globalSettings={globalSettings}
           onUpdated={onUpdated}
           onDeleted={onDeleted}

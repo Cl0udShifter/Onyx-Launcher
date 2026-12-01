@@ -1,11 +1,8 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronRight,
   Clock,
   FolderOpen,
-  FolderPlus,
   Layers,
   Play,
   Plus,
@@ -14,7 +11,6 @@ import {
   Terminal,
 } from "lucide-react";
 import type {
-  InstanceGroup,
   InstanceSummary_Serialize,
   LoaderKind,
   TaskProgressEvent_Serialize,
@@ -25,7 +21,6 @@ import { LaunchButton } from "../components/LaunchButton";
 
 interface LibraryScreenProps {
   instances: InstanceSummary_Serialize[];
-  groups: InstanceGroup[];
   loading: boolean;
   progressByInstance: Record<string, TaskProgressEvent_Serialize | undefined>;
   onLaunch: (id: string) => void;
@@ -35,8 +30,6 @@ interface LibraryScreenProps {
   onOpenFolder: (id: string) => void;
   onOpenConsole: (id: string) => void;
   onCreateInstance: () => void;
-  onToggleGroupCollapse: (group: InstanceGroup) => void;
-  onCreateGroup: (name: string) => void;
 }
 
 const LOADER_FILTERS: { id: LoaderKind | "all"; label: string }[] = [
@@ -50,7 +43,6 @@ const LOADER_FILTERS: { id: LoaderKind | "all"; label: string }[] = [
 
 export function LibraryScreen({
   instances,
-  groups,
   loading,
   progressByInstance,
   onLaunch,
@@ -60,13 +52,9 @@ export function LibraryScreen({
   onOpenFolder,
   onOpenConsole,
   onCreateInstance,
-  onToggleGroupCollapse,
-  onCreateGroup,
 }: LibraryScreenProps) {
   const [search, setSearch] = useState("");
   const [loaderFilter, setLoaderFilter] = useState<LoaderKind | "all">("all");
-  const [addingGroup, setAddingGroup] = useState(false);
-  const [newGroupName, setNewGroupName] = useState("");
 
   const recentInstances = useMemo(() => {
     return [...instances]
@@ -87,33 +75,6 @@ export function LibraryScreen({
       );
     });
   }, [instances, search, loaderFilter]);
-
-  const groupedSections = useMemo(() => {
-    const orderedGroups = [...groups].sort((a, b) => a.order - b.order);
-    const sections: { group: InstanceGroup | null; items: InstanceSummary_Serialize[] }[] = [];
-
-    for (const g of orderedGroups) {
-      const items = filtered.filter((i) => i.groupId === g.id);
-      if (items.length > 0) sections.push({ group: g, items });
-    }
-
-    const ungrouped = filtered.filter(
-      (i) => !i.groupId || !orderedGroups.some((g) => g.id === i.groupId),
-    );
-    if (ungrouped.length > 0) {
-      sections.push({ group: null, items: ungrouped });
-    }
-    return sections;
-  }, [filtered, groups]);
-
-  function handleAddGroup(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = newGroupName.trim();
-    if (!trimmed) return;
-    onCreateGroup(trimmed);
-    setNewGroupName("");
-    setAddingGroup(false);
-  }
 
   if (loading) {
     return (
@@ -257,47 +218,10 @@ export function LibraryScreen({
             })}
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          {addingGroup ? (
-            <form onSubmit={handleAddGroup} className="flex items-center gap-1.5">
-              <input
-                type="text"
-                autoFocus
-                value={newGroupName}
-                onChange={(e) => setNewGroupName(e.target.value)}
-                placeholder="Nome do grupo"
-                className="h-8 w-36 rounded-lg border border-onyx-accent bg-onyx-surface px-2.5 text-xs text-onyx-ink focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="anim-btn h-8 cursor-pointer rounded-lg bg-onyx-accent px-2.5 text-xs font-semibold text-onyx-on-accent"
-              >
-                Criar
-              </button>
-              <button
-                type="button"
-                onClick={() => setAddingGroup(false)}
-                className="h-8 cursor-pointer px-2 text-xs text-onyx-secondary hover:text-onyx-ink"
-              >
-                Cancelar
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAddingGroup(true)}
-              className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-2.5 text-xs font-medium text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
-            >
-              <FolderPlus size={14} />
-              Novo Grupo
-            </button>
-          )}
-        </div>
       </div>
 
-      {/* Grouped Instance Grids */}
-      {groupedSections.length === 0 ? (
+      {/* Instance Grid */}
+      {filtered.length === 0 ? (
         <div className="rounded-xl border border-onyx-border bg-onyx-surface p-8 text-center">
           <p className="text-xs font-medium text-onyx-ink">
             Nenhuma instancia corresponde aos filtros atuais.
@@ -314,36 +238,8 @@ export function LibraryScreen({
           </button>
         </div>
       ) : (
-        <div className="space-y-6">
-          {groupedSections.map(({ group, items }) => {
-            const collapsed = group?.collapsed ?? false;
-            return (
-              <section key={group?.id ?? "ungrouped"} className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => (group ? onToggleGroupCollapse(group) : undefined)}
-                    className={`inline-flex items-center gap-1.5 text-xs font-semibold text-onyx-secondary ${
-                      group ? "cursor-pointer hover:text-onyx-ink" : "cursor-default"
-                    }`}
-                  >
-                    {group ? (
-                      collapsed ? (
-                        <ChevronRight size={14} />
-                      ) : (
-                        <ChevronDown size={14} />
-                      )
-                    ) : null}
-                    <span>{group ? group.name : "Sem grupo"}</span>
-                    <span className="font-mono-tech rounded bg-onyx-surface px-1.5 py-0.5 text-[10px] text-onyx-muted">
-                      {items.length}
-                    </span>
-                  </button>
-                </div>
-
-                {!collapsed ? (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                    {items.map((inst, idx) => (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {filtered.map((inst, idx) => (
                       <article
                         key={inst.id}
                         onClick={() => onInspect(inst.id)}
@@ -452,12 +348,7 @@ export function LibraryScreen({
                           </div>
                         </div>
                       </article>
-                    ))}
-                  </div>
-                ) : null}
-              </section>
-            );
-          })}
+          ))}
         </div>
       )}
     </div>

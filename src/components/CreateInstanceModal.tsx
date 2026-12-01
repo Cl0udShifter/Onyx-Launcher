@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { api } from "../lib/api";
 import type {
-  InstanceGroup,
   InstanceManifest_Serialize,
   LoaderKind,
   LoaderVersionSummary,
@@ -19,7 +18,6 @@ import { ErrorBanner } from "./ErrorBanner";
 
 interface CreateInstanceModalProps {
   open: boolean;
-  groups: InstanceGroup[];
   onClose: () => void;
   onCreated: (manifest: InstanceManifest_Serialize) => void;
 }
@@ -28,14 +26,12 @@ const LOADERS: LoaderKind[] = ["vanilla", "fabric", "neoForge", "forge", "quilt"
 
 export function CreateInstanceModal({
   open,
-  groups,
   onClose,
   onCreated,
 }: CreateInstanceModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [iconKey, setIconKey] = useState<InstanceIconKey>("crystal");
-  const [groupId, setGroupId] = useState<string>("");
   const [includeSnapshots, setIncludeSnapshots] = useState(false);
   const [mcVersions, setMcVersions] = useState<MinecraftVersionSummary[]>([]);
   const [mcVersion, setMcVersion] = useState("1.21.4");
@@ -115,7 +111,7 @@ export function CreateInstanceModal({
         loader,
         loaderVersion: loader === "vanilla" ? null : loaderVersion || null,
         iconKey,
-        groupId: groupId || null,
+        groupId: null,
         notes: notes.trim() || null,
       });
       setName("");
@@ -292,24 +288,6 @@ export function CreateInstanceModal({
                     </option>
                   ))
                 )}
-              </select>
-            </label>
-
-            <label className="block space-y-1.5 sm:col-span-2">
-              <span className="text-xs font-medium text-onyx-secondary">Grupo (opcional)</span>
-              <select
-                value={groupId}
-                onChange={(e) => setGroupId(e.target.value)}
-                className="w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
-              >
-                <option value="" className="bg-onyx-dock">
-                  Sem grupo
-                </option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id} className="bg-onyx-dock">
-                    {g.name}
-                  </option>
-                ))}
               </select>
             </label>
 

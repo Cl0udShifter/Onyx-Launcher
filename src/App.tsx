@@ -6,7 +6,6 @@ import type {
   ContentQueueItem_Serialize,
   DownloadedUpdate,
   GlobalSettings_Serialize,
-  InstanceGroup,
   InstanceSummary_Serialize,
   LaunchMode,
   LogEntry_Serialize,
@@ -56,7 +55,6 @@ export function App() {
   const [instanceTab, setInstanceTab] = useState<InstanceTab>("overview");
   const [browsingModrinth, setBrowsingModrinth] = useState(false);
   const [instances, setInstances] = useState<InstanceSummary_Serialize[]>([]);
-  const [groups, setGroups] = useState<InstanceGroup[]>([]);
   const [accounts, setAccounts] = useState<Account_Serialize[]>([]);
   const [settings, setSettings] = useState<GlobalSettings_Serialize | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,10 +101,9 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const refreshInstancesAndGroups = useCallback(async () => {
-    const [instList, grpList] = await Promise.all([api.instanceList(), api.groupList()]);
+  const refreshInstances = useCallback(async () => {
+    const instList = await api.instanceList();
     setInstances(instList);
-    setGroups(grpList);
   }, []);
 
   const refreshAccounts = useCallback(async () => {
@@ -132,15 +129,13 @@ export function App() {
     Promise.all([
       api.getAppInfo(),
       api.instanceList(),
-      api.groupList(),
       api.authListAccounts(),
       api.settingsGet(),
     ])
-      .then(([appInfo, instList, grpList, accList, globalSettings]) => {
+      .then(([appInfo, instList, accList, globalSettings]) => {
         if (!active) return;
         setAppVersion(appInfo.coreVersion);
         setInstances(instList);
-        setGroups(grpList);
         setAccounts(accList);
         setSettings(globalSettings);
         // Background update check when autoCheck is enabled and interval elapsed
@@ -375,36 +370,6 @@ export function App() {
       setRoute("settings");
     }
   }, []);
-
-  const handleToggleGroupCollapse = useCallback(async (group: InstanceGroup) => {
-    const updated = { ...group, collapsed: !group.collapsed };
-    setGroups((prev) => prev.map((g) => (g.id === group.id ? updated : g)));
-    try {
-      await api.groupUpsert(updated);
-    } catch {
-      setGroups((prev) => prev.map((g) => (g.id === group.id ? group : g)));
-    }
-  }, []);
-
-  const handleCreateGroup = useCallback(
-    async (name: string) => {
-      const next: InstanceGroup = {
-        id: createTaskId("grp"),
-        name,
-        collapsed: false,
-        order: groups.length,
-      };
-      try {
-        await api.groupUpsert(next);
-        setGroups((prev) => [...prev, next]);
-        pushToast("success", "Grupo criado", name);
-      } catch (err) {
-        const parsed = normalizeCoreError(err);
-        pushToast("error", parsed.title, parsed.message);
-      }
-    },
-    [groups.length, pushToast],
-  );
 
   const handleCheckUpdates = useCallback(
     async (includePrerelease: boolean | null = null) => {
@@ -671,7 +636,6 @@ export function App() {
               tab={instanceTab}
               browsingModrinth={browsingModrinth}
               onSetBrowsingModrinth={setBrowsingModrinth}
-              groups={groups}
               globalSettings={settings}
               progress={progressByInstance[activeInstance.id]}
               logs={logsByInstance[activeInstance.id] ?? []}
@@ -705,7 +669,7 @@ export function App() {
                   pushToast("error", parsed.title, parsed.message);
                 }
               }}
-              onUpdated={refreshInstancesAndGroups}
+              onUpdated={refreshInstances}
               onDeleted={(id) => {
                 setInstances((prev) => prev.filter((i) => i.id !== id));
                 setActiveInstanceId(null);
@@ -719,7 +683,6 @@ export function App() {
               {route === "library" ? (
                 <LibraryScreen
                   instances={instances}
-                  groups={groups}
                   loading={loading}
                   progressByInstance={progressByInstance}
                   onLaunch={(id) => handleLaunch(id)}
@@ -729,8 +692,6 @@ export function App() {
                   onOpenFolder={handleOpenFolder}
                   onOpenConsole={(id) => openInstance(id, "console")}
                   onCreateInstance={() => setCreateOpen(true)}
-                  onToggleGroupCollapse={handleToggleGroupCollapse}
-                  onCreateGroup={handleCreateGroup}
                 />
               ) : null}
 
@@ -774,10 +735,9 @@ export function App() {
       {/* Overlays */}
       <CreateInstanceModal
         open={createOpen}
-        groups={groups}
         onClose={() => setCreateOpen(false)}
         onCreated={(created) => {
-          refreshInstancesAndGroups();
+          refreshInstances();
           pushToast("success", "Instancia criada", `${created.name} (${created.minecraftVersion})`);
         }}
       />

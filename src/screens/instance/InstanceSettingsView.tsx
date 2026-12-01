@@ -3,7 +3,6 @@ import { AlertTriangle, Loader2, RotateCcw, Save, Trash2 } from "lucide-react";
 import { api } from "../../lib/api";
 import type {
   GlobalSettings_Serialize,
-  InstanceGroup,
   InstanceManifest_Serialize,
   InstanceOverrides_Deserialize,
   InstanceSummary_Serialize,
@@ -17,7 +16,6 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 
 interface InstanceSettingsViewProps {
   instance: InstanceSummary_Serialize;
-  groups: InstanceGroup[];
   globalSettings: GlobalSettings_Serialize | null;
   onUpdated: () => void;
   onDeleted: (id: string) => void;
@@ -34,7 +32,6 @@ const LOADERS: { id: LoaderKind; label: string }[] = [
 
 export function InstanceSettingsView({
   instance,
-  groups,
   globalSettings,
   onUpdated,
   onDeleted,
@@ -48,7 +45,6 @@ export function InstanceSettingsView({
   // Identity fields
   const [name, setName] = useState(instance.name);
   const [iconKey, setIconKey] = useState(instance.iconKey);
-  const [groupId, setGroupId] = useState<string>(instance.groupId ?? "");
   const [notes, setNotes] = useState("");
 
   // Version & Loader fields
@@ -91,7 +87,6 @@ export function InstanceSettingsView({
       setMcVersions(versions);
       setName(m.name);
       setIconKey(m.iconKey);
-      setGroupId(m.groupId ?? "");
       setNotes(m.notes);
       setMcVersion(m.minecraftVersion);
       setLoader(m.loader);
@@ -178,7 +173,6 @@ export function InstanceSettingsView({
       await api.instanceUpdate(instance.id, {
         name: name.trim() || manifest.name,
         iconKey,
-        groupId: groupId || null,
         notes,
         minecraftVersion: versionChanged ? mcVersion : null,
         loader: versionChanged ? loader : null,
@@ -239,34 +233,16 @@ export function InstanceSettingsView({
 
       {/* Identity */}
       <section className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-5">
-        <h3 className="text-xs font-semibold text-onyx-ink">Identidade e Grupo</h3>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-onyx-secondary">Nome</label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink focus:border-onyx-accent/60 focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-onyx-secondary">Grupo</label>
-            <select
-              value={groupId}
-              onChange={(e) => setGroupId(e.target.value)}
-              className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink focus:border-onyx-accent/60 focus:outline-none"
-            >
-              <option value="">Sem grupo</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          </div>
+        <h3 className="text-xs font-semibold text-onyx-ink">Identidade</h3>
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-medium text-onyx-secondary">Nome</label>
+          <input
+            type="text"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink focus:border-onyx-accent/60 focus:outline-none"
+          />
         </div>
 
         <div className="space-y-1.5">
