@@ -17,6 +17,7 @@ import {
   type InstallModResult_Serialize,
   type InstalledMod_Serialize,
   type InstalledModVersionsResponse_Serialize,
+  type InstanceDependencyReport_Serialize,
   type InstanceGroup,
   type InstanceLogFile,
   type InstanceManifest_Serialize,
@@ -34,6 +35,7 @@ import {
   type LogFileKind,
   type MinecraftVersionSummary,
   type ModCategory,
+  type ModInstallAnalysis_Serialize,
   type ModProjectDetail_Serialize,
   type ModSearchQuery_Deserialize,
   type ModSearchResponse_Serialize,
@@ -1934,6 +1936,152 @@ export const api = {
       enqueued.push(item);
     }
     return enqueued;
+  },
+
+  async contentAnalyzeModInstall(
+    instanceId: string,
+    projectId: string | null,
+    versionId: string | null,
+    preferredChannel: ReleaseChannel | null,
+    includeDisabled: boolean | null,
+  ): Promise<ModInstallAnalysis_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentAnalyzeModInstall(
+        instanceId,
+        projectId,
+        versionId,
+        preferredChannel,
+        includeDisabled,
+      );
+    }
+    await delay(140);
+    const pid = projectId ?? "unknown-mod";
+    const installed = mockInstalledMods[instanceId] ?? [];
+    const sodiumInstalled = installed.find((m) => m.projectId === "AANobbMI" && m.enabled);
+    const hasMockConflict = pid === "YL57xq9U" && Boolean(sodiumInstalled);
+    return {
+      projectId: pid,
+      versionId: versionId ?? `${pid}-v1.0.0`,
+      versionNumber: "1.8.4+mc1.21.4",
+      title: pid === "YL57xq9U" ? "Iris Shaders" : pid,
+      requiredDependencies:
+        pid === "YL57xq9U"
+          ? [
+              {
+                projectId: "P7dR8mSH",
+                versionId: "fapi-0.114.0",
+                title: "Fabric API",
+                description: "Essential hooks for modding with Fabric.",
+                iconUrl: null,
+                versionNumber: "0.114.0+1.21.4",
+                fileName: "fabric-api-0.114.0.jar",
+                alreadyInstalled: true,
+                disabledInInstance: false,
+              },
+            ]
+          : [],
+      optionalDependencies:
+        pid === "YL57xq9U" || pid === "gvQqBUqZ"
+          ? [
+              {
+                projectId: "mOgUt4GM",
+                versionId: "modmenu-13.0.0",
+                title: "Mod Menu",
+                description: "Adds a mod menu to view and configure installed mods.",
+                iconUrl: null,
+                versionNumber: "13.0.0",
+                fileName: "modmenu-13.0.0.jar",
+                alreadyInstalled: false,
+                disabledInInstance: false,
+              },
+              {
+                projectId: "9s6osm5g",
+                versionId: "cloth-17.0.144",
+                title: "Cloth Config API",
+                description: "Client-side config screen library for Fabric mods.",
+                iconUrl: null,
+                versionNumber: "17.0.144",
+                fileName: "cloth-config-17.0.144.jar",
+                alreadyInstalled: false,
+                disabledInInstance: false,
+              },
+            ]
+          : [],
+      conflicts: hasMockConflict
+        ? [
+            {
+              sourceProjectId: pid,
+              sourceName: "Iris Shaders",
+              targetProjectId: "AANobbMI",
+              targetName: sodiumInstalled?.name ?? "Sodium",
+              targetContentId: sodiumInstalled?.id ?? null,
+              targetEnabled: Boolean(sodiumInstalled?.enabled),
+              direction: "mutual",
+            },
+          ]
+        : [],
+      hasConflicts: hasMockConflict,
+    };
+  },
+
+  async contentCheckInstanceConflicts(
+    instanceId: string,
+    includeDisabled: boolean | null,
+  ): Promise<InstanceDependencyReport_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentCheckInstanceConflicts(instanceId, includeDisabled);
+    }
+    await delay(180);
+    const installed = mockInstalledMods[instanceId] ?? [];
+    const activeMods = includeDisabled ? installed : installed.filter((m) => m.enabled);
+    const lithium = installed.find((m) => m.projectId === "gvQqBUqZ");
+    const sodium = activeMods.find((m) => m.projectId === "AANobbMI");
+    const conflicts: InstanceDependencyReport_Serialize["conflicts"] = [];
+    const missingRequired: InstanceDependencyReport_Serialize["missingRequired"] = [];
+
+    if (sodium && lithium && lithium.enabled) {
+      conflicts.push({
+        sourceProjectId: "AANobbMI",
+        sourceName: sodium.name,
+        targetProjectId: "gvQqBUqZ",
+        targetName: lithium.name,
+        targetContentId: lithium.id,
+        targetEnabled: lithium.enabled,
+        direction: "incomingDeclaresIncompatible",
+      });
+    }
+    if (sodium && lithium && !lithium.enabled) {
+      missingRequired.push({
+        requiredByContentId: sodium.id,
+        requiredByName: sodium.name,
+        missingProjectId: "gvQqBUqZ",
+        missingTitle: lithium.name,
+        missingIconUrl: null,
+        disabledContentId: lithium.id,
+        suggestedVersionId: null,
+        suggestedVersionNumber: null,
+      });
+    }
+    if (sodium && !installed.some((m) => m.projectId === "P7dR8mSH")) {
+      missingRequired.push({
+        requiredByContentId: sodium.id,
+        requiredByName: sodium.name,
+        missingProjectId: "P7dR8mSH",
+        missingTitle: "Fabric API",
+        missingIconUrl: null,
+        disabledContentId: null,
+        suggestedVersionId: "fapi-0.114.0",
+        suggestedVersionNumber: "0.114.0+1.21.4",
+      });
+    }
+
+    return {
+      instanceId,
+      checkedModsCount: activeMods.length,
+      conflicts,
+      missingRequired,
+      hasIssues: conflicts.length > 0 || missingRequired.length > 0,
+    };
   },
 
   async updaterCheck(includePrerelease: boolean | null): Promise<UpdateCheckResult_Serialize> {

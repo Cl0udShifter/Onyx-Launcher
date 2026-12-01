@@ -13,6 +13,7 @@ import {
   PowerOff,
   RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
   X,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatRelativeUtc, toImageDataUri } from "../../lib/format";
 import { DownloadQueuePopover } from "../../components/DownloadQueuePopover";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { ModConflictsModal } from "../../components/ModConflictsModal";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
 import { ModUpdatesModal } from "../../components/ModUpdatesModal";
 import { ModVersionSwitchModal } from "../../components/ModVersionSwitchModal";
@@ -114,6 +116,7 @@ export function InstanceModsView({
 
   // Update check modal state
   const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [conflictsOpen, setConflictsOpen] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [applyingUpdates, setApplyingUpdates] = useState(false);
   const [updateChannel, setUpdateChannel] = useState<ReleaseChannel>("release");
@@ -428,6 +431,9 @@ export function InstanceModsView({
         queueItems={queueItems}
         onCancelQueueItem={onCancelQueueItem}
         onClearFinishedQueue={onClearFinishedQueue}
+        onModsChanged={() => {
+          loadMods();
+        }}
         onNotify={onNotify}
       />
     );
@@ -485,6 +491,17 @@ export function InstanceModsView({
                   ? `Procurar Updates (${selectedIds.size})`
                   : "Procurar Updates"}
               </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={instance.loader === "vanilla" || mods.length === 0}
+              onClick={() => setConflictsOpen(true)}
+              title="Auditar conflitos incompativeis e dependencias faltantes"
+              className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:opacity-45"
+            >
+              <ShieldAlert size={14} />
+              <span>Verificar Conflitos</span>
             </button>
 
             <button
@@ -879,6 +896,17 @@ export function InstanceModsView({
         onChangeChannelAndRecheck={(ch) => runUpdateCheck(updateScopeIds, ch)}
         onApplyUpdates={handleApplyUpdates}
         onClose={() => setUpdatesOpen(false)}
+      />
+
+      {/* Conflicts & Missing Dependencies Audit Modal */}
+      <ModConflictsModal
+        open={conflictsOpen}
+        instanceId={instance.id}
+        instanceRunning={isRunning}
+        onClose={() => setConflictsOpen(false)}
+        onModsChanged={() => {
+          loadMods();
+        }}
       />
     </div>
   );

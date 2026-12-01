@@ -29,17 +29,20 @@ import type {
   InstanceSummary_Serialize,
   ModCategory,
   ModEnvironmentFilter,
+  ModInstallAnalysis_Serialize,
   ModProjectDetail_Serialize,
   ModProjectSummary_Serialize,
   ModSearchSort,
   ModVersionSummary_Serialize,
   ReleaseChannel,
+  ResolvedDependencyItem_Serialize,
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { formatDownloads, formatRelativeUtc } from "../lib/format";
 import { DownloadQueuePopover } from "./DownloadQueuePopover";
 import { ErrorBanner } from "./ErrorBanner";
 import { MarkdownBody } from "./MarkdownBody";
+import { ModInstallReviewModal } from "./ModInstallReviewModal";
 
 interface ModrinthBrowserProps {
   instance: InstanceSummary_Serialize;
@@ -48,6 +51,7 @@ interface ModrinthBrowserProps {
   queueItems: ContentQueueItem_Serialize[];
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
+  onModsChanged?: () => void;
   onNotify: (title: string, message?: string) => void;
 }
 
@@ -85,7 +89,7 @@ export function ModrinthBrowser({
   queueItems,
   onCancelQueueItem,
   onClearFinishedQueue,
-  onNotify,
+  onModsChanged,
 }: ModrinthBrowserProps) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ModSearchSort>("downloads");
@@ -109,6 +113,11 @@ export function ModrinthBrowser({
   const [selectedVersionId, setSelectedVersionId] = useState<string>("auto");
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [error, setError] = useState<ParsedCoreError | null>(null);
+  const [pendingReview, setPendingReview] = useState<{
+    title: string;
+    target: ContentInstallTarget_Deserialize;
+    analysis: ModInstallAnalysis_Serialize;
+  } | null>(null);
 
   const catRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
@@ -324,18 +333,56 @@ export function ModrinthBrowser({
   const enqueueItem = useCallback(
     async (projectId: string, title: string, exactVersionId?: string) => {
       setError(null);
-      const target: ContentInstallTarget_Deserialize =
-        exactVersionId && exactVersionId !== "auto"
-          ? { kind: "exactVersion", versionId: exactVersionId, projectId, contentKind: kind }
-          : { kind: "latest", projectId, preferredChannel, contentKind: kind };
+      const exactId = exactVersionId && exactVersionId !== "auto" ? exactVersionId : null;
+      const target: ContentInstallTarget_Deserialize = exactId
+        ? { kind: "exactVersion", versionId: exactId, projectId, contentKind: kind }
+        : { kind: "latest", projectId, preferredChannel, contentKind: kind };
       try {
+        if (kind === "mod") {
+          const analysis = await api.contentAnalyzeModInstall(
+            instance.id,
+            projectId,
+            exactId,
+            preferredChannel,
+            false,
+          );
+          const hasInstallableOptionals = analysis.optionalDependencies.some(
+            (d) => !d.alreadyInstalled,
+          );
+          if (analysis.hasConflicts || hasInstallableOptionals) {
+            setPendingReview({ title, target, analysis });
+            return;
+          }
+        }
         await api.contentEnqueueInstall(instance.id, title, target);
       } catch (err) {
         setError(normalizeCoreError(err));
       }
     },
-    [instance.id, instance.name, kind, preferredChannel, onNotify],
+    [instance.id, kind, preferredChannel],
   );
+
+  async function handleConfirmReview(selectedOptionals: ResolvedDependencyItem_Serialize[]) {
+    if (!pendingReview) return;
+    await api.contentEnqueueInstall(instance.id, pendingReview.title, pendingReview.target);
+    for (const opt of selectedOptionals) {
+      const optTarget: ContentInstallTarget_Deserialize = opt.versionId
+        ? {
+            kind: "exactVersion",
+            versionId: opt.versionId,
+            projectId: opt.projectId,
+            contentKind: "mod",
+          }
+        : {
+            kind: "latest",
+            projectId: opt.projectId,
+            preferredChannel,
+            contentKind: "mod",
+          };
+      await api.contentEnqueueInstall(instance.id, opt.title, optTarget);
+    }
+    setPendingReview(null);
+  }
 
   // Keyboard navigation: ArrowUp / ArrowDown + Enter (non-blocking)
   useEffect(() => {
@@ -979,6 +1026,16 @@ export function ModrinthBrowser({
           )}
         </section>
       </div>
+
+      <ModInstallReviewModal
+        open={Boolean(pendingReview)}
+        instanceId={instance.id}
+        instanceRunning={instance.runState === "running" || instance.runState === "preparing"}
+        analysis={pendingReview?.analysis ?? null}
+        onClose={() => setPendingReview(null)}
+        onConfirm={handleConfirmReview}
+        onModsChanged={() => onModsChanged?.()}
+      />
 
       {lightboxUrl ? (
         <div
