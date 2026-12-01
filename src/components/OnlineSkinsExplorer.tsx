@@ -92,6 +92,7 @@ function SkinFaceThumb({
         src={textureUrl}
         alt=""
         loading="lazy"
+        decoding="async"
         onLoad={(e) => {
           const h = e.currentTarget.naturalHeight;
           if (h === 32 || h === 64) setImgHeight(h);
@@ -110,6 +111,7 @@ function SkinFaceThumb({
         src={textureUrl}
         alt=""
         loading="lazy"
+        decoding="async"
         style={{
           imageRendering: "pixelated",
           width: 320,
@@ -188,7 +190,7 @@ export function OnlineSkinsExplorer({
         // Request the top 100 popular skins upfront, then seamlessly continue infinite scroll via /v2/skins.
         const useLatestContinuation = !reset && sort === "popular" && popularContinuationRef.current;
         const effectiveSort: OnlineSkinSort = useLatestContinuation ? "latest" : sort;
-        const effectiveLimit = reset && sort === "popular" ? 100 : 24;
+        const effectiveLimit = reset && sort === "popular" ? 100 : 48;
         const effectiveAfter = reset
           ? null
           : cursorOverride === "__latest_start__"
@@ -271,7 +273,7 @@ export function OnlineSkinsExplorer({
           runSearch(false, nextCursor);
         }
       },
-      { root: root ?? null, rootMargin: "240px" },
+      { root: root ?? null, rootMargin: "600px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();

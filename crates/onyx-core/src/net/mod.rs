@@ -450,7 +450,7 @@ impl NetClient {
                         .and_then(|s| s.trim().parse::<u64>().ok());
 
                     let delay = retry_after
-                        .unwrap_or_else(|| 10u64.saturating_mul(1u64 << rate_limit_attempts));
+                        .unwrap_or_else(|| 2u64.saturating_mul(1u64 << rate_limit_attempts));
                     if rate_limit_attempts >= MAX_429_RETRIES || delay > 60 {
                         return Err(CoreError::Network {
                             status: Some(429),
