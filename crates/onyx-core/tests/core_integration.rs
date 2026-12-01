@@ -4907,6 +4907,96 @@ async fn mod_dependency_analysis_bidirectional_conflicts_optional_install_and_in
 }
 
 #[tokio::test]
+async fn analyze_mod_install_reuses_cached_versions_and_skips_redundant_projects_fetch() {
+    use onyx_core::content::{ContentKind, ContentService, ReleaseChannel};
+    use sha2::{Digest, Sha512};
+
+    let (_dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "FastEnterTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let bytes = b"fast-mod-jar";
+    let sha = hex::encode(Sha512::digest(bytes));
+
+    Mock::given(method("GET"))
+        .and(path("/v2/project/proj_fast/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+            "id": "ver_fast_1",
+            "project_id": "proj_fast",
+            "version_number": "1.0.0",
+            "name": "Fast Mod 1.0",
+            "version_type": "release",
+            "date_published": "2026-03-01T00:00:00Z",
+            "dependencies": [],
+            "files": [{
+                "url": format!("{base}/cdn/fast.jar"),
+                "filename": "fast-1.0.jar",
+                "primary": true,
+                "size": bytes.len(),
+                "hashes": { "sha512": sha }
+            }]
+        }])))
+        .expect(1) // Must be fetched ONCE (by list_versions_for_kind) and reused by analyze_mod_install!
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .expect(0) // Must NOT be called when there are no optionals or conflicts!
+        .mount(&server)
+        .await;
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        format!("{base}/v2"),
+    );
+
+    let versions = content
+        .list_versions_for_kind(
+            "proj_fast",
+            "1.21.4",
+            LoaderKind::Fabric,
+            ContentKind::Mod,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(versions.len(), 1);
+
+    let analysis = content
+        .analyze_mod_install(
+            &inst.id,
+            Some("proj_fast"),
+            None,
+            Some(ReleaseChannel::Release),
+            false,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(analysis.version_id, "ver_fast_1");
+    assert!(!analysis.has_conflicts);
+    assert!(analysis.optional_dependencies.is_empty());
+}
+
+#[tokio::test]
 async fn account_current_skin_is_automatically_synced_to_library_without_duplicates() {
     use onyx_core::auth::SkinVariant;
 

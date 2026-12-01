@@ -319,6 +319,8 @@ pub struct ModUpdateApplyInput {
 type ProjectCache = Arc<Mutex<HashMap<String, (Instant, ModProjectDetail)>>>;
 type CategoryCache = Arc<Mutex<HashMap<ContentKind, (Instant, Vec<ModCategory>)>>>;
 type VersionCache = Arc<Mutex<HashMap<String, (Instant, ApiModVersion)>>>;
+type ProjectVersionsCacheKey = (String, String, LoaderKind, ContentKind);
+type ProjectVersionsCache = Arc<Mutex<HashMap<ProjectVersionsCacheKey, (Instant, Vec<ApiModVersion>)>>>;
 type IconCache = Arc<Mutex<HashMap<String, Option<String>>>>;
 
 #[derive(Clone)]
@@ -332,6 +334,7 @@ pub struct ContentService {
     project_cache: ProjectCache,
     category_cache: CategoryCache,
     version_cache: VersionCache,
+    project_versions_cache: ProjectVersionsCache,
     icon_cache: IconCache,
 }
 
@@ -368,6 +371,7 @@ impl ContentService {
             project_cache: Arc::new(Mutex::new(HashMap::new())),
             category_cache: Arc::new(Mutex::new(HashMap::new())),
             version_cache: Arc::new(Mutex::new(HashMap::new())),
+            project_versions_cache: Arc::new(Mutex::new(HashMap::new())),
             icon_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -1300,6 +1304,20 @@ impl ContentService {
         include_changelog: bool,
         cancel: &CancellationToken,
     ) -> CoreResult<Vec<ApiModVersion>> {
+        let cache_key = (
+            project_id.trim().to_string(),
+            minecraft_version.trim().to_string(),
+            loader,
+            kind,
+        );
+        if !include_changelog
+            && let Ok(guard) = self.project_versions_cache.lock()
+            && let Some((ts, cached)) = guard.get(&cache_key)
+            && ts.elapsed() < PROJECT_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+
         let mut url = Url::parse(&format!(
             "{}/project/{project_id}/version",
             self.modrinth_base_url
@@ -1324,6 +1342,11 @@ impl ContentService {
 
         let versions: Vec<ApiModVersion> = self.net.get_json(url.as_str(), cancel).await?;
         self.cache_versions(&versions);
+        if !include_changelog
+            && let Ok(mut guard) = self.project_versions_cache.lock()
+        {
+            guard.insert(cache_key, (Instant::now(), versions.clone()));
+        }
         Ok(versions)
     }
 

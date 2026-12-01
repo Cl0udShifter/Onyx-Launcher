@@ -251,6 +251,26 @@ impl ContentService {
         out
     }
 
+    fn list_installed_mods_lightweight(&self, instance_id: &str) -> CoreResult<Vec<InstalledMod>> {
+        let records = self.db.list_content(instance_id, ContentKind::Mod.as_db_str())?;
+        Ok(records
+            .into_iter()
+            .map(|r| InstalledMod {
+                id: r.id,
+                instance_id: r.instance_id,
+                project_id: r.project_id,
+                version_id: r.version_id,
+                name: r.name,
+                version: r.version,
+                file_name: r.filename,
+                sha512: r.sha512,
+                enabled: r.enabled,
+                installed_at_utc: r.installed_at,
+                icon_base64: None,
+            })
+            .collect())
+    }
+
     /// Analyzes a mod installation before downloading: resolves recursive `required` dependencies,
     /// direct `optional` recommendations, and bidirectional `incompatible` conflicts against installed mods.
     pub async fn analyze_mod_install(
@@ -263,7 +283,7 @@ impl ContentService {
         cancel: &CancellationToken,
     ) -> CoreResult<ModInstallAnalysis> {
         let instance = self.instances.get(instance_id)?;
-        let installed_all = self.list_installed_mods(instance_id)?;
+        let installed_all = self.list_installed_mods_lightweight(instance_id)?;
 
         let root_ver: ApiModVersion = if let Some(vid) =
             version_id.map(str::trim).filter(|s| !s.is_empty())
@@ -303,68 +323,71 @@ impl ContentService {
             .map(|m| loose_filename_key(&m.file_name))
             .collect();
 
-        // 1. Resolve recursive required dependencies
-        let (required_vers, _skipped) = self
-            .resolve_required_dependencies(
-                &root_ver,
-                &instance.minecraft_version,
-                instance.loader,
-                &installed_projects,
-                &installed_loose_names,
-                cancel,
-            )
-            .await?;
-
-        // 2. Resolve direct optional dependencies
-        let mut optional_resolved: Vec<(String, Option<ApiModVersion>)> = Vec::new();
-        let mut seen_opt_projects: HashSet<String> = HashSet::new();
-        for dep in &root_ver.dependencies {
-            if dep.dependency_type != "optional" {
-                continue;
-            }
-            let target_ver = if let Some(vid) = dep.version_id.as_deref() {
-                self.fetch_cached_version_by_id(vid, cancel).await.ok()
-            } else if let Some(pid) = dep.project_id.as_deref() {
-                let effective_pid = if instance.loader == LoaderKind::Quilt {
-                    quilt_override_project_id(pid).unwrap_or(pid)
-                } else {
-                    pid
-                };
-                self.fetch_api_project_versions(
-                    effective_pid,
-                    &instance.minecraft_version,
-                    instance.loader,
-                    cancel,
-                )
-                .await
-                .ok()
-                .and_then(|v| pick_best_version(v, ReleaseChannel::Release))
-            } else {
-                None
-            };
-
-            let resolved_pid = target_ver
-                .as_ref()
-                .map(|v| v.project_id.clone())
-                .or_else(|| dep.project_id.clone());
-            let Some(pid) = resolved_pid else {
-                continue;
-            };
-            if pid == root_ver.project_id || !seen_opt_projects.insert(pid.clone()) {
-                continue;
-            }
-            optional_resolved.push((pid, target_ver));
-        }
-
-        // 3. Bidirectional incompatible conflict detection
+        // 1-3. Resolve required deps, optional deps, and installed mod versions concurrently.
         let checked_installed: Vec<InstalledMod> = installed_all
             .iter()
             .filter(|m| include_disabled || m.enabled)
             .cloned()
             .collect();
-        let installed_versions_map = self
-            .hydrate_installed_mod_versions(instance_id, &checked_installed, cancel)
-            .await;
+
+        let req_fut = self.resolve_required_dependencies(
+            &root_ver,
+            &instance.minecraft_version,
+            instance.loader,
+            &installed_projects,
+            &installed_loose_names,
+            cancel,
+        );
+
+        let opt_fut = async {
+            let mut optional_resolved: Vec<(String, Option<ApiModVersion>)> = Vec::new();
+            let mut seen_opt_projects: HashSet<String> = HashSet::new();
+            for dep in &root_ver.dependencies {
+                if dep.dependency_type != "optional" {
+                    continue;
+                }
+                let target_ver = if let Some(vid) = dep.version_id.as_deref() {
+                    self.fetch_cached_version_by_id(vid, cancel).await.ok()
+                } else if let Some(pid) = dep.project_id.as_deref() {
+                    let effective_pid = if instance.loader == LoaderKind::Quilt {
+                        quilt_override_project_id(pid).unwrap_or(pid)
+                    } else {
+                        pid
+                    };
+                    self.fetch_api_project_versions(
+                        effective_pid,
+                        &instance.minecraft_version,
+                        instance.loader,
+                        cancel,
+                    )
+                    .await
+                    .ok()
+                    .and_then(|v| pick_best_version(v, ReleaseChannel::Release))
+                } else {
+                    None
+                };
+
+                let resolved_pid = target_ver
+                    .as_ref()
+                    .map(|v| v.project_id.clone())
+                    .or_else(|| dep.project_id.clone());
+                let Some(pid) = resolved_pid else {
+                    continue;
+                };
+                if pid == root_ver.project_id || !seen_opt_projects.insert(pid.clone()) {
+                    continue;
+                }
+                optional_resolved.push((pid, target_ver));
+            }
+            optional_resolved
+        };
+
+        let hydrate_fut =
+            self.hydrate_installed_mod_versions(instance_id, &checked_installed, cancel);
+
+        let (req_res, optional_resolved, installed_versions_map) =
+            tokio::join!(req_fut, opt_fut, hydrate_fut);
+        let (required_vers, _skipped) = req_res?;
 
         let mut incoming_versions: Vec<&ApiModVersion> = Vec::with_capacity(1 + required_vers.len());
         incoming_versions.push(&root_ver);
@@ -442,23 +465,27 @@ impl ContentService {
             }
         }
 
-        // 4. Batch-fetch project titles/descriptions/icons
-        let mut project_ids_to_fetch: Vec<String> = vec![root_ver.project_id.clone()];
-        for rv in &required_vers {
-            project_ids_to_fetch.push(rv.project_id.clone());
-        }
-        for (pid, _) in &optional_resolved {
-            project_ids_to_fetch.push(pid.clone());
-        }
-        for ((inc_pid, _), (_, _, inst_mod)) in &conflict_flags {
-            project_ids_to_fetch.push(inc_pid.clone());
-            if let Some(pid) = &inst_mod.project_id {
+        // 4. Batch-fetch project titles/descriptions/icons only when review details are needed.
+        let needs_project_meta = !optional_resolved.is_empty() || !conflict_flags.is_empty();
+        let meta_map = if needs_project_meta {
+            let mut project_ids_to_fetch: Vec<String> = vec![root_ver.project_id.clone()];
+            for rv in &required_vers {
+                project_ids_to_fetch.push(rv.project_id.clone());
+            }
+            for (pid, _) in &optional_resolved {
                 project_ids_to_fetch.push(pid.clone());
             }
-        }
-        let meta_map = self
-            .fetch_projects_meta_map(&project_ids_to_fetch, cancel)
-            .await;
+            for ((inc_pid, _), (_, _, inst_mod)) in &conflict_flags {
+                project_ids_to_fetch.push(inc_pid.clone());
+                if let Some(pid) = &inst_mod.project_id {
+                    project_ids_to_fetch.push(pid.clone());
+                }
+            }
+            self.fetch_projects_meta_map(&project_ids_to_fetch, cancel)
+                .await
+        } else {
+            HashMap::new()
+        };
 
         let root_title = meta_map
             .get(&root_ver.project_id)

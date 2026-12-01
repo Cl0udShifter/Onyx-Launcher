@@ -118,6 +118,7 @@ export function ModrinthBrowser({
     target: ContentInstallTarget_Deserialize;
     analysis: ModInstallAnalysis_Serialize;
   } | null>(null);
+  const [analyzingProjectIds, setAnalyzingProjectIds] = useState<Set<string>>(() => new Set());
 
   const catRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
@@ -126,6 +127,7 @@ export function ModrinthBrowser({
   const searchEpochRef = useRef(0);
   const loadingMoreRef = useRef(false);
   const nextOffsetRef = useRef(0);
+  const analysisCacheRef = useRef<Map<string, Promise<ModInstallAnalysis_Serialize>>>(new Map());
 
   useEffect(() => {
     let active = true;
@@ -294,6 +296,27 @@ export function ModrinthBrowser({
   const selectedItem = hits[selectedIndex] ?? null;
 
   useEffect(() => {
+    analysisCacheRef.current.clear();
+  }, [instance.id, preferredChannel, installedVersionsByProject.size]);
+
+  const getOrPrefetchAnalysis = useCallback(
+    (projectId: string, exactId: string | null): Promise<ModInstallAnalysis_Serialize> => {
+      const key = `${instance.id}:${projectId}:${exactId ?? "auto"}:${preferredChannel}`;
+      const existing = analysisCacheRef.current.get(key);
+      if (existing) return existing;
+      const promise = api
+        .contentAnalyzeModInstall(instance.id, projectId, exactId, preferredChannel, false)
+        .catch((err) => {
+          analysisCacheRef.current.delete(key);
+          throw err;
+        });
+      analysisCacheRef.current.set(key, promise);
+      return promise;
+    },
+    [instance.id, preferredChannel],
+  );
+
+  useEffect(() => {
     if (!selectedItem) {
       setProjectDetail(null);
       setVersions([]);
@@ -303,6 +326,10 @@ export function ModrinthBrowser({
     let active = true;
     setLoadingDetail(true);
     setSelectedVersionId("auto");
+
+    if (kind === "mod" && !installedVersionsByProject.has(selectedItem.projectId)) {
+      void getOrPrefetchAnalysis(selectedItem.projectId, null).catch(() => {});
+    }
 
     Promise.all([
       api.contentGetProject(selectedItem.projectId),
@@ -328,7 +355,14 @@ export function ModrinthBrowser({
     return () => {
       active = false;
     };
-  }, [selectedItem?.projectId, instance.minecraftVersion, instance.loader, kind]);
+  }, [
+    selectedItem?.projectId,
+    instance.minecraftVersion,
+    instance.loader,
+    kind,
+    installedVersionsByProject,
+    getOrPrefetchAnalysis,
+  ]);
 
   const enqueueItem = useCallback(
     async (projectId: string, title: string, exactVersionId?: string) => {
@@ -337,15 +371,14 @@ export function ModrinthBrowser({
       const target: ContentInstallTarget_Deserialize = exactId
         ? { kind: "exactVersion", versionId: exactId, projectId, contentKind: kind }
         : { kind: "latest", projectId, preferredChannel, contentKind: kind };
+      setAnalyzingProjectIds((prev) => {
+        const next = new Set(prev);
+        next.add(projectId);
+        return next;
+      });
       try {
         if (kind === "mod") {
-          const analysis = await api.contentAnalyzeModInstall(
-            instance.id,
-            projectId,
-            exactId,
-            preferredChannel,
-            false,
-          );
+          const analysis = await getOrPrefetchAnalysis(projectId, exactId);
           const hasInstallableOptionals = analysis.optionalDependencies.some(
             (d) => !d.alreadyInstalled,
           );
@@ -354,12 +387,20 @@ export function ModrinthBrowser({
             return;
           }
         }
+        analysisCacheRef.current.clear();
         await api.contentEnqueueInstall(instance.id, title, target);
       } catch (err) {
         setError(normalizeCoreError(err));
+      } finally {
+        setAnalyzingProjectIds((prev) => {
+          if (!prev.has(projectId)) return prev;
+          const next = new Set(prev);
+          next.delete(projectId);
+          return next;
+        });
       }
     },
-    [instance.id, kind, preferredChannel],
+    [instance.id, kind, preferredChannel, getOrPrefetchAnalysis],
   );
 
   async function handleConfirmReview(selectedOptionals: ResolvedDependencyItem_Serialize[]) {
@@ -709,7 +750,7 @@ export function ModrinthBrowser({
                             <span className="font-mono-tech shrink-0 rounded bg-onyx-accent/15 px-1 py-0.5 text-[9px] font-semibold text-onyx-accent">
                               INSTALADO
                             </span>
-                          ) : isQueued ? (
+                          ) : isQueued || analyzingProjectIds.has(mod.projectId) ? (
                             <span className="font-mono-tech shrink-0 rounded bg-status-running/15 px-1 py-0.5 text-[9px] font-semibold text-status-running">
                               FILA
                             </span>
@@ -723,26 +764,26 @@ export function ModrinthBrowser({
 
                     <button
                       type="button"
-                      disabled={Boolean(isQueued)}
+                      disabled={Boolean(isQueued) || analyzingProjectIds.has(mod.projectId)}
                       onClick={(e) => {
                         e.stopPropagation();
                         enqueueItem(mod.projectId, mod.title);
                       }}
                       title={
-                        isQueued
+                        isQueued || analyzingProjectIds.has(mod.projectId)
                           ? "Na fila de download"
                           : `Baixar melhor versao (${preferredChannel})`
                       }
                       aria-label={`Baixar ${mod.title}`}
                       className={`anim-btn flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border disabled:cursor-default ${
-                        isQueued
+                        isQueued || analyzingProjectIds.has(mod.projectId)
                           ? "border-onyx-accent/40 bg-onyx-accent/14 text-onyx-accent"
                           : isInstalled
                             ? "border-onyx-border bg-onyx-canvas text-onyx-accent hover:border-onyx-accent/50"
                             : "border-onyx-border-strong bg-onyx-raised text-onyx-ink hover:border-onyx-accent hover:bg-onyx-accent hover:text-onyx-on-accent"
                       }`}
                     >
-                      {isQueued ? (
+                      {isQueued || analyzingProjectIds.has(mod.projectId) ? (
                         <Loader2 size={14} className="spin-fast" />
                       ) : isInstalled ? (
                         <Check size={14} />
