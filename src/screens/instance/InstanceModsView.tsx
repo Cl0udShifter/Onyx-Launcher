@@ -373,11 +373,6 @@ export function InstanceModsView({
             <span className="font-mono-tech text-xs text-onyx-muted">
               {enabledCount}/{mods.length} ativos
             </span>
-            {mods.length > 1 && selectedIds.size === 0 ? (
-              <span className="hidden text-[11px] text-onyx-muted lg:inline">
-                · Ctrl/Shift + clique para selecao multipla
-              </span>
-            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
