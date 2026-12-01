@@ -26,6 +26,7 @@ export const commands = {
 	accountResetSkin: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_reset_skin", { accountId }, options),
 	accountSetCape: (accountId: string, capeId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_set_cape", { accountId, capeId }, options),
 	accountSetOfflineSkin: (accountId: string, sourcePath: string | null, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_set_offline_skin", { accountId, sourcePath, variant }, options),
+	accountSetSkinVariant: (accountId: string, variant: SkinVariant, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("account_set_skin_variant", { accountId, variant }, options),
 	skinOnlineSearch: (query: OnlineSkinSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<OnlineSkinSearchResponse_Serialize>("skin_online_search", { query }, options),
 	skinOnlineGetDetail: (uuid: string, options?: InvokeOptions) => __TAURI_INVOKE<OnlineSkinDetail_Serialize>("skin_online_get_detail", { uuid }, options),
 	skinOnlineLookupPlayer: (usernameOrUuid: string, options?: InvokeOptions) => __TAURI_INVOKE<PlayerSkinLookupResult_Serialize>("skin_online_lookup_player", { usernameOrUuid }, options),

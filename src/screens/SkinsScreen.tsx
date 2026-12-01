@@ -189,6 +189,43 @@ export function SkinsScreen({
     }
   }
 
+  async function handleChangeBodyVariant(nextVariant: SkinVariant) {
+    if (!currentAccount || busyAction || stageVariant === nextVariant) return;
+    setError(null);
+
+    // 1. Previewing an online skin -> update preview model in 3D before saving/applying
+    if (panelView === "online" && onlineSelection) {
+      setOnlineSelection({ ...onlineSelection, variant: nextVariant });
+      return;
+    }
+
+    // 2. Previewing a library skin -> persist new variant directly on that library skin
+    if (previewOverride) {
+      setBusyAction("variant");
+      try {
+        const updated = await api.skinLibraryUpdate(previewOverride.skinId, null, nextVariant);
+        setLibrary((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        setPreviewOverride({ ...previewOverride, variant: nextVariant });
+      } catch (err) {
+        setError(normalizeCoreError(err));
+      } finally {
+        setBusyAction(null);
+      }
+      return;
+    }
+
+    // 3. Active equipped skin on account -> update account + sync matching library skin by SHA-256
+    setBusyAction("variant");
+    try {
+      await api.accountSetSkinVariant(currentAccount.id, nextVariant);
+      await Promise.all([loadData(), onRefreshAccounts()]);
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   function startEditSkin(entry: LocalSkinEntry) {
     setEditingSkinId(entry.id);
     setEditName(entry.name);
@@ -310,9 +347,39 @@ export function SkinsScreen({
               </div>
             )}
           </div>
-          <span className="font-mono-tech shrink-0 rounded border border-onyx-border bg-onyx-canvas px-2 py-0.5 text-[10px] capitalize text-onyx-muted">
-            {stageVariant}
-          </span>
+          <div
+            role="group"
+            aria-label="Tipo de corpo da skin"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-onyx-border bg-onyx-canvas p-0.5"
+          >
+            {(
+              [
+                { id: "classic", label: "Classic" },
+                { id: "slim", label: "Slim" },
+              ] as const
+            ).map((opt) => {
+              const active = stageVariant === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => handleChangeBodyVariant(opt.id)}
+                  className={`font-mono-tech cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-50 ${
+                    active
+                      ? "bg-onyx-accent/18 text-onyx-accent"
+                      : "text-onyx-muted hover:text-onyx-ink"
+                  }`}
+                >
+                  {busyAction === "variant" && !active ? (
+                    <Loader2 size={10} className="spin-fast inline" />
+                  ) : (
+                    opt.label
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 3D Canvas Stage */}

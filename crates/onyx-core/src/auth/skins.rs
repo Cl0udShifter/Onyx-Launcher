@@ -662,6 +662,85 @@ impl AuthService {
         let _ = self.save_skin_library_unlocked(&entries);
     }
 
+    /// Updates the `variant` of any local library entry matching the normalized SHA-256 of `raw_bytes`.
+    fn sync_library_variant_for_skin_bytes(&self, raw_bytes: &[u8], variant: SkinVariant) {
+        let Ok(normalized) = normalize_skin_png(raw_bytes) else {
+            return;
+        };
+        let sha256 = hex::encode(Sha256::digest(&normalized.png_bytes));
+        let Ok(_guard) = self.accounts_lock.lock() else {
+            return;
+        };
+        let Ok(mut entries) = self.load_skin_library_unlocked() else {
+            return;
+        };
+        let mut changed = false;
+        for entry in &mut entries {
+            if entry.sha256 == sha256 && entry.variant != variant {
+                entry.variant = variant;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.save_skin_library_unlocked(&entries);
+        }
+    }
+
+    /// Changes the active skin body model (`Classic` / `Slim`) for an account and persists
+    /// the new variant to any matching skin in the local library (matched by normalized SHA-256).
+    /// For MSA accounts, re-uploads the currently cached skin PNG with the new variant.
+    pub async fn set_account_skin_variant(
+        &self,
+        account_id: &str,
+        variant: SkinVariant,
+        cancel: &CancellationToken,
+    ) -> CoreResult<Account> {
+        let mut account = self.get_account(account_id)?;
+        let raw_bytes = account
+            .skin_path
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok());
+
+        if account.skin_variant == variant {
+            if let Some(bytes) = raw_bytes.as_deref() {
+                self.sync_library_variant_for_skin_bytes(bytes, variant);
+            }
+            return Ok(account);
+        }
+
+        match account.kind {
+            AccountKind::Msa => {
+                let skin_path = account.skin_path.clone().ok_or_else(|| {
+                    CoreError::validation(
+                        Some("skinPath".to_string()),
+                        "nenhuma skin local em cache para alterar o modelo; envie ou aplique uma skin primeiro",
+                    )
+                })?;
+                if !Path::new(&skin_path).is_file() {
+                    return Err(CoreError::validation(
+                        Some("skinPath".to_string()),
+                        "arquivo da skin atual nao encontrado em disco",
+                    ));
+                }
+                let updated = self
+                    .upload_skin(account_id, Path::new(&skin_path), variant, cancel)
+                    .await?;
+                if let Some(bytes) = raw_bytes.as_deref() {
+                    self.sync_library_variant_for_skin_bytes(bytes, variant);
+                }
+                Ok(updated)
+            }
+            AccountKind::Offline => {
+                account.skin_variant = variant;
+                let updated = self.upsert_account(account)?;
+                if let Some(bytes) = raw_bytes.as_deref() {
+                    self.sync_library_variant_for_skin_bytes(bytes, variant);
+                }
+                Ok(updated)
+            }
+        }
+    }
+
     /// Returns visual preview data (`SkinPreview` + cape previews) for any MSA or Offline account.
     pub async fn get_account_visuals(
         &self,

@@ -26,6 +26,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::account_reset_skin,
         commands::account_set_cape,
         commands::account_set_offline_skin,
+        commands::account_set_skin_variant,
         commands::skin_online_search,
         commands::skin_online_get_detail,
         commands::skin_online_lookup_player,

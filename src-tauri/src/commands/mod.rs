@@ -1257,6 +1257,18 @@ pub fn account_set_offline_skin(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn account_set_skin_variant(
+    core: State<'_, OnyxCore>,
+    account_id: String,
+    variant: SkinVariant,
+) -> CoreResult<Account> {
+    core.auth
+        .set_account_skin_variant(&account_id, variant, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn skin_online_search(
     core: State<'_, OnyxCore>,
     query: OnlineSkinSearchQuery,

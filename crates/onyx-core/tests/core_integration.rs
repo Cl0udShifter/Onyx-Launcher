@@ -4655,4 +4655,27 @@ async fn account_current_skin_is_automatically_synced_to_library_without_duplica
         .await
         .unwrap();
     assert_eq!(core.auth.list_local_skins().unwrap().len(), 1);
+
+    // Changing the account's skin body variant must update both Account and matching library entry
+    let switched = core
+        .auth
+        .set_account_skin_variant(&offline.id, SkinVariant::Classic, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(switched.skin_variant, SkinVariant::Classic);
+    let lib_after = core.auth.list_local_skins().unwrap();
+    assert_eq!(lib_after.len(), 1);
+    assert_eq!(lib_after[0].variant, SkinVariant::Classic);
+
+    // Switching back to Slim persists in both places
+    let switched_back = core
+        .auth
+        .set_account_skin_variant(&offline.id, SkinVariant::Slim, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(switched_back.skin_variant, SkinVariant::Slim);
+    assert_eq!(
+        core.auth.list_local_skins().unwrap()[0].variant,
+        SkinVariant::Slim
+    );
 }

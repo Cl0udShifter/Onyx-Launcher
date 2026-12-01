@@ -2562,6 +2562,25 @@ export const api = {
     return structuredClone(acc);
   },
 
+  async accountSetSkinVariant(
+    accountId: string,
+    variant: SkinVariant,
+  ): Promise<Account_Serialize> {
+    if (isTauriRuntime()) return commands.accountSetSkinVariant(accountId, variant);
+    await delay(140);
+    const acc = mockAccounts.find((a) => a.id === accountId);
+    if (!acc) throw { code: "NOT_FOUND", details: { entity: "account", id: accountId } };
+    acc.skinVariant = variant;
+    // Mirror Core behavior in browser preview: sync matching library entry (first entry or matching path)
+    const match =
+      mockSkinLibrary.find((s) => acc.skinPath && s.filePath === acc.skinPath) ??
+      mockSkinLibrary[0];
+    if (match) {
+      match.variant = variant;
+    }
+    return structuredClone(acc);
+  },
+
   async skinOnlineSearch(
     query: OnlineSkinSearchQuery_Deserialize,
   ): Promise<OnlineSkinSearchResponse_Serialize> {
