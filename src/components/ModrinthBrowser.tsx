@@ -99,6 +99,8 @@ export function ModrinthBrowser({
   const [hits, setHits] = useState<ModProjectSummary_Serialize[]>([]);
   const [totalHits, setTotalHits] = useState<number>(0);
   const [loadingList, setLoadingList] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exhausted, setExhausted] = useState(false);
 
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [projectDetail, setProjectDetail] = useState<ModProjectDetail_Serialize | null>(null);
@@ -109,7 +111,12 @@ export function ModrinthBrowser({
   const [error, setError] = useState<ParsedCoreError | null>(null);
 
   const catRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const searchEpochRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const nextOffsetRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -138,7 +145,12 @@ export function ModrinthBrowser({
 
   useEffect(() => {
     let active = true;
+    const epoch = ++searchEpochRef.current;
+    loadingMoreRef.current = false;
+    nextOffsetRef.current = 0;
     setLoadingList(true);
+    setLoadingMore(false);
+    setExhausted(false);
     setError(null);
     const timer = window.setTimeout(() => {
       api
@@ -155,16 +167,20 @@ export function ModrinthBrowser({
           kind,
         })
         .then((res) => {
-          if (!active) return;
+          if (!active || searchEpochRef.current !== epoch) return;
+          const total = res.totalHits ?? res.hits.length;
+          nextOffsetRef.current = res.hits.length;
           setHits(res.hits);
-          setTotalHits(res.totalHits ?? res.hits.length);
+          setTotalHits(total);
+          setExhausted(res.hits.length === 0 || res.hits.length >= total);
           setSelectedIndex(0);
+          listScrollRef.current?.scrollTo({ top: 0 });
         })
         .catch((err) => {
-          if (active) setError(normalizeCoreError(err));
+          if (active && searchEpochRef.current === epoch) setError(normalizeCoreError(err));
         })
         .finally(() => {
-          if (active) setLoadingList(false);
+          if (active && searchEpochRef.current === epoch) setLoadingList(false);
         });
     }, 150);
 
@@ -182,6 +198,89 @@ export function ModrinthBrowser({
     instance.minecraftVersion,
     instance.loader,
   ]);
+
+  const hasMore = !exhausted && hits.length > 0 && nextOffsetRef.current < totalHits;
+
+  const loadMoreHits = useCallback(() => {
+    if (loadingList || loadingMoreRef.current || exhausted || nextOffsetRef.current >= totalHits) {
+      return;
+    }
+    const epoch = searchEpochRef.current;
+    const offset = nextOffsetRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+
+    api
+      .contentSearchMods({
+        query,
+        minecraftVersion: instance.minecraftVersion,
+        loader: instance.loader,
+        offset,
+        limit: 30,
+        sort,
+        categories: selectedCategories,
+        environment: environment === "all" ? null : environment,
+        openSourceOnly,
+        kind,
+      })
+      .then((res) => {
+        if (searchEpochRef.current !== epoch) return;
+        const total = res.totalHits ?? totalHits;
+        setTotalHits(total);
+        if (res.hits.length === 0) {
+          setExhausted(true);
+          return;
+        }
+        nextOffsetRef.current = offset + res.hits.length;
+        if (nextOffsetRef.current >= total) {
+          setExhausted(true);
+        }
+        setHits((prev) => {
+          const seen = new Set(prev.map((h) => h.projectId));
+          const uniqueNext = res.hits.filter((h) => !seen.has(h.projectId));
+          return uniqueNext.length > 0 ? [...prev, ...uniqueNext] : prev;
+        });
+      })
+      .catch((err) => {
+        if (searchEpochRef.current === epoch) setError(normalizeCoreError(err));
+      })
+      .finally(() => {
+        if (searchEpochRef.current === epoch) {
+          loadingMoreRef.current = false;
+          setLoadingMore(false);
+        }
+      });
+  }, [
+    loadingList,
+    exhausted,
+    totalHits,
+    query,
+    instance.minecraftVersion,
+    instance.loader,
+    sort,
+    selectedCategories,
+    environment,
+    openSourceOnly,
+    kind,
+  ]);
+
+  // Infinite scroll on the left list via IntersectionObserver + fallback scroll check
+  useEffect(() => {
+    const root = listScrollRef.current;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!root || !sentinel || !hasMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMoreHits();
+        }
+      },
+      { root, rootMargin: "240px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, hits.length, loadMoreHits]);
 
   const selectedItem = hits[selectedIndex] ?? null;
 
@@ -257,6 +356,9 @@ export function ModrinthBrowser({
         setSelectedIndex((prev) => {
           const next = Math.min(hits.length - 1, prev + 1);
           rowRefs.current[next]?.scrollIntoView({ block: "nearest" });
+          if (next >= hits.length - 5) {
+            loadMoreHits();
+          }
           return next;
         });
       } else if (e.key === "ArrowUp") {
@@ -277,7 +379,7 @@ export function ModrinthBrowser({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hits, selectedIndex, enqueueItem, lightboxUrl, installedVersionsByProject]);
+  }, [hits, selectedIndex, enqueueItem, lightboxUrl, installedVersionsByProject, loadMoreHits]);
 
   const instanceQueue = useMemo(
     () => queueItems.filter((q) => q.instanceId === instance.id),
@@ -490,7 +592,16 @@ export function ModrinthBrowser({
             <span className="font-mono-tech">Setas + Enter</span>
           </div>
 
-          <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+          <div
+            ref={listScrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
+                loadMoreHits();
+              }
+            }}
+            className="flex-1 space-y-1.5 overflow-y-auto p-2.5"
+          >
             {loadingList ? (
               [0, 1, 2, 3, 4, 5].map((k) => (
                 <div
@@ -597,6 +708,22 @@ export function ModrinthBrowser({
                 );
               })
             )}
+            {!loadingList && hits.length > 0 ? (
+              <div ref={loadMoreSentinelRef} className="py-3 text-center text-[11px] text-onyx-muted">
+                {loadingMore ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2 size={12} className="spin-fast text-onyx-accent" />
+                    Carregando mais...
+                  </span>
+                ) : hasMore ? (
+                  <span>
+                    Role para carregar mais ({hits.length} de {totalHits})
+                  </span>
+                ) : (
+                  <span>Fim dos resultados ({hits.length})</span>
+                )}
+              </div>
+            ) : null}
           </div>
         </section>
 
