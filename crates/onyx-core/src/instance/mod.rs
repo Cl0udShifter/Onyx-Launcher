@@ -54,6 +54,17 @@ pub struct InstanceOverrides {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct ManagedPackMetadata {
+    pub provider: String,
+    pub project_id: Option<String>,
+    pub version_id: Option<String>,
+    pub name: String,
+    pub version_number: String,
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct InstanceManifest {
     pub schema_version: u32,
     pub id: String,
@@ -70,6 +81,8 @@ pub struct InstanceManifest {
     pub last_launched_at_utc: Option<String>,
     #[specta(type = f64)]
     pub total_playtime_secs: u64,
+    #[serde(default)]
+    pub managed_pack: Option<ManagedPackMetadata>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -96,6 +109,8 @@ pub struct InstanceSummary {
     #[specta(type = f64)]
     pub total_playtime_secs: u64,
     pub run_state: InstanceRunState,
+    #[serde(default)]
+    pub managed_pack: Option<ManagedPackMetadata>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -241,6 +256,7 @@ impl InstanceManifest {
             last_launched_at_utc: self.last_launched_at_utc.clone(),
             total_playtime_secs: self.total_playtime_secs,
             run_state,
+            managed_pack: self.managed_pack.clone(),
         }
     }
 }
@@ -513,6 +529,7 @@ impl InstanceService {
             created_at_utc: Utc::now().to_rfc3339(),
             last_launched_at_utc: None,
             total_playtime_secs: 0,
+            managed_pack: None,
         };
 
         // Stage under instances/.tmp/<id> then commit atomically.
@@ -621,6 +638,17 @@ impl InstanceService {
             }
             manifest.overrides = overrides;
         }
+        write_json_atomic(&self.paths.instance_manifest_file(id), &manifest)?;
+        Ok(manifest)
+    }
+
+    pub fn set_managed_pack(
+        &self,
+        id: &str,
+        managed_pack: Option<ManagedPackMetadata>,
+    ) -> CoreResult<InstanceManifest> {
+        let mut manifest = self.get(id)?;
+        manifest.managed_pack = managed_pack;
         write_json_atomic(&self.paths.instance_manifest_file(id), &manifest)?;
         Ok(manifest)
     }

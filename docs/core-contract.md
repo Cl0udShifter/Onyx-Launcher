@@ -106,6 +106,7 @@ Subtipos de erro:
   - `preLaunchCommand: Option<String>`
   - `postExitCommand: Option<String>`
   - `accountId: Option<String>`
+- `ManagedPackMetadata`: `{ provider: String, projectId: Option<String>, versionId: Option<String>, name: String, versionNumber: String, summary: Option<String> }` (presente quando a instância foi importada ou vinculada a um modpack gerenciado, ex: `"modrinth"`).
 - `InstanceManifest`:
   - `schemaVersion: u32` (`1`)
   - `id: String` (ULID)
@@ -121,7 +122,8 @@ Subtipos de erro:
   - `createdAtUtc: String`
   - `lastLaunchedAtUtc: Option<String>`
   - `totalPlaytimeSecs: u64`
-- `InstanceSummary`: projeção leve de `InstanceManifest` + `runState: "idle" | "preparing" | "running" | "stopping" | "crashed"`.
+  - `managedPack: Option<ManagedPackMetadata>`
+- `InstanceSummary`: projeção leve de `InstanceManifest` + `runState: "idle" | "preparing" | "running" | "stopping" | "crashed"` + `managedPack: Option<ManagedPackMetadata>`.
 - `InstanceGroup`: `{ id: String, name: String, collapsed: bool, order: u32 }`.
 - `UpdateInstanceInput`: `{ name?: String, iconKey?: String, notes?: String, groupId?: Option<String>, minecraftVersion?: String, loader?: LoaderKind, loaderVersion?: Option<String>, overrides?: InstanceOverrides }` (alterar `minecraftVersion`/`loader`/`loaderVersion` recria `components` e retorna `CoreError::Conflict` se a instância estiver rodando).
 - `InstanceContentCounts`: `{ modsEnabled: u32, modsTotal: u32, worldsCount: u32, serversCount: u32, resourcepacksCount: u32, shaderpacksCount: u32, screenshotsCount: u32 }`.
@@ -161,6 +163,18 @@ Subtipos de erro:
 - `ContentQueueStatus`: `"queued" | "resolving" | "downloading" | "installed" | "failed" | "cancelled"`
 - `ContentQueueItem`: `{ taskId: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, title: String, status: ContentQueueStatus, current: u64, total: u64, dependenciesCount: u32, error: Option<String>, updatedAtUtc: String }`
 - `ContentQueueUpdatedEvent`: `{ items: Vec<ContentQueueItem> }`
+- **Modpacks Modrinth (`.mrpack`)**:
+  - `MrpackOptionalPolicy`: `"enable" | "disable" | "skip"` (padrão `"enable"`)
+  - `ModpackSearchQuery`: `{ query: String, minecraftVersion: Option<String>, loader: Option<LoaderKind>, offset: u32, limit: u32, sort: ModSearchSort, categories?: Vec<String>, openSourceOnly?: bool }`
+  - `MrpackOptionalFileInfo`: `{ path: String, fileSize: u64 }`
+  - `MrpackInspectResult`: `{ name: String, versionId: String, summary: Option<String>, minecraftVersion: String, loader: LoaderKind, loaderVersion: Option<String>, requiredFilesCount: u32, optionalFiles: Vec<MrpackOptionalFileInfo>, unsupportedFilesCount: u32, overridesCount: u32, totalDownloadBytes: u64 }`
+  - `MrpackImportInput`: `{ name?: Option<String>, groupId?: Option<String>, iconKey?: Option<String>, optionalPolicy?: Option<MrpackOptionalPolicy>, selectedOptionalPaths?: Option<Vec<String>> }`
+  - `MrpackImportResult`: `{ manifest: InstanceManifest, filesDownloaded: u32, optionalSkipped: u32, unsupportedSkipped: u32, overridesApplied: u32 }`
+  - `MrpackUpdateCheckResult`: `{ instanceId: String, managedPack: ManagedPackMetadata, updateAvailable: bool, latestVersion: Option<ModVersionSummary> }`
+  - `MrpackUpdateInput`: `{ targetVersionId?: Option<String>, localMrpackPath?: Option<String>, optionalPolicy?: Option<MrpackOptionalPolicy>, selectedOptionalPaths?: Option<Vec<String>> }`
+  - `MrpackUpdateResult`: `{ manifest: InstanceManifest, addedCount: u32, updatedCount: u32, unchangedCount: u32, removedCount: u32, overridesApplied: u32 }`
+  - `MrpackExportInput`: `{ outputPath: String, name?: Option<String>, versionId: String, summary?: Option<String>, includePaths?: Option<Vec<String>>, excludePaths?: Option<Vec<String>> }`
+  - `MrpackExportResult`: `{ outputPath: String, indexedFilesCount: u32, overridesFilesCount: u32, totalSizeBytes: u64 }`
 
 ### 4.8 Atualizações In-App (GitHub Releases)
 - `UpdateMode`: `"inPlace" | "installer"`
@@ -269,6 +283,16 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_remove_local_pack(instance_id: String, kind: ContentKind, file_name: String, move_to_trash: bool) -> ()`
 - `content_import_local_pack(instance_id: String, kind: ContentKind, source_path: String) -> LocalPackItem`
 - `content_open_folder(instance_id: String, kind: ContentKind) -> ()`
+
+### Modpacks Modrinth (`.mrpack`)
+- `mrpack_inspect_file(mrpack_path: String) -> MrpackInspectResult` (valida `modrinth.index.json`, aplica proteção estrita contra path traversal em `files[]`, `overrides/` e `client-overrides/`, e retorna metadados, contagem de arquivos e lista de arquivos `env.client == "optional"` sem criar instância)
+- `mrpack_search_modpacks(query: ModpackSearchQuery) -> ModSearchResponse` (busca modpacks no Modrinth com `project_type:modpack`, filtros opcionais de versão MC, loader, categorias e `openSourceOnly`)
+- `mrpack_list_modpack_versions(project_id: String, minecraft_version: Option<String>, loader: Option<LoaderKind>) -> Vec<ModVersionSummary>` (lista versões `.mrpack` de um projeto no Modrinth com `changelog`)
+- `mrpack_import_file(mrpack_path: String, input: MrpackImportInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> MrpackImportResult` (cria instância gerenciada a partir de `.mrpack` local, valida whitelist HTTPS oficial [`cdn.modrinth.com`, `github.com`, `raw.githubusercontent.com`, `gitlab.com`], respeita `env.client` (`required`, `optional` via `optionalPolicy`/`selectedOptionalPaths`, `unsupported`), baixa arquivos em paralelo com checksum SHA-512/SHA-1, aplica `overrides/` seguido de `client-overrides/`, grava rastreamento em `<instanceDir>/mrpack/` e faz rollback se falhar/cancelar)
+- `mrpack_install_from_modrinth(project_id: String, version_id: Option<String>, input: MrpackImportInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> MrpackImportResult` (baixa o `.mrpack` direto do Modrinth e executa o mesmo fluxo de importação vinculando `projectId`/`versionId` em `managedPack`)
+- `mrpack_check_update(instance_id: String, channel: Option<ReleaseChannel>) -> MrpackUpdateCheckResult` (consulta versões do `projectId` vinculado respeitando o canal com padrão `release`)
+- `mrpack_update_instance(instance_id: String, input: MrpackUpdateInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> MrpackUpdateResult` (atualização incremental por diff de hash a partir do Modrinth ou de um `.mrpack` local: mantém arquivos inalterados sem rebaixar, baixa apenas novos/alterados, remove apenas arquivos rastreados do modpack anterior que saíram preservando arquivos adicionados manualmente pelo usuário, reaplica `overrides/` + `client-overrides/` e atualiza versão MC/loader; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `mrpack_export_instance(instance_id: String, input: MrpackExportInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> MrpackExportResult` (resolve arquivos de `mods/`, `resourcepacks/` e `shaderpacks/` via `POST /v2/version_files` SHA-512 para `modrinth.index.json`, empacota o restante em `overrides/` excluindo `logs/`, `crash-reports/`, `saves/`, `screenshots/` e artefatos temporários por padrão, e grava o `.mrpack` atomicamente via `.onyx.tmp`)
 
 ### Atualizações In-App (GitHub Releases)
 - `updater_check(include_prerelease: Option<bool>) -> UpdateCheckResult` (revalida sempre via ETag contra GitHub Releases API de `Cl0udShifter/Onyx-Launcher`, valida SemVer, prioriza o binário standalone `Onyx-Launcher-x64.exe` em modo `inPlace` quando a pasta do executável é gravável com fallback automático para `*-setup.exe` em modo `installer`, resolve `SHA256SUMS.txt` e atualiza `settings.updates.lastCheckedAtUtc`)

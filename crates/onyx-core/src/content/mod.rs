@@ -1,3 +1,4 @@
+pub mod mrpack;
 pub mod packs;
 pub mod queue;
 
@@ -21,6 +22,12 @@ use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
 use crate::storage::{ContentIndexRecord, DataPaths, Database};
 
+pub use mrpack::{
+    MRPACK_ALLOWED_HOSTS, ModpackSearchQuery, MrpackExportInput, MrpackExportResult,
+    MrpackImportInput, MrpackImportResult, MrpackInspectResult, MrpackOptionalFileInfo,
+    MrpackOptionalPolicy, MrpackUpdateCheckResult, MrpackUpdateInput, MrpackUpdateResult,
+    sanitize_mrpack_rel_path, validate_mrpack_download_url,
+};
 pub use packs::LocalPackItem;
 pub use queue::{
     ContentInstallQueue, ContentInstallTarget, ContentQueueItem, ContentQueueObserver,
@@ -316,6 +323,7 @@ pub struct ContentService {
     net: NetClient,
     instances: InstanceService,
     modrinth_base_url: String,
+    mrpack_test_allowed_host: Option<String>,
     project_cache: ProjectCache,
     category_cache: CategoryCache,
     version_cache: VersionCache,
@@ -351,11 +359,18 @@ impl ContentService {
             net,
             instances,
             modrinth_base_url: modrinth_base_url.trim_end_matches('/').to_string(),
+            mrpack_test_allowed_host: None,
             project_cache: Arc::new(Mutex::new(HashMap::new())),
             category_cache: Arc::new(Mutex::new(HashMap::new())),
             version_cache: Arc::new(Mutex::new(HashMap::new())),
             icon_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Allows an additional host (including `http://`) for `.mrpack` download URLs in integration tests.
+    pub fn with_mrpack_test_allowed_host(mut self, host: impl Into<String>) -> Self {
+        self.mrpack_test_allowed_host = Some(host.into());
+        self
     }
 
     pub async fn list_categories(&self, cancel: &CancellationToken) -> CoreResult<Vec<ModCategory>> {

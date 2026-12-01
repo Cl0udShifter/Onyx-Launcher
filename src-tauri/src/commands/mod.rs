@@ -6,7 +6,10 @@ use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
     ContentQueueUpdatedEvent, InstallModResult, InstalledMod, InstalledModVersionsResponse,
     LocalPackItem, ModCategory, ModProjectDetail, ModSearchQuery, ModSearchResponse,
-    ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary, ReleaseChannel,
+    ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary, ModpackSearchQuery,
+    MrpackExportInput, MrpackExportResult, MrpackImportInput, MrpackImportResult,
+    MrpackInspectResult, MrpackUpdateCheckResult, MrpackUpdateInput, MrpackUpdateResult,
+    ReleaseChannel,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
@@ -994,4 +997,142 @@ pub fn content_open_folder(
     kind: ContentKind,
 ) -> CoreResult<()> {
     core.content.open_content_folder(&instance_id, kind)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn mrpack_inspect_file(
+    core: State<'_, OnyxCore>,
+    mrpack_path: String,
+) -> CoreResult<MrpackInspectResult> {
+    core.content.mrpack_inspect_file(&mrpack_path)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mrpack_search_modpacks(
+    core: State<'_, OnyxCore>,
+    query: ModpackSearchQuery,
+) -> CoreResult<ModSearchResponse> {
+    core.content
+        .mrpack_search_modpacks(&query, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mrpack_list_modpack_versions(
+    core: State<'_, OnyxCore>,
+    project_id: String,
+    minecraft_version: Option<String>,
+    loader: Option<LoaderKind>,
+) -> CoreResult<Vec<ModVersionSummary>> {
+    core.content
+        .mrpack_list_modpack_versions(
+            &project_id,
+            minecraft_version.as_deref(),
+            loader,
+            &CancellationToken::new(),
+        )
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mrpack_import_file(
+    core: State<'_, OnyxCore>,
+    mrpack_path: String,
+    input: MrpackImportInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<MrpackImportResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .mrpack_import_file(&mrpack_path, input, &task_id, &cancel, move |ev| {
+            let _ = on_progress.send(ev);
+        })
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mrpack_install_from_modrinth(
+    core: State<'_, OnyxCore>,
+    project_id: String,
+    version_id: Option<String>,
+    input: MrpackImportInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<MrpackImportResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .mrpack_install_from_modrinth(
+            &project_id,
+            version_id.as_deref(),
+            input,
+            &task_id,
+            &cancel,
+            move |ev| {
+                let _ = on_progress.send(ev);
+            },
+        )
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mrpack_check_update(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    channel: Option<ReleaseChannel>,
+) -> CoreResult<MrpackUpdateCheckResult> {
+    core.content
+        .mrpack_check_update(&instance_id, channel, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mrpack_update_instance(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    input: MrpackUpdateInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<MrpackUpdateResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .mrpack_update_instance(&instance_id, input, &task_id, &cancel, move |ev| {
+            let _ = on_progress.send(ev);
+        })
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mrpack_export_instance(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    input: MrpackExportInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<MrpackExportResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .mrpack_export_instance(&instance_id, input, &task_id, &cancel, move |ev| {
+            let _ = on_progress.send(ev);
+        })
+        .await;
+    core.tasks.finish(&task_id);
+    res
 }

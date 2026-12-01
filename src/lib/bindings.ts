@@ -78,6 +78,14 @@ export const commands = {
 	contentRemoveLocalPack: (instanceId: string, kind: ContentKind, fileName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_remove_local_pack", { instanceId, kind, fileName, moveToTrash }, options),
 	contentImportLocalPack: (instanceId: string, kind: ContentKind, sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<LocalPackItem_Serialize>("content_import_local_pack", { instanceId, kind, sourcePath }, options),
 	contentOpenFolder: (instanceId: string, kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_open_folder", { instanceId, kind }, options),
+	mrpackInspectFile: (mrpackPath: string, options?: InvokeOptions) => __TAURI_INVOKE<MrpackInspectResult_Serialize>("mrpack_inspect_file", { mrpackPath }, options),
+	mrpackSearchModpacks: (query: ModpackSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ModSearchResponse_Serialize>("mrpack_search_modpacks", { query }, options),
+	mrpackListModpackVersions: (projectId: string, minecraftVersion: string | null, loader: LoaderKind | null, options?: InvokeOptions) => __TAURI_INVOKE<ModVersionSummary_Serialize[]>("mrpack_list_modpack_versions", { projectId, minecraftVersion, loader }, options),
+	mrpackImportFile: (mrpackPath: string, input: MrpackImportInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<MrpackImportResult_Serialize>("mrpack_import_file", { mrpackPath, input, taskId, onProgress }, options),
+	mrpackInstallFromModrinth: (projectId: string, versionId: string | null, input: MrpackImportInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<MrpackImportResult_Serialize>("mrpack_install_from_modrinth", { projectId, versionId, input, taskId, onProgress }, options),
+	mrpackCheckUpdate: (instanceId: string, channel: ReleaseChannel | null, options?: InvokeOptions) => __TAURI_INVOKE<MrpackUpdateCheckResult_Serialize>("mrpack_check_update", { instanceId, channel }, options),
+	mrpackUpdateInstance: (instanceId: string, input: MrpackUpdateInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<MrpackUpdateResult_Serialize>("mrpack_update_instance", { instanceId, input, taskId, onProgress }, options),
+	mrpackExportInstance: (instanceId: string, input: MrpackExportInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<MrpackExportResult>("mrpack_export_instance", { instanceId, input, taskId, onProgress }, options),
 	updaterCheck: (includePrerelease: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("updater_check", { includePrerelease }, options),
 	updaterDownload: (release: UpdateReleaseInfo_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DownloadedUpdate_Serialize>("updater_download", { release, taskId, onProgress }, options),
 	updaterInstall: (installerPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("updater_install", { installerPath }, options),
@@ -411,6 +419,7 @@ export type InstanceManifest_Deserialize = {
 	createdAtUtc: string,
 	lastLaunchedAtUtc?: string | null,
 	totalPlaytimeSecs: number | null,
+	managedPack?: ManagedPackMetadata_Deserialize | null,
 };
 
 export type InstanceManifest_Serialize = {
@@ -428,6 +437,7 @@ export type InstanceManifest_Serialize = {
 	createdAtUtc: string,
 	lastLaunchedAtUtc: string | null,
 	totalPlaytimeSecs: number | null,
+	managedPack: ManagedPackMetadata_Serialize | null,
 };
 
 export type InstanceOverrides = InstanceOverrides_Serialize | InstanceOverrides_Deserialize;
@@ -499,6 +509,7 @@ export type InstanceSummary_Deserialize = {
 	lastLaunchedAtUtc?: string | null,
 	totalPlaytimeSecs: number | null,
 	runState: InstanceRunState,
+	managedPack?: ManagedPackMetadata_Deserialize | null,
 };
 
 export type InstanceSummary_Serialize = {
@@ -512,6 +523,7 @@ export type InstanceSummary_Serialize = {
 	lastLaunchedAtUtc: string | null,
 	totalPlaytimeSecs: number | null,
 	runState: InstanceRunState,
+	managedPack: ManagedPackMetadata_Serialize | null,
 };
 
 export type JavaArch = "x64" | "x86" | "arm64";
@@ -639,6 +651,26 @@ export type LogEntry_Serialize = {
 export type LogFileKind = "log" | "crashReport";
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal" | "launcher";
+
+export type ManagedPackMetadata = ManagedPackMetadata_Serialize | ManagedPackMetadata_Deserialize;
+
+export type ManagedPackMetadata_Deserialize = {
+	provider: string,
+	projectId?: string | null,
+	versionId?: string | null,
+	name: string,
+	versionNumber: string,
+	summary?: string | null,
+};
+
+export type ManagedPackMetadata_Serialize = {
+	provider: string,
+	projectId: string | null,
+	versionId: string | null,
+	name: string,
+	versionNumber: string,
+	summary: string | null,
+};
 
 export type MemoryOverride = {
 	minMb: number,
@@ -903,6 +935,182 @@ export type ModVersionSummary_Serialize = {
 	sha512: string,
 	changelog: string | null,
 	dependencies: ModVersionDependency_Serialize[],
+};
+
+export type ModpackSearchQuery = ModpackSearchQuery_Serialize | ModpackSearchQuery_Deserialize;
+
+export type ModpackSearchQuery_Deserialize = {
+	query: string,
+	minecraftVersion?: string | null,
+	loader?: LoaderKind | null,
+	offset: number,
+	limit: number,
+	sort: ModSearchSort,
+	categories?: string[],
+	openSourceOnly?: boolean,
+};
+
+export type ModpackSearchQuery_Serialize = {
+	query: string,
+	minecraftVersion: string | null,
+	loader: LoaderKind | null,
+	offset: number,
+	limit: number,
+	sort: ModSearchSort,
+	categories: string[],
+	openSourceOnly: boolean,
+};
+
+export type MrpackExportInput = MrpackExportInput_Serialize | MrpackExportInput_Deserialize;
+
+export type MrpackExportInput_Deserialize = {
+	outputPath: string,
+	name?: string | null,
+	versionId: string,
+	summary?: string | null,
+	includePaths?: string[] | null,
+	excludePaths?: string[] | null,
+};
+
+export type MrpackExportInput_Serialize = {
+	outputPath: string,
+	name: string | null,
+	versionId: string,
+	summary: string | null,
+	includePaths: string[] | null,
+	excludePaths: string[] | null,
+};
+
+export type MrpackExportResult = {
+	outputPath: string,
+	indexedFilesCount: number,
+	overridesFilesCount: number,
+	totalSizeBytes: number | null,
+};
+
+export type MrpackImportInput = MrpackImportInput_Serialize | MrpackImportInput_Deserialize;
+
+export type MrpackImportInput_Deserialize = {
+	name?: string | null,
+	groupId?: string | null,
+	iconKey?: string | null,
+	optionalPolicy?: MrpackOptionalPolicy | null,
+	selectedOptionalPaths?: string[] | null,
+};
+
+export type MrpackImportInput_Serialize = {
+	name: string | null,
+	groupId: string | null,
+	iconKey: string | null,
+	optionalPolicy: MrpackOptionalPolicy | null,
+	selectedOptionalPaths: string[] | null,
+};
+
+export type MrpackImportResult = MrpackImportResult_Serialize | MrpackImportResult_Deserialize;
+
+export type MrpackImportResult_Deserialize = {
+	manifest: InstanceManifest_Deserialize,
+	filesDownloaded: number,
+	optionalSkipped: number,
+	unsupportedSkipped: number,
+	overridesApplied: number,
+};
+
+export type MrpackImportResult_Serialize = {
+	manifest: InstanceManifest_Serialize,
+	filesDownloaded: number,
+	optionalSkipped: number,
+	unsupportedSkipped: number,
+	overridesApplied: number,
+};
+
+export type MrpackInspectResult = MrpackInspectResult_Serialize | MrpackInspectResult_Deserialize;
+
+export type MrpackInspectResult_Deserialize = {
+	name: string,
+	versionId: string,
+	summary?: string | null,
+	minecraftVersion: string,
+	loader: LoaderKind,
+	loaderVersion?: string | null,
+	requiredFilesCount: number,
+	optionalFiles: MrpackOptionalFileInfo[],
+	unsupportedFilesCount: number,
+	overridesCount: number,
+	totalDownloadBytes: number | null,
+};
+
+export type MrpackInspectResult_Serialize = {
+	name: string,
+	versionId: string,
+	summary: string | null,
+	minecraftVersion: string,
+	loader: LoaderKind,
+	loaderVersion: string | null,
+	requiredFilesCount: number,
+	optionalFiles: MrpackOptionalFileInfo[],
+	unsupportedFilesCount: number,
+	overridesCount: number,
+	totalDownloadBytes: number | null,
+};
+
+export type MrpackOptionalFileInfo = {
+	path: string,
+	fileSize: number | null,
+};
+
+export type MrpackOptionalPolicy = "enable" | "disable" | "skip";
+
+export type MrpackUpdateCheckResult = MrpackUpdateCheckResult_Serialize | MrpackUpdateCheckResult_Deserialize;
+
+export type MrpackUpdateCheckResult_Deserialize = {
+	instanceId: string,
+	managedPack: ManagedPackMetadata_Deserialize,
+	updateAvailable: boolean,
+	latestVersion?: ModVersionSummary_Deserialize | null,
+};
+
+export type MrpackUpdateCheckResult_Serialize = {
+	instanceId: string,
+	managedPack: ManagedPackMetadata_Serialize,
+	updateAvailable: boolean,
+	latestVersion: ModVersionSummary_Serialize | null,
+};
+
+export type MrpackUpdateInput = MrpackUpdateInput_Serialize | MrpackUpdateInput_Deserialize;
+
+export type MrpackUpdateInput_Deserialize = {
+	targetVersionId?: string | null,
+	localMrpackPath?: string | null,
+	optionalPolicy?: MrpackOptionalPolicy | null,
+	selectedOptionalPaths?: string[] | null,
+};
+
+export type MrpackUpdateInput_Serialize = {
+	targetVersionId: string | null,
+	localMrpackPath: string | null,
+	optionalPolicy: MrpackOptionalPolicy | null,
+	selectedOptionalPaths: string[] | null,
+};
+
+export type MrpackUpdateResult = MrpackUpdateResult_Serialize | MrpackUpdateResult_Deserialize;
+
+export type MrpackUpdateResult_Deserialize = {
+	manifest: InstanceManifest_Deserialize,
+	addedCount: number,
+	updatedCount: number,
+	unchangedCount: number,
+	removedCount: number,
+	overridesApplied: number,
+};
+
+export type MrpackUpdateResult_Serialize = {
+	manifest: InstanceManifest_Serialize,
+	addedCount: number,
+	updatedCount: number,
+	unchangedCount: number,
+	removedCount: number,
+	overridesApplied: number,
 };
 
 export type NetworkSettings = {

@@ -288,6 +288,7 @@ let mockInstances: (InstanceManifest_Serialize & { runState: InstanceRunState })
     createdAtUtc: new Date(Date.now() - 86400 * 1000 * 42).toISOString(),
     lastLaunchedAtUtc: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
     totalPlaytimeSecs: 512280,
+    managedPack: null,
     runState: "idle",
   },
   {
@@ -318,6 +319,7 @@ let mockInstances: (InstanceManifest_Serialize & { runState: InstanceRunState })
     createdAtUtc: new Date(Date.now() - 86400 * 1000 * 24).toISOString(),
     lastLaunchedAtUtc: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
     totalPlaytimeSecs: 320640,
+    managedPack: null,
     runState: "idle",
   },
   {
@@ -345,6 +347,7 @@ let mockInstances: (InstanceManifest_Serialize & { runState: InstanceRunState })
     createdAtUtc: new Date(Date.now() - 86400 * 1000 * 120).toISOString(),
     lastLaunchedAtUtc: new Date(Date.now() - 86400 * 1000 * 1).toISOString(),
     totalPlaytimeSecs: 1118700,
+    managedPack: null,
     runState: "idle",
   },
   {
@@ -372,6 +375,7 @@ let mockInstances: (InstanceManifest_Serialize & { runState: InstanceRunState })
     createdAtUtc: new Date(Date.now() - 86400 * 1000 * 6).toISOString(),
     lastLaunchedAtUtc: new Date(Date.now() - 86400 * 1000 * 4).toISOString(),
     totalPlaytimeSecs: 41520,
+    managedPack: null,
     runState: "crashed",
   },
 ];
@@ -592,6 +596,7 @@ function toSummary(inst: InstanceManifest_Serialize & { runState: InstanceRunSta
     lastLaunchedAtUtc: inst.lastLaunchedAtUtc,
     totalPlaytimeSecs: inst.totalPlaytimeSecs,
     runState: inst.runState,
+    managedPack: inst.managedPack,
   };
 }
 
@@ -889,6 +894,7 @@ export const api = {
       createdAtUtc: new Date().toISOString(),
       lastLaunchedAtUtc: null,
       totalPlaytimeSecs: 0,
+      managedPack: null,
       runState: "idle",
     };
     mockInstances = [created, ...mockInstances];

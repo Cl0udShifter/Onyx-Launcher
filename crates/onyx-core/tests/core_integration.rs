@@ -3400,3 +3400,583 @@ async fn mod_switch_version_preserves_disabled_deps_batch_ops_and_running_guard(
     assert_eq!(removed_count, 2);
     assert!(content.list_installed_mods(&inst.id).unwrap().is_empty());
 }
+
+fn build_test_mrpack_bytes(
+    index_json: &str,
+    extra_entries: &[(&str, &[u8])],
+) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file("modrinth.index.json", opts).unwrap();
+        zip.write_all(index_json.as_bytes()).unwrap();
+        for (name, bytes) in extra_entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn mrpack_security_rejects_path_traversal_and_untrusted_hosts() {
+    use onyx_core::content::{sanitize_mrpack_rel_path, validate_mrpack_download_url};
+
+    // Valid relative paths
+    assert_eq!(
+        sanitize_mrpack_rel_path("mods/sodium-0.6.jar").unwrap(),
+        "mods/sodium-0.6.jar"
+    );
+    assert_eq!(
+        sanitize_mrpack_rel_path("config\\sub\\app.toml").unwrap(),
+        "config/sub/app.toml"
+    );
+
+    // Path traversal, absolute paths, drive letters, NUL bytes
+    for bad in [
+        "",
+        "../escape.jar",
+        "mods/../../escape.jar",
+        "/etc/passwd",
+        "\\Windows\\System32\\evil.dll",
+        "C:/Windows/evil.exe",
+        "mods/./sodium.jar",
+        "mods/evil\0.jar",
+    ] {
+        assert!(
+            matches!(sanitize_mrpack_rel_path(bad), Err(CoreError::Validation { .. })),
+            "expected rejection for path '{bad}'"
+        );
+    }
+
+    // Official Modrinth HTTPS whitelist
+    for ok in [
+        "https://cdn.modrinth.com/data/AANobbMI/versions/1/sodium.jar",
+        "https://github.com/user/repo/releases/download/v1/mod.jar",
+        "https://raw.githubusercontent.com/user/repo/main/mod.jar",
+        "https://gitlab.com/user/repo/-/raw/main/mod.jar",
+    ] {
+        assert!(
+            validate_mrpack_download_url(ok, None).is_ok(),
+            "expected allowed URL '{ok}'"
+        );
+    }
+
+    // Reject HTTP and untrusted hosts
+    for bad_url in [
+        "http://cdn.modrinth.com/data/AANobbMI/sodium.jar",
+        "https://evil.example.com/sodium.jar",
+        "file:///C:/Windows/win.ini",
+    ] {
+        assert!(
+            matches!(
+                validate_mrpack_download_url(bad_url, None),
+                Err(CoreError::Validation { .. })
+            ),
+            "expected rejected URL '{bad_url}'"
+        );
+    }
+
+    // Reject archive containing path traversal in overrides/
+    let (dir, core) = setup_test_core();
+    let bad_index = serde_json::json!({
+        "formatVersion": 1,
+        "game": "minecraft",
+        "versionId": "1.0.0",
+        "name": "EvilPack",
+        "files": [],
+        "dependencies": { "minecraft": "1.21.4" }
+    })
+    .to_string();
+    let bad_mrpack = build_test_mrpack_bytes(&bad_index, &[("overrides/../outside.txt", b"pwn")]);
+    let bad_path = dir.path().join("evil.mrpack");
+    std::fs::write(&bad_path, bad_mrpack).unwrap();
+
+    let err = core
+        .content
+        .mrpack_inspect_file(&bad_path.to_string_lossy())
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Validation { .. }));
+}
+
+#[tokio::test]
+async fn mrpack_import_env_client_overrides_and_incremental_update_preserves_user_files() {
+    use onyx_core::content::{
+        ContentService, MrpackImportInput, MrpackOptionalPolicy, MrpackUpdateInput, ReleaseChannel,
+    };
+    use onyx_core::instance::InstanceRunState;
+    use sha2::{Digest, Sha512};
+
+    let (dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let sodium_bytes = b"sodium-v1-jar-bytes";
+    let zoomify_bytes = b"zoomify-optional-jar-bytes";
+    let lithium_bytes = b"lithium-v2-jar-bytes";
+    let sodium_sha512 = hex::encode(Sha512::digest(sodium_bytes));
+    let zoomify_sha512 = hex::encode(Sha512::digest(zoomify_bytes));
+    let lithium_sha512 = hex::encode(Sha512::digest(lithium_bytes));
+
+    let v1_index = serde_json::json!({
+        "formatVersion": 1,
+        "game": "minecraft",
+        "versionId": "1.0.0",
+        "name": "Onyx Pack",
+        "summary": "Pack v1",
+        "files": [
+            {
+                "path": "mods/sodium.jar",
+                "hashes": { "sha512": sodium_sha512 },
+                "env": { "client": "required", "server": "unsupported" },
+                "downloads": [format!("{base}/cdn/sodium.jar")],
+                "fileSize": sodium_bytes.len()
+            },
+            {
+                "path": "mods/zoomify.jar",
+                "hashes": { "sha512": zoomify_sha512 },
+                "env": { "client": "optional", "server": "unsupported" },
+                "downloads": [format!("{base}/cdn/zoomify.jar")],
+                "fileSize": zoomify_bytes.len()
+            },
+            {
+                "path": "mods/server-only.jar",
+                "hashes": { "sha512": lithium_sha512 },
+                "env": { "client": "unsupported", "server": "required" },
+                "downloads": [format!("{base}/cdn/server-only.jar")],
+                "fileSize": 10
+            }
+        ],
+        "dependencies": {
+            "minecraft": "1.21.1",
+            "fabric-loader": "0.16.5"
+        }
+    })
+    .to_string();
+
+    let v1_mrpack = build_test_mrpack_bytes(
+        &v1_index,
+        &[
+            ("overrides/config/shared.toml", b"from=overrides-v1"),
+            ("client-overrides/config/shared.toml", b"from=client-overrides-v1"),
+            ("overrides/config/v1-only.toml", b"legacy=true"),
+        ],
+    );
+    let v1_mrpack_sha512 = hex::encode(Sha512::digest(&v1_mrpack));
+
+    // Also verify mrpack_inspect_file on local file
+    let v1_local = dir.path().join("pack-v1.mrpack");
+    std::fs::write(&v1_local, &v1_mrpack).unwrap();
+
+    let v2_index = serde_json::json!({
+        "formatVersion": 1,
+        "game": "minecraft",
+        "versionId": "2.0.0",
+        "name": "Onyx Pack",
+        "summary": "Pack v2",
+        "files": [
+            {
+                "path": "mods/sodium.jar",
+                "hashes": { "sha512": sodium_sha512 },
+                "env": { "client": "required", "server": "unsupported" },
+                "downloads": [format!("{base}/cdn/sodium.jar")],
+                "fileSize": sodium_bytes.len()
+            },
+            {
+                "path": "mods/lithium.jar",
+                "hashes": { "sha512": lithium_sha512 },
+                "env": { "client": "required", "server": "required" },
+                "downloads": [format!("{base}/cdn/lithium.jar")],
+                "fileSize": lithium_bytes.len()
+            }
+        ],
+        "dependencies": {
+            "minecraft": "1.21.4",
+            "fabric-loader": "0.16.10"
+        }
+    })
+    .to_string();
+
+    let v2_mrpack = build_test_mrpack_bytes(
+        &v2_index,
+        &[("overrides/config/shared.toml", b"from=overrides-v2")],
+    );
+    let v2_mrpack_sha512 = hex::encode(Sha512::digest(&v2_mrpack));
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/sodium.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(sodium_bytes.to_vec()))
+        .expect(1) // Downloaded only once (v1); v2 reuses unchanged file!
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/zoomify.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zoomify_bytes.to_vec()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/lithium.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(lithium_bytes.to_vec()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/pack-v1.mrpack"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(v1_mrpack.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/pack-v2.mrpack"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(v2_mrpack.clone()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_pack_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_pack_1",
+            "project_id": "proj_onyx_pack",
+            "version_number": "1.0.0",
+            "files": [{
+                "url": format!("{base}/cdn/pack-v1.mrpack"),
+                "filename": "onyx-pack-1.0.0.mrpack",
+                "primary": true,
+                "hashes": { "sha512": v1_mrpack_sha512 }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_pack_2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_pack_2",
+            "project_id": "proj_onyx_pack",
+            "version_number": "2.0.0",
+            "files": [{
+                "url": format!("{base}/cdn/pack-v2.mrpack"),
+                "filename": "onyx-pack-2.0.0.mrpack",
+                "primary": true,
+                "hashes": { "sha512": v2_mrpack_sha512 }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/project/proj_onyx_pack/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "ver_pack_2",
+                "project_id": "proj_onyx_pack",
+                "version_number": "2.0.0",
+                "name": "Onyx Pack 2.0.0",
+                "version_type": "release",
+                "date_published": "2026-06-01T00:00:00Z",
+                "changelog": "Updated to 1.21.4 and added Lithium.",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/pack-v2.mrpack"),
+                    "filename": "onyx-pack-2.0.0.mrpack",
+                    "primary": true,
+                    "size": v2_mrpack.len(),
+                    "hashes": { "sha512": v2_mrpack_sha512 }
+                }]
+            },
+            {
+                "id": "ver_pack_1",
+                "project_id": "proj_onyx_pack",
+                "version_number": "1.0.0",
+                "name": "Onyx Pack 1.0.0",
+                "version_type": "release",
+                "date_published": "2026-05-01T00:00:00Z",
+                "changelog": "Initial release.",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/pack-v1.mrpack"),
+                    "filename": "onyx-pack-1.0.0.mrpack",
+                    "primary": true,
+                    "size": v1_mrpack.len(),
+                    "hashes": { "sha512": v1_mrpack_sha512 }
+                }]
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        format!("{base}/v2"),
+    )
+    .with_mrpack_test_allowed_host("127.0.0.1");
+
+    // 1. Inspect local .mrpack
+    let inspected = content
+        .mrpack_inspect_file(&v1_local.to_string_lossy())
+        .unwrap();
+    assert_eq!(inspected.name, "Onyx Pack");
+    assert_eq!(inspected.minecraft_version, "1.21.1");
+    assert_eq!(inspected.loader, LoaderKind::Fabric);
+    assert_eq!(inspected.loader_version.as_deref(), Some("0.16.5"));
+    assert_eq!(inspected.required_files_count, 1);
+    assert_eq!(inspected.optional_files.len(), 1);
+    assert_eq!(inspected.unsupported_files_count, 1);
+    assert_eq!(inspected.overrides_count, 3);
+
+    // 2. Install directly from Modrinth with optionalPolicy = Disable
+    let imported = content
+        .mrpack_install_from_modrinth(
+            "proj_onyx_pack",
+            Some("ver_pack_1"),
+            MrpackImportInput {
+                optional_policy: Some(MrpackOptionalPolicy::Disable),
+                ..Default::default()
+            },
+            "task-mrpack-import",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+    let inst_id = imported.manifest.id.clone();
+    let game_root = core.paths.instance_game_root(&inst_id);
+    assert_eq!(imported.files_downloaded, 2);
+    assert_eq!(imported.unsupported_skipped, 1);
+    assert_eq!(imported.overrides_applied, 3);
+    assert!(game_root.join("mods/sodium.jar").is_file());
+    assert!(game_root.join("mods/zoomify.jar.disabled").is_file());
+    assert!(!game_root.join("mods/server-only.jar").exists());
+    // client-overrides must win over overrides
+    assert_eq!(
+        std::fs::read_to_string(game_root.join("config/shared.toml")).unwrap(),
+        "from=client-overrides-v1"
+    );
+    assert!(game_root.join("config/v1-only.toml").is_file());
+    let managed = imported.manifest.managed_pack.as_ref().unwrap();
+    assert_eq!(managed.project_id.as_deref(), Some("proj_onyx_pack"));
+    assert_eq!(managed.version_id.as_deref(), Some("ver_pack_1"));
+
+    // 3. User manually adds a custom mod and custom config
+    std::fs::write(game_root.join("mods/user-custom.jar"), b"my-custom-mod").unwrap();
+    std::fs::write(game_root.join("config/user-custom.txt"), b"keep-me").unwrap();
+
+    // 4. Check for modpack update
+    let check = content
+        .mrpack_check_update(&inst_id, Some(ReleaseChannel::Release), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(check.update_available);
+    assert_eq!(
+        check.latest_version.as_ref().unwrap().version_id,
+        "ver_pack_2"
+    );
+
+    // 5. Running guard blocks update
+    core.instances
+        .set_run_state(&inst_id, InstanceRunState::Running);
+    let conflict = content
+        .mrpack_update_instance(
+            &inst_id,
+            MrpackUpdateInput::default(),
+            "task-mrpack-conflict",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(conflict, CoreError::Conflict { .. }));
+    core.instances
+        .set_run_state(&inst_id, InstanceRunState::Idle);
+
+    // 6. Incremental update to v2
+    let updated = content
+        .mrpack_update_instance(
+            &inst_id,
+            MrpackUpdateInput {
+                target_version_id: Some("ver_pack_2".to_string()),
+                ..Default::default()
+            },
+            "task-mrpack-update",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(updated.unchanged_count, 1); // sodium.jar reused without re-downloading
+    assert_eq!(updated.added_count, 1); // lithium.jar added
+    assert_eq!(updated.removed_count, 2); // zoomify.jar.disabled + config/v1-only.toml removed
+    assert!(game_root.join("mods/sodium.jar").is_file());
+    assert!(game_root.join("mods/lithium.jar").is_file());
+    assert!(!game_root.join("mods/zoomify.jar.disabled").exists());
+    assert!(!game_root.join("config/v1-only.toml").exists());
+    assert_eq!(
+        std::fs::read_to_string(game_root.join("config/shared.toml")).unwrap(),
+        "from=overrides-v2"
+    );
+    // User-added files MUST remain untouched
+    assert!(game_root.join("mods/user-custom.jar").is_file());
+    assert_eq!(
+        std::fs::read_to_string(game_root.join("config/user-custom.txt")).unwrap(),
+        "keep-me"
+    );
+    assert_eq!(updated.manifest.minecraft_version, "1.21.4");
+    assert_eq!(updated.manifest.loader_version.as_deref(), Some("0.16.10"));
+    assert_eq!(
+        updated.manifest.managed_pack.as_ref().unwrap().version_number,
+        "2.0.0"
+    );
+}
+
+#[tokio::test]
+async fn mrpack_search_and_export_instance_resolves_modrinth_and_packs_overrides() {
+    use onyx_core::content::{
+        ContentService, ModSearchSort, ModpackSearchQuery, MrpackExportInput,
+    };
+    use sha2::{Digest, Sha512};
+    use std::io::Read;
+
+    let (dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ExportPack".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: Some("Custom Fabric pack".to_string()),
+        })
+        .unwrap();
+
+    let game_root = core.paths.instance_game_root(&inst.id);
+    let sodium_bytes = b"export-sodium-bytes";
+    let sodium_sha512 = hex::encode(Sha512::digest(sodium_bytes));
+    std::fs::create_dir_all(game_root.join("mods")).unwrap();
+    std::fs::create_dir_all(game_root.join("config")).unwrap();
+    std::fs::create_dir_all(game_root.join("logs")).unwrap();
+    std::fs::write(game_root.join("mods/sodium.jar"), sodium_bytes).unwrap();
+    std::fs::write(game_root.join("mods/custom-local.jar"), b"private-mod").unwrap();
+    std::fs::write(game_root.join("config/my-pack.toml"), b"enabled=true").unwrap();
+    std::fs::write(game_root.join("logs/latest.log"), b"should-be-excluded").unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "hits": [{
+                "project_id": "1KVo5zza",
+                "slug": "fabulously-optimized",
+                "title": "Fabulously Optimized",
+                "description": "Fast Fabric modpack",
+                "icon_url": null,
+                "author": "robotkoer",
+                "downloads": 9000000,
+                "categories": ["optimization"]
+            }],
+            "total_hits": 1,
+            "offset": 0,
+            "limit": 20
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            sodium_sha512.clone(): {
+                "files": [{
+                    "url": "https://cdn.modrinth.com/data/AANobbMI/versions/1/sodium.jar",
+                    "hashes": { "sha512": sodium_sha512.clone() }
+                }]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        format!("{base}/v2"),
+    );
+
+    // Search modpacks
+    let search = content
+        .mrpack_search_modpacks(
+            &ModpackSearchQuery {
+                query: "fabulously".to_string(),
+                minecraft_version: Some("1.21.4".to_string()),
+                loader: Some(LoaderKind::Fabric),
+                offset: 0,
+                limit: 20,
+                sort: ModSearchSort::Downloads,
+                categories: Vec::new(),
+                open_source_only: false,
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(search.hits.len(), 1);
+    assert_eq!(search.hits[0].slug, "fabulously-optimized");
+
+    // Export instance to .mrpack
+    let out_file = dir.path().join("exported.mrpack");
+    let exported = content
+        .mrpack_export_instance(
+            &inst.id,
+            MrpackExportInput {
+                output_path: out_file.to_string_lossy().to_string(),
+                name: Some("ExportPack".to_string()),
+                version_id: "1.0.0".to_string(),
+                summary: None,
+                include_paths: None,
+                exclude_paths: None,
+            },
+            "task-mrpack-export",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(exported.indexed_files_count, 1);
+    assert_eq!(exported.overrides_files_count, 2); // custom-local.jar + config/my-pack.toml
+    assert!(exported.total_size_bytes > 0);
+
+    // Inspect exported zip contents
+    let file = std::fs::File::open(&out_file).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut idx_raw = String::new();
+    zip.by_name("modrinth.index.json")
+        .unwrap()
+        .read_to_string(&mut idx_raw)
+        .unwrap();
+    let idx: serde_json::Value = serde_json::from_str(&idx_raw).unwrap();
+    assert_eq!(idx["formatVersion"], 1);
+    assert_eq!(idx["dependencies"]["minecraft"], "1.21.4");
+    assert_eq!(idx["dependencies"]["fabric-loader"], "0.16.10");
+    assert_eq!(idx["files"].as_array().unwrap().len(), 1);
+    assert_eq!(idx["files"][0]["path"], "mods/sodium.jar");
+    assert!(zip.by_name("overrides/mods/custom-local.jar").is_ok());
+    assert!(zip.by_name("overrides/config/my-pack.toml").is_ok());
+    assert!(zip.by_name("overrides/logs/latest.log").is_err());
+}
