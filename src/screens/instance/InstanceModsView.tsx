@@ -22,6 +22,7 @@ import type {
   ContentQueueItem_Serialize,
   InstalledMod_Serialize,
   InstanceSummary_Serialize,
+  ModDependentsImpact_Serialize,
   ModUpdateApplyInput,
   ModUpdateCheckResponse_Serialize,
   ReleaseChannel,
@@ -31,6 +32,7 @@ import { formatRelativeUtc, toImageDataUri } from "../../lib/format";
 import { DownloadQueuePopover } from "../../components/DownloadQueuePopover";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModConflictsModal } from "../../components/ModConflictsModal";
+import { ModDependentsModal } from "../../components/ModDependentsModal";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
 import { ModUpdatesModal } from "../../components/ModUpdatesModal";
 import { ModVersionSwitchModal } from "../../components/ModVersionSwitchModal";
@@ -117,6 +119,7 @@ export function InstanceModsView({
   // Update check modal state
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [pendingImpact, setPendingImpact] = useState<ModDependentsImpact_Serialize | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [applyingUpdates, setApplyingUpdates] = useState(false);
   const [updateChannel, setUpdateChannel] = useState<ReleaseChannel>("release");
@@ -283,68 +286,42 @@ export function InstanceModsView({
     anchorIdRef.current = mod.id;
   }
 
-  async function handleToggle(mod: InstalledMod_Serialize) {
-    setBusyId(mod.id);
-    setError(null);
-    try {
-      const updated = await api.contentToggleMod(instance.id, mod.id, !mod.enabled);
-      setMods((prev) => prev.map((m) => (m.id === mod.id ? updated : m)));
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleRemove(mod: InstalledMod_Serialize) {
-    setError(null);
-    setMods((prev) => prev.filter((m) => m.id !== mod.id));
-    setSelectedIds((prev) => {
-      if (!prev.has(mod.id)) return prev;
-      const next = new Set(prev);
-      next.delete(mod.id);
-      return next;
-    });
-    onNotify("Mod removido", mod.name, {
-      onUndo: () => {
-        setMods((prev) => (prev.some((m) => m.id === mod.id) ? prev : [mod, ...prev]));
-      },
-      onCommit: async () => {
-        try {
-          await api.contentRemoveMod(instance.id, mod.id);
-        } catch (err) {
-          setError(normalizeCoreError(err));
-          loadMods();
-        }
-      },
-    });
-  }
-
-  async function handleBatchToggle(enabled: boolean) {
-    const ids = Array.from(selectedIds);
+  async function executeDisableIds(ids: string[]) {
     if (ids.length === 0) return;
-    setBatchBusy(true);
+    if (ids.length === 1) {
+      setBusyId(ids[0]);
+    } else {
+      setBatchBusy(true);
+    }
     setError(null);
     try {
-      const updatedList = await api.contentBatchToggleMods(instance.id, ids, enabled);
+      const updatedList = await api.contentBatchToggleMods(instance.id, ids, false);
       const byId = new Map(updatedList.map((u) => [u.id, u]));
       setMods((prev) => prev.map((m) => byId.get(m.id) ?? m));
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
+      setBusyId(null);
       setBatchBusy(false);
     }
   }
 
-  async function handleBatchRemove() {
-    const ids = Array.from(selectedIds);
+  function executeRemoveIds(ids: string[]) {
     if (ids.length === 0) return;
     const removedSet = new Set(ids);
     const removedItems = mods.filter((m) => removedSet.has(m.id));
+    if (removedItems.length === 0) return;
     setError(null);
     setMods((prev) => prev.filter((m) => !removedSet.has(m.id)));
-    setSelectedIds(new Set());
-    onNotify("Mods removidos", `${removedItems.length} mod(s)`, {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+    const title = removedItems.length === 1 ? "Mod removido" : "Mods removidos";
+    const msg =
+      removedItems.length === 1 ? removedItems[0].name : `${removedItems.length} mod(s)`;
+    onNotify(title, msg, {
       onUndo: () => {
         setMods((prev) => {
           const existing = new Set(prev.map((m) => m.id));
@@ -353,13 +330,121 @@ export function InstanceModsView({
       },
       onCommit: async () => {
         try {
-          await api.contentBatchRemoveMods(instance.id, ids, true);
+          if (ids.length === 1) {
+            await api.contentRemoveMod(instance.id, ids[0]);
+          } else {
+            await api.contentBatchRemoveMods(instance.id, ids, true);
+          }
         } catch (err) {
           setError(normalizeCoreError(err));
           loadMods();
         }
       },
     });
+  }
+
+  async function handleToggle(mod: InstalledMod_Serialize) {
+    if (!mod.enabled) {
+      setBusyId(mod.id);
+      setError(null);
+      try {
+        const updated = await api.contentToggleMod(instance.id, mod.id, true);
+        setMods((prev) => prev.map((m) => (m.id === mod.id ? updated : m)));
+      } catch (err) {
+        setError(normalizeCoreError(err));
+      } finally {
+        setBusyId(null);
+      }
+      return;
+    }
+
+    // Disabling an active mod: check for required dependents (fail-open on network errors)
+    setBusyId(mod.id);
+    setError(null);
+    try {
+      const impact = await api
+        .contentCheckModDependents(instance.id, [mod.id], "disable")
+        .catch(() => null);
+      if (impact?.hasDependents) {
+        setBusyId(null);
+        setPendingImpact(impact);
+        return;
+      }
+    } catch {
+      // Fail-open
+    }
+    await executeDisableIds([mod.id]);
+  }
+
+  async function handleRemove(mod: InstalledMod_Serialize) {
+    setBusyId(mod.id);
+    setError(null);
+    try {
+      const impact = await api
+        .contentCheckModDependents(instance.id, [mod.id], "remove")
+        .catch(() => null);
+      if (impact?.hasDependents) {
+        setPendingImpact(impact);
+        return;
+      }
+    } finally {
+      setBusyId(null);
+    }
+    executeRemoveIds([mod.id]);
+  }
+
+  async function handleBatchToggle(enabled: boolean) {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (enabled) {
+      setBatchBusy(true);
+      setError(null);
+      try {
+        const updatedList = await api.contentBatchToggleMods(instance.id, ids, true);
+        const byId = new Map(updatedList.map((u) => [u.id, u]));
+        setMods((prev) => prev.map((m) => byId.get(m.id) ?? m));
+      } catch (err) {
+        setError(normalizeCoreError(err));
+      } finally {
+        setBatchBusy(false);
+      }
+      return;
+    }
+
+    setBatchBusy(true);
+    setError(null);
+    try {
+      const impact = await api
+        .contentCheckModDependents(instance.id, ids, "disable")
+        .catch(() => null);
+      if (impact?.hasDependents) {
+        setBatchBusy(false);
+        setPendingImpact(impact);
+        return;
+      }
+    } catch {
+      // Fail-open
+    }
+    await executeDisableIds(ids);
+  }
+
+  async function handleBatchRemove() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBatchBusy(true);
+    setError(null);
+    try {
+      const impact = await api
+        .contentCheckModDependents(instance.id, ids, "remove")
+        .catch(() => null);
+      if (impact?.hasDependents) {
+        setPendingImpact(impact);
+        return;
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+    executeRemoveIds(ids);
   }
 
   const runUpdateCheck = useCallback(
@@ -906,6 +991,34 @@ export function InstanceModsView({
         onClose={() => setConflictsOpen(false)}
         onModsChanged={() => {
           loadMods();
+        }}
+      />
+
+      {/* Dependents Warning Modal on Disable / Remove */}
+      <ModDependentsModal
+        open={Boolean(pendingImpact)}
+        impact={pendingImpact}
+        onClose={() => setPendingImpact(null)}
+        onConfirmOnlyTargets={() => {
+          const current = pendingImpact;
+          setPendingImpact(null);
+          if (!current) return;
+          if (current.action === "disable") {
+            executeDisableIds(current.targetContentIds);
+          } else {
+            executeRemoveIds(current.targetContentIds);
+          }
+        }}
+        onConfirmWithDependents={(depIds) => {
+          const current = pendingImpact;
+          setPendingImpact(null);
+          if (!current) return;
+          const allIds = Array.from(new Set([...current.targetContentIds, ...depIds]));
+          if (current.action === "disable") {
+            executeDisableIds(allIds);
+          } else {
+            executeRemoveIds(allIds);
+          }
         }}
       />
     </div>

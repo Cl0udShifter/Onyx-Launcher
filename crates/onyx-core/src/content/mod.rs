@@ -24,8 +24,9 @@ use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
 use crate::storage::{ContentIndexRecord, DataPaths, Database};
 
 pub use deps::{
-    InstanceDependencyReport, MissingDependencyItem, ModConflictDirection, ModConflictItem,
-    ModInstallAnalysis, ResolvedDependencyItem,
+    DependentModItem, InstanceDependencyReport, MissingDependencyItem, ModConflictDirection,
+    ModConflictItem, ModDependentsImpact, ModImpactAction, ModInstallAnalysis,
+    ResolvedDependencyItem,
 };
 pub use mrpack::{
     MRPACK_ALLOWED_HOSTS, ModpackSearchQuery, MrpackExportInput, MrpackExportResult,

@@ -35,6 +35,8 @@ import {
   type LogFileKind,
   type MinecraftVersionSummary,
   type ModCategory,
+  type ModDependentsImpact_Serialize,
+  type ModImpactAction,
   type ModInstallAnalysis_Serialize,
   type ModProjectDetail_Serialize,
   type ModSearchQuery_Deserialize,
@@ -2081,6 +2083,79 @@ export const api = {
       conflicts,
       missingRequired,
       hasIssues: conflicts.length > 0 || missingRequired.length > 0,
+    };
+  },
+
+  async contentCheckModDependents(
+    instanceId: string,
+    targetContentIds: string[],
+    action: ModImpactAction,
+  ): Promise<ModDependentsImpact_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentCheckModDependents(instanceId, targetContentIds, action);
+    }
+    await delay(120);
+    const installed = mockInstalledMods[instanceId] ?? [];
+    const targetSet = new Set(targetContentIds);
+    const targets = installed.filter((m) => targetSet.has(m.id));
+    const targetNames = targets.map((m) => m.name);
+
+    // Mock dependency graph: Iris Shaders (YL57xq9U) -> Sodium (AANobbMI) -> Fabric API (P7dR8mSH)
+    const dependents: ModDependentsImpact_Serialize["dependents"] = [];
+    const targetPids = new Set(targets.map((t) => t.projectId).filter(Boolean));
+    const sodium = installed.find((m) => m.projectId === "AANobbMI");
+    const iris = installed.find((m) => m.projectId === "YL57xq9U");
+
+    const allowMod = (m: InstalledMod_Serialize) =>
+      !targetSet.has(m.id) && (action === "remove" || m.enabled);
+
+    if (targetPids.has("P7dR8mSH")) {
+      if (sodium && allowMod(sodium)) {
+        dependents.push({
+          contentId: sodium.id,
+          projectId: sodium.projectId,
+          name: sodium.name,
+          fileName: sodium.fileName,
+          enabled: sodium.enabled,
+          iconBase64: sodium.iconBase64,
+          direct: true,
+          viaName: "Fabric API",
+        });
+      }
+      if (iris && allowMod(iris)) {
+        dependents.push({
+          contentId: iris.id,
+          projectId: iris.projectId,
+          name: iris.name,
+          fileName: iris.fileName,
+          enabled: iris.enabled,
+          iconBase64: iris.iconBase64,
+          direct: false,
+          viaName: sodium?.name ?? "Sodium",
+        });
+      }
+    } else if (targetPids.has("AANobbMI")) {
+      if (iris && allowMod(iris)) {
+        dependents.push({
+          contentId: iris.id,
+          projectId: iris.projectId,
+          name: iris.name,
+          fileName: iris.fileName,
+          enabled: iris.enabled,
+          iconBase64: iris.iconBase64,
+          direct: true,
+          viaName: sodium?.name ?? "Sodium",
+        });
+      }
+    }
+
+    return {
+      instanceId,
+      action,
+      targetContentIds: targets.map((t) => t.id),
+      targetNames,
+      dependents,
+      hasDependents: dependents.length > 0,
     };
   },
 

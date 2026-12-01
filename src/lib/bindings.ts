@@ -97,6 +97,7 @@ export const commands = {
 	contentOpenFolder: (instanceId: string, kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_open_folder", { instanceId, kind }, options),
 	contentAnalyzeModInstall: (instanceId: string, projectId: string | null, versionId: string | null, preferredChannel: ReleaseChannel | null, includeDisabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<ModInstallAnalysis_Serialize>("content_analyze_mod_install", { instanceId, projectId, versionId, preferredChannel, includeDisabled }, options),
 	contentCheckInstanceConflicts: (instanceId: string, includeDisabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<InstanceDependencyReport_Serialize>("content_check_instance_conflicts", { instanceId, includeDisabled }, options),
+	contentCheckModDependents: (instanceId: string, targetContentIds: string[], action: ModImpactAction, options?: InvokeOptions) => __TAURI_INVOKE<ModDependentsImpact_Serialize>("content_check_mod_dependents", { instanceId, targetContentIds, action }, options),
 	mrpackInspectFile: (mrpackPath: string, options?: InvokeOptions) => __TAURI_INVOKE<MrpackInspectResult_Serialize>("mrpack_inspect_file", { mrpackPath }, options),
 	mrpackSearchModpacks: (query: ModpackSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ModSearchResponse_Serialize>("mrpack_search_modpacks", { query }, options),
 	mrpackListModpackVersions: (projectId: string, minecraftVersion: string | null, loader: LoaderKind | null, options?: InvokeOptions) => __TAURI_INVOKE<ModVersionSummary_Serialize[]>("mrpack_list_modpack_versions", { projectId, minecraftVersion, loader }, options),
@@ -345,6 +346,30 @@ export type CreateInstanceInput_Serialize = {
 	iconKey: string | null,
 	groupId: string | null,
 	notes: string | null,
+};
+
+export type DependentModItem = DependentModItem_Serialize | DependentModItem_Deserialize;
+
+export type DependentModItem_Deserialize = {
+	contentId: string,
+	projectId?: string | null,
+	name: string,
+	fileName: string,
+	enabled: boolean,
+	iconBase64?: string | null,
+	direct: boolean,
+	viaName: string,
+};
+
+export type DependentModItem_Serialize = {
+	contentId: string,
+	projectId: string | null,
+	name: string,
+	fileName: string,
+	enabled: boolean,
+	iconBase64: string | null,
+	direct: boolean,
+	viaName: string,
 };
 
 export type DeviceCodeChallenge = {
@@ -849,6 +874,26 @@ export type ModConflictItem_Serialize = {
 	direction: ModConflictDirection,
 };
 
+export type ModDependentsImpact = ModDependentsImpact_Serialize | ModDependentsImpact_Deserialize;
+
+export type ModDependentsImpact_Deserialize = {
+	instanceId: string,
+	action: ModImpactAction,
+	targetContentIds: string[],
+	targetNames: string[],
+	dependents: DependentModItem_Deserialize[],
+	hasDependents: boolean,
+};
+
+export type ModDependentsImpact_Serialize = {
+	instanceId: string,
+	action: ModImpactAction,
+	targetContentIds: string[],
+	targetNames: string[],
+	dependents: DependentModItem_Serialize[],
+	hasDependents: boolean,
+};
+
 export type ModEnvironmentFilter = "client" | "server" | "universal";
 
 export type ModGalleryImage = ModGalleryImage_Serialize | ModGalleryImage_Deserialize;
@@ -866,6 +911,8 @@ export type ModGalleryImage_Serialize = {
 	description: string | null,
 	featured: boolean,
 };
+
+export type ModImpactAction = "disable" | "remove";
 
 export type ModInstallAnalysis = ModInstallAnalysis_Serialize | ModInstallAnalysis_Deserialize;
 

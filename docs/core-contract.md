@@ -182,6 +182,9 @@ Subtipos de erro:
   - `ModInstallAnalysis`: `{ projectId: String, versionId: String, versionNumber: String, title: String, requiredDependencies: Vec<ResolvedDependencyItem>, optionalDependencies: Vec<ResolvedDependencyItem>, conflicts: Vec<ModConflictItem>, hasConflicts: bool }`
   - `MissingDependencyItem`: `{ requiredByContentId: String, requiredByName: String, missingProjectId: String, missingTitle: String, missingIconUrl: Option<String>, disabledContentId: Option<String>, suggestedVersionId: Option<String>, suggestedVersionNumber: Option<String> }`
   - `InstanceDependencyReport`: `{ instanceId: String, checkedModsCount: u32, conflicts: Vec<ModConflictItem>, missingRequired: Vec<MissingDependencyItem>, hasIssues: bool }`
+  - `ModImpactAction`: `"disable" | "remove"`
+  - `DependentModItem`: `{ contentId: String, projectId: Option<String>, name: String, fileName: String, enabled: bool, iconBase64: Option<String>, direct: bool, viaName: String }`
+  - `ModDependentsImpact`: `{ instanceId: String, action: ModImpactAction, targetContentIds: Vec<String>, targetNames: Vec<String>, dependents: Vec<DependentModItem>, hasDependents: bool }`
 - `ContentQueueStatus`: `"queued" | "resolving" | "downloading" | "installed" | "failed" | "cancelled"`
 - `ContentQueueItem`: `{ taskId: String, instanceId: String, projectId: Option<String>, versionId: Option<String>, title: String, status: ContentQueueStatus, current: u64, total: u64, dependenciesCount: u32, error: Option<String>, updatedAtUtc: String }`
 - `ContentQueueUpdatedEvent`: `{ items: Vec<ContentQueueItem> }`
@@ -326,6 +329,7 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_open_folder(instance_id: String, kind: ContentKind) -> ()`
 - `content_analyze_mod_install(instance_id: String, project_id: Option<String>, version_id: Option<String>, preferred_channel: Option<ReleaseChannel>, include_disabled: Option<bool>) -> ModInstallAnalysis` (análise pré-instalação não bloqueante: resolve `required` recursivas, lista `optional` recomendadas com metadados para seleção do usuário e detecta conflitos `incompatible` bidirecionais contra mods ativos da instância, ou todos se `include_disabled == true`)
 - `content_check_instance_conflicts(instance_id: String, include_disabled: Option<bool>) -> InstanceDependencyReport` (auditoria pré-launch da instância: identifica pares `incompatible` bidirecionais e dependências `required` ausentes ou `.disabled` com `disabledContentId` ou `suggestedVersionId` para correção com 1 clique, resolvendo mods manuais via SHA-512)
+- `content_check_mod_dependents(instance_id: String, target_content_ids: Vec<String>, action: ModImpactAction) -> ModDependentsImpact` (calcula todos os mods dependentes `required` diretos e transitivos com proteção contra ciclos ao desativar ou remover 1 ou vários mods; ignora dependentes já contidos em `target_content_ids` ou satisfeitos por outra cópia/embedded; para `"disable"` considera apenas dependentes ativos, para `"remove"` inclui também dependentes desativados; opera em modo fail-open quando offline)
 
 ### Modpacks Modrinth (`.mrpack`)
 - `mrpack_inspect_file(mrpack_path: String) -> MrpackInspectResult` (valida `modrinth.index.json`, aplica proteção estrita contra path traversal em `files[]`, `overrides/` e `client-overrides/`, e retorna metadados, contagem de arquivos e lista de arquivos `env.client == "optional"` sem criar instância)

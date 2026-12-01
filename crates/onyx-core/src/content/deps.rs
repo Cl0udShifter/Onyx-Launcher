@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
@@ -81,6 +81,37 @@ pub struct InstanceDependencyReport {
     pub conflicts: Vec<ModConflictItem>,
     pub missing_required: Vec<MissingDependencyItem>,
     pub has_issues: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ModImpactAction {
+    Disable,
+    Remove,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DependentModItem {
+    pub content_id: String,
+    pub project_id: Option<String>,
+    pub name: String,
+    pub file_name: String,
+    pub enabled: bool,
+    pub icon_base64: Option<String>,
+    pub direct: bool,
+    pub via_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModDependentsImpact {
+    pub instance_id: String,
+    pub action: ModImpactAction,
+    pub target_content_ids: Vec<String>,
+    pub target_names: Vec<String>,
+    pub dependents: Vec<DependentModItem>,
+    pub has_dependents: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -832,6 +863,200 @@ impl ContentService {
             conflicts,
             missing_required,
             has_issues,
+        })
+    }
+
+    /// Computes all direct and transitive `required` dependents that would be affected by
+    /// disabling or removing `target_content_ids`.
+    /// - For `ModImpactAction::Disable`, only active (`enabled == true`) dependents outside the target set are inspected.
+    /// - For `ModImpactAction::Remove`, both active and disabled dependents outside the target set are inspected.
+    /// - Fail-open when offline: uses cached version metadata and never blocks toggle/remove on network errors.
+    pub async fn check_mod_dependents_impact(
+        &self,
+        instance_id: &str,
+        target_content_ids: &[String],
+        action: ModImpactAction,
+        cancel: &CancellationToken,
+    ) -> CoreResult<ModDependentsImpact> {
+        let instance = self.instances.get(instance_id)?;
+        let installed_all = self.list_installed_mods(instance_id)?;
+
+        let target_set: HashSet<String> = target_content_ids.iter().cloned().collect();
+        let target_mods: Vec<InstalledMod> = installed_all
+            .iter()
+            .filter(|m| target_set.contains(&m.id))
+            .cloned()
+            .collect();
+        let target_names: Vec<String> = target_mods.iter().map(|m| m.name.clone()).collect();
+
+        if target_mods.is_empty() {
+            return Ok(ModDependentsImpact {
+                instance_id: instance_id.to_string(),
+                action,
+                target_content_ids: Vec::new(),
+                target_names: Vec::new(),
+                dependents: Vec::new(),
+                has_dependents: false,
+            });
+        }
+
+        let candidates: Vec<InstalledMod> = installed_all
+            .iter()
+            .filter(|m| !target_set.contains(&m.id))
+            .filter(|m| match action {
+                ModImpactAction::Disable => m.enabled,
+                ModImpactAction::Remove => true,
+            })
+            .cloned()
+            .collect();
+
+        if candidates.is_empty() {
+            return Ok(ModDependentsImpact {
+                instance_id: instance_id.to_string(),
+                action,
+                target_content_ids: target_mods.iter().map(|m| m.id.clone()).collect(),
+                target_names,
+                dependents: Vec::new(),
+                has_dependents: false,
+            });
+        }
+
+        let mut to_hydrate = Vec::with_capacity(target_mods.len() + candidates.len());
+        to_hydrate.extend(target_mods.iter().cloned());
+        to_hydrate.extend(candidates.iter().cloned());
+
+        let versions_map = self
+            .hydrate_installed_mod_versions(instance_id, &to_hydrate, cancel)
+            .await;
+
+        let resolve_pid = |m: &InstalledMod| -> Option<String> {
+            m.project_id
+                .clone()
+                .or_else(|| versions_map.get(&m.id).map(|v| v.project_id.clone()))
+        };
+        let resolve_vid = |m: &InstalledMod| -> Option<String> {
+            m.version_id
+                .clone()
+                .or_else(|| versions_map.get(&m.id).map(|v| v.id.clone()))
+        };
+
+        // Helper: checks whether `pid` is still satisfied by any non-affected enabled mod (or embedded dep)
+        let is_pid_still_satisfied = |pid: &str, affected: &HashSet<String>| -> bool {
+            for m in &installed_all {
+                if affected.contains(&m.id) || !m.enabled {
+                    continue;
+                }
+                if let Some(m_pid) = resolve_pid(m) {
+                    if m_pid == pid {
+                        return true;
+                    }
+                    if instance.loader == LoaderKind::Quilt
+                        && quilt_override_project_id(pid) == Some(m_pid.as_str())
+                    {
+                        return true;
+                    }
+                }
+                if let Some(ver) = versions_map.get(&m.id) {
+                    for dep in &ver.dependencies {
+                        if dep.dependency_type == "embedded"
+                            && dep.project_id.as_deref() == Some(pid)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        };
+
+        let mut affected_ids: HashSet<String> = target_set.clone();
+        // Queue entries: (lost_project_id, lost_version_id, via_name, is_direct)
+        let mut frontier: VecDeque<(Option<String>, Option<String>, String, bool)> = VecDeque::new();
+
+        for target in &target_mods {
+            let pid = resolve_pid(target);
+            let vid = resolve_vid(target);
+            if let Some(ref p) = pid
+                && is_pid_still_satisfied(p, &affected_ids)
+            {
+                continue;
+            }
+            if pid.is_some() || vid.is_some() {
+                frontier.push_back((pid, vid, target.name.clone(), true));
+            }
+        }
+
+        let mut dependents: Vec<DependentModItem> = Vec::new();
+        while let Some((lost_pid, lost_vid, via_name, is_direct)) = frontier.pop_front() {
+            for cand in &candidates {
+                if affected_ids.contains(&cand.id) {
+                    continue;
+                }
+                let Some(ver) = versions_map.get(&cand.id) else {
+                    continue;
+                };
+                let requires_lost = ver.dependencies.iter().any(|dep| {
+                    if dep.dependency_type != "required" {
+                        return false;
+                    }
+                    let pid_match = match (dep.project_id.as_deref(), lost_pid.as_deref()) {
+                        (Some(dp), Some(lp)) => {
+                            dp == lp
+                                || (instance.loader == LoaderKind::Quilt
+                                    && quilt_override_project_id(dp) == Some(lp))
+                        }
+                        _ => false,
+                    };
+                    let vid_match = match (dep.version_id.as_deref(), lost_vid.as_deref()) {
+                        (Some(dv), Some(lv)) => dv == lv,
+                        _ => false,
+                    };
+                    pid_match || vid_match
+                });
+
+                if !requires_lost {
+                    continue;
+                }
+
+                affected_ids.insert(cand.id.clone());
+                let cand_pid = resolve_pid(cand);
+                let cand_vid = resolve_vid(cand);
+                dependents.push(DependentModItem {
+                    content_id: cand.id.clone(),
+                    project_id: cand_pid.clone(),
+                    name: cand.name.clone(),
+                    file_name: cand.file_name.clone(),
+                    enabled: cand.enabled,
+                    icon_base64: cand.icon_base64.clone(),
+                    direct: is_direct,
+                    via_name: via_name.clone(),
+                });
+
+                let should_propagate = match cand_pid.as_deref() {
+                    Some(p) => !is_pid_still_satisfied(p, &affected_ids),
+                    None => cand_vid.is_some(),
+                };
+                if should_propagate {
+                    frontier.push_back((cand_pid, cand_vid, cand.name.clone(), false));
+                }
+            }
+        }
+
+        dependents.sort_by(|a, b| {
+            b.direct
+                .cmp(&a.direct)
+                .then_with(|| b.enabled.cmp(&a.enabled))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+
+        let has_dependents = !dependents.is_empty();
+        Ok(ModDependentsImpact {
+            instance_id: instance_id.to_string(),
+            action,
+            target_content_ids: target_mods.iter().map(|m| m.id.clone()).collect(),
+            target_names,
+            dependents,
+            has_dependents,
         })
     }
 }

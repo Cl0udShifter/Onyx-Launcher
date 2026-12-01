@@ -9,11 +9,12 @@ use onyx_core::auth::{
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
     ContentQueueUpdatedEvent, InstallModResult, InstalledMod, InstalledModVersionsResponse,
-    InstanceDependencyReport, LocalPackItem, ModCategory, ModInstallAnalysis, ModProjectDetail,
-    ModSearchQuery, ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse,
-    ModVersionSummary, ModpackSearchQuery, MrpackExportInput, MrpackExportResult,
-    MrpackImportInput, MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult,
-    MrpackUpdateInput, MrpackUpdateResult, ReleaseChannel,
+    InstanceDependencyReport, LocalPackItem, ModCategory, ModDependentsImpact, ModImpactAction,
+    ModInstallAnalysis, ModProjectDetail, ModSearchQuery,
+    ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary,
+    ModpackSearchQuery, MrpackExportInput, MrpackExportResult, MrpackImportInput,
+    MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult, MrpackUpdateInput,
+    MrpackUpdateResult, ReleaseChannel,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
@@ -1036,6 +1037,24 @@ pub async fn content_check_instance_conflicts(
         .check_instance_conflicts(
             &instance_id,
             include_disabled.unwrap_or(false),
+            &CancellationToken::new(),
+        )
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_check_mod_dependents(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    target_content_ids: Vec<String>,
+    action: ModImpactAction,
+) -> CoreResult<ModDependentsImpact> {
+    core.content
+        .check_mod_dependents_impact(
+            &instance_id,
+            &target_content_ids,
+            action,
             &CancellationToken::new(),
         )
         .await

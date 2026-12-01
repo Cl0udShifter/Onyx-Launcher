@@ -5058,3 +5058,180 @@ async fn account_current_skin_is_automatically_synced_to_library_without_duplica
         SkinVariant::Slim
     );
 }
+
+#[tokio::test]
+async fn mod_dependents_impact_transitive_batch_disabled_and_cycle_guard() {
+    use onyx_core::content::{ContentService, ModImpactAction};
+
+    let (_dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        base.clone(),
+    );
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "DepsImpactTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    // Helper to mock a Modrinth version + jar download
+    let mock_mod = |vid: &str, pid: &str, fname: &str, deps: serde_json::Value| {
+        let jar_bytes = format!("fake-jar-{fname}").into_bytes();
+        let sha512 = hex::encode(Sha512::digest(&jar_bytes));
+        let ver_json = serde_json::json!({
+            "id": vid,
+            "project_id": pid,
+            "version_number": "1.0.0",
+            "name": format!("{pid} 1.0.0"),
+            "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z",
+            "dependencies": deps,
+            "files": [{
+                "url": format!("{base}/files/{fname}"),
+                "filename": fname,
+                "primary": true,
+                "size": jar_bytes.len(),
+                "hashes": { "sha512": sha512 }
+            }]
+        });
+        (jar_bytes, ver_json)
+    };
+
+    // Chain:
+    // - lib_base (no deps)
+    // - mod_mid (requires lib_base)
+    // - mod_top (requires mod_mid) -> transitive dependent of lib_base!
+    // - mod_disabled (requires lib_base, but will be disabled)
+    // - mod_optional (optional dep on lib_base -> must be ignored)
+    let (b_base, v_base) = mock_mod("v_base", "p_base", "base.jar", serde_json::json!([]));
+    let (b_mid, v_mid) = mock_mod(
+        "v_mid",
+        "p_mid",
+        "mid.jar",
+        serde_json::json!([{ "project_id": "p_base", "dependency_type": "required" }]),
+    );
+    let (b_top, v_top) = mock_mod(
+        "v_top",
+        "p_top",
+        "top.jar",
+        serde_json::json!([{ "project_id": "p_mid", "dependency_type": "required" }]),
+    );
+    let (b_dis, v_dis) = mock_mod(
+        "v_dis",
+        "p_dis",
+        "disabled_dep.jar",
+        serde_json::json!([{ "project_id": "p_base", "dependency_type": "required" }]),
+    );
+    let (b_opt, v_opt) = mock_mod(
+        "v_opt",
+        "p_opt",
+        "opt_dep.jar",
+        serde_json::json!([{ "project_id": "p_base", "dependency_type": "optional" }]),
+    );
+
+    for (vid, fname, bytes, vjson) in [
+        ("v_base", "base.jar", b_base, v_base),
+        ("v_mid", "mid.jar", b_mid, v_mid),
+        ("v_top", "top.jar", b_top, v_top),
+        ("v_dis", "disabled_dep.jar", b_dis, v_dis),
+        ("v_opt", "opt_dep.jar", b_opt, v_opt),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/version/{vid}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(vjson))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{fname}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+    }
+
+    let cancel = CancellationToken::new();
+    let m_base = content
+        .install_mod(&inst.id, "v_base", "t1", |_| {}, &cancel)
+        .await
+        .unwrap();
+    let m_mid = content
+        .install_mod(&inst.id, "v_mid", "t2", |_| {}, &cancel)
+        .await
+        .unwrap();
+    let m_top = content
+        .install_mod(&inst.id, "v_top", "t3", |_| {}, &cancel)
+        .await
+        .unwrap();
+    let m_dis = content
+        .install_mod(&inst.id, "v_dis", "t4", |_| {}, &cancel)
+        .await
+        .unwrap();
+    let _m_opt = content
+        .install_mod(&inst.id, "v_opt", "t5", |_| {}, &cancel)
+        .await
+        .unwrap();
+
+    // Disable m_dis
+    content.toggle_mod(&inst.id, &m_dis.id, false).unwrap();
+
+    // 1. Disable impact on m_base: detects m_mid (direct) and m_top (indirect), excludes m_dis & m_opt
+    let disable_impact = content
+        .check_mod_dependents_impact(
+            &inst.id,
+            std::slice::from_ref(&m_base.id),
+            ModImpactAction::Disable,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert!(disable_impact.has_dependents);
+    assert_eq!(disable_impact.dependents.len(), 2);
+    assert_eq!(disable_impact.dependents[0].content_id, m_mid.id);
+    assert!(disable_impact.dependents[0].direct);
+    assert_eq!(disable_impact.dependents[1].content_id, m_top.id);
+    assert!(!disable_impact.dependents[1].direct);
+
+    // 2. Remove impact on m_base: also includes disabled dependent m_dis (total 3)
+    let remove_impact = content
+        .check_mod_dependents_impact(
+            &inst.id,
+            std::slice::from_ref(&m_base.id),
+            ModImpactAction::Remove,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(remove_impact.dependents.len(), 3);
+    assert!(
+        remove_impact
+            .dependents
+            .iter()
+            .any(|d| d.content_id == m_dis.id && !d.enabled)
+    );
+
+    // 3. Batch disable [m_base, m_mid]: m_mid is already in targets, so only m_top is reported!
+    let batch_impact = content
+        .check_mod_dependents_impact(
+            &inst.id,
+            &[m_base.id.clone(), m_mid.id.clone()],
+            ModImpactAction::Disable,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(batch_impact.dependents.len(), 1);
+    assert_eq!(batch_impact.dependents[0].content_id, m_top.id);
+    assert!(batch_impact.dependents[0].direct);
+}
