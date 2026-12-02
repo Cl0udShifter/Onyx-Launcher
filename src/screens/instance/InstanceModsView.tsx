@@ -162,12 +162,35 @@ export function InstanceModsView({
 
   // Reload when returning from Modrinth browser
   const prevBrowsingRef = useRef(browsingModrinth);
+  const hydratedUnlinkedRef = useRef<string | null>(null);
   useEffect(() => {
     if (prevBrowsingRef.current && !browsingModrinth) {
       loadMods();
     }
     prevBrowsingRef.current = browsingModrinth;
   }, [browsingModrinth, loadMods]);
+
+  // If entering Modrinth with unlinked local/imported JARs (projectId === null),
+  // resolve their SHA-512 against Modrinth in background once per instance so
+  // already-installed mods show as installed and avoid duplicate downloads.
+  useEffect(() => {
+    if (!browsingModrinth || loading) return;
+    if (hydratedUnlinkedRef.current === instance.id) return;
+    if (!mods.some((m) => !m.projectId)) return;
+    hydratedUnlinkedRef.current = instance.id;
+    let active = true;
+    api
+      .contentCheckModUpdates(instance.id, null, "release")
+      .then(() => {
+        if (active) loadMods();
+      })
+      .catch(() => {
+        // Non-fatal if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [browsingModrinth, loading, instance.id, mods, loadMods]);
 
   // Refresh installed list whenever a queue item finishes for this instance
   const prevInstalledCountRef = useRef(0);

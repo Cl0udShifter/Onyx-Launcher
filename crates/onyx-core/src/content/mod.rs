@@ -1443,6 +1443,67 @@ impl ContentService {
             .collect())
     }
 
+    /// Resolves unlinked local `.jar` mods in SQLite `content_index` against Modrinth
+    /// `POST /v2/version_files` (chunked by 100 SHA-512 hashes) and persists `project_id` /
+    /// `version_id` so the Modrinth browser recognizes imported mods as already installed.
+    /// Fail-open on network errors so offline imports still succeed.
+    pub async fn hydrate_unlinked_mods_from_modrinth(
+        &self,
+        instance_id: &str,
+        cancel: &CancellationToken,
+    ) -> usize {
+        if self.sync_local_mods(instance_id).is_err() {
+            return 0;
+        }
+        let Ok(mut records) = self.db.list_content(instance_id, "mod") else {
+            return 0;
+        };
+        let hashes: Vec<String> = records
+            .iter()
+            .filter(|r| r.project_id.is_none() && !r.sha512.is_empty())
+            .map(|r| r.sha512.to_ascii_lowercase())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if hashes.is_empty() {
+            return 0;
+        }
+
+        let mut resolved: HashMap<String, ApiModVersion> = HashMap::new();
+        for chunk in hashes.chunks(100) {
+            if cancel.is_cancelled() {
+                break;
+            }
+            match self.lookup_versions_by_sha512(chunk, cancel).await {
+                Ok(map) => resolved.extend(map),
+                Err(_) => break,
+            }
+        }
+        if resolved.is_empty() {
+            return 0;
+        }
+
+        let mut linked = 0usize;
+        for rec in &mut records {
+            if rec.project_id.is_some() || rec.sha512.is_empty() {
+                continue;
+            }
+            let h = rec.sha512.to_ascii_lowercase();
+            if let Some(ver) = resolved.get(&h) {
+                rec.provider = "modrinth".to_string();
+                rec.project_id = Some(ver.project_id.clone());
+                rec.version_id = Some(ver.id.clone());
+                if rec.version.is_none() {
+                    rec.version = Some(ver.version_number.clone());
+                }
+                if self.db.upsert_content(rec).is_ok() {
+                    linked += 1;
+                }
+            }
+        }
+        linked
+    }
+
     /// Lists compatible Modrinth versions (with changelogs) for an installed mod so the user can
     /// upgrade or downgrade. If the mod was dropped manually without a `project_id`, resolves it via
     /// SHA-512 (`POST /v2/version_files`) and persists the link in SQLite when recognized.

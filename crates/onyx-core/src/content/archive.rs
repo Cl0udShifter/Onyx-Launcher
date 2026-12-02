@@ -216,6 +216,90 @@ fn read_zip_entry_string(archive: &mut ZipArchive<File>, name: &str) -> CoreResu
     }
 }
 
+fn unescape_qt_ini_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn parse_prism_jvm_args(raw: &str) -> Vec<String> {
+    let forbidden = [
+        "-Xms",
+        "-Xmx",
+        "-XX:PermSize=",
+        "-XX:MaxHeapSize",
+        "-XX:InitialHeapSize",
+        "-version:",
+    ];
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    if let Some(&next) = chars.peek()
+                        && (next == '"' || next == '\\')
+                    {
+                        current.push(chars.next().unwrap());
+                    } else {
+                        current.push(c);
+                    }
+                } else {
+                    current.push(c);
+                }
+            }
+            None => match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                }
+                c if c.is_whitespace() => {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                }
+                _ => current.push(c),
+            },
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+
+    tokens
+        .into_iter()
+        .filter(|arg| !forbidden.iter().any(|prefix| arg.starts_with(prefix)))
+        .collect()
+}
+
 fn parse_ini_key_values(raw: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for line in raw.lines() {
@@ -228,7 +312,7 @@ fn parse_ini_key_values(raw: &str) -> HashMap<String, String> {
             continue;
         }
         if let Some((k, v)) = trimmed.split_once('=') {
-            map.insert(k.trim().to_string(), v.trim().to_string());
+            map.insert(k.trim().to_string(), unescape_qt_ini_value(v));
         }
     }
     map
@@ -365,10 +449,7 @@ fn parse_prism_metadata(
     if parse_ini_bool(&cfg, "OverrideJavaArgs")
         && let Some(raw_args) = cfg.get("JvmArgs").filter(|s| !s.trim().is_empty())
     {
-        let args: Vec<String> = raw_args
-            .split_whitespace()
-            .map(ToString::to_string)
-            .collect();
+        let args = parse_prism_jvm_args(raw_args);
         if !args.is_empty() {
             overrides.jvm_args = Some(args);
         }
@@ -906,26 +987,41 @@ impl ContentService {
             // Sync imported mods into SQLite content_index.
             let _ = self.list_installed_mods(&instance_id);
 
-            on_progress(TaskProgressEvent {
-                task_id: task_id.to_string(),
-                kind: "instance_import".to_string(),
-                step: "done".to_string(),
-                current: total,
-                total,
-                bytes_per_sec: None,
-                message: format!("Instancia '{}' importada com sucesso.", manifest.name),
-                state: TaskState::Succeeded,
-            });
-
             Ok((manifest, extracted))
         })();
 
         match extract_res {
-            Ok((manifest, files_extracted)) => Ok(InstanceImportArchiveResult {
-                format: detected.format,
-                manifest,
-                files_extracted,
-            }),
+            Ok((manifest, files_extracted)) => {
+                let total = detected.files_count.max(1) as u64;
+                on_progress(TaskProgressEvent {
+                    task_id: task_id.to_string(),
+                    kind: "instance_import".to_string(),
+                    step: "hydrate".to_string(),
+                    current: total,
+                    total,
+                    bytes_per_sec: None,
+                    message: "Identificando mods no Modrinth...".to_string(),
+                    state: TaskState::Running,
+                });
+                let _ = self
+                    .hydrate_unlinked_mods_from_modrinth(&instance_id, cancel)
+                    .await;
+                on_progress(TaskProgressEvent {
+                    task_id: task_id.to_string(),
+                    kind: "instance_import".to_string(),
+                    step: "done".to_string(),
+                    current: total,
+                    total,
+                    bytes_per_sec: None,
+                    message: format!("Instancia '{}' importada com sucesso.", manifest.name),
+                    state: TaskState::Succeeded,
+                });
+                Ok(InstanceImportArchiveResult {
+                    format: detected.format,
+                    manifest,
+                    files_extracted,
+                })
+            }
             Err(err) => {
                 let _ = self.instances.delete(&instance_id, false);
                 Err(err)

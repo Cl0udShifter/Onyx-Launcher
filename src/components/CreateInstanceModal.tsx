@@ -650,21 +650,6 @@ export function CreateInstanceModal({
     return Math.min(100, Math.max(0, Math.round((cur / taskProgress.total) * 100)));
   }, [taskProgress]);
 
-  const progressSteps = [
-    { id: "resolve", label: "Validar manifesto" },
-    { id: "download", label: "Baixar arquivos" },
-    { id: "overrides", label: "Aplicar overrides" },
-    { id: "finalize", label: "Finalizar instancia" },
-  ] as const;
-
-  const activeStepIndex = useMemo(() => {
-    const step = (taskProgress?.step ?? "").toLowerCase();
-    if (step.includes("final") || step.includes("done")) return 3;
-    if (step.includes("override")) return 2;
-    if (step.includes("download")) return 1;
-    return 0;
-  }, [taskProgress?.step]);
-
   return (
     <dialog
       ref={dialogRef}
@@ -745,51 +730,20 @@ export function CreateInstanceModal({
         {/* Active Install / Import Progress View */}
         {activeTaskId ? (
           <div className="flex h-[min(520px,66vh)] flex-col">
-            <div className="flex flex-1 flex-col justify-center gap-5 overflow-y-auto p-6">
-              <div className="onyx-facet rounded-xl border border-onyx-border-strong bg-onyx-surface p-5">
+            <div className="flex flex-1 flex-col justify-center overflow-y-auto p-6">
+              <div className="onyx-facet mx-auto w-full max-w-lg rounded-xl border border-onyx-border-strong bg-onyx-surface p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium uppercase tracking-wider text-onyx-muted">
-                      Instalando modpack
+                      {taskProgress?.kind === "instance_import"
+                        ? "Importando instancia"
+                        : "Instalando modpack"}
                     </p>
                     <h2 className="mt-0.5 truncate text-base font-semibold text-onyx-ink">
                       {activeTaskTitle}
                     </h2>
                   </div>
                   <Loader2 size={18} className="spin-fast shrink-0 text-onyx-accent" />
-                </div>
-
-                {/* 4-step pipeline */}
-                <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {progressSteps.map((st, idx) => {
-                    const done = idx < activeStepIndex;
-                    const current = idx === activeStepIndex;
-                    return (
-                      <div
-                        key={st.id}
-                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs ${
-                          current
-                            ? "border-onyx-accent/55 bg-onyx-accent/12 text-onyx-ink"
-                            : done
-                              ? "border-onyx-border bg-onyx-canvas/70 text-onyx-secondary"
-                              : "border-onyx-border/60 bg-onyx-canvas/30 text-onyx-muted"
-                        }`}
-                      >
-                        <span
-                          className={`font-mono-tech flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-semibold ${
-                            done
-                              ? "bg-onyx-accent/20 text-onyx-accent"
-                              : current
-                                ? "bg-onyx-accent text-onyx-on-accent"
-                                : "bg-onyx-raised text-onyx-muted"
-                          }`}
-                        >
-                          {done ? <Check size={11} strokeWidth={2.5} /> : idx + 1}
-                        </span>
-                        <span className="truncate font-medium">{st.label}</span>
-                      </div>
-                    );
-                  })}
                 </div>
 
                 {/* Progress bar */}
@@ -817,7 +771,7 @@ export function CreateInstanceModal({
                       taskProgress?.current !== undefined &&
                       taskProgress?.total
                         ? `${taskProgress.current} / ${taskProgress.total}`
-                        : taskProgress?.step ?? ""}
+                        : ""}
                     </span>
                     {taskProgress?.bytesPerSec ? (
                       <span>{formatBytes(taskProgress.bytesPerSec)}/s</span>
@@ -1412,38 +1366,31 @@ export function CreateInstanceModal({
                       {inspecting
                         ? "Inspecionando arquivo..."
                         : dragHover
-                          ? "Solte o arquivo .zip ou .mrpack aqui"
-                          : "Arraste um arquivo .zip ou .mrpack ou clique para escolher"}
-                    </p>
-                    <p className="mt-1 max-w-sm text-xs text-onyx-muted">
-                      Detecta automaticamente instancias Onyx (.zip), Prism/MultiMC (.zip) e modpacks Modrinth (.mrpack).
+                          ? "Solte o arquivo aqui"
+                          : "Arraste um arquivo ou clique para escolher"}
                     </p>
                     <span className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-dock px-3 py-1.5 text-xs font-medium text-onyx-ink">
                       <FolderOpen size={13} />
-                      Selecionar .zip ou .mrpack
+                      Selecionar arquivo
                     </span>
                   </div>
 
                   <div className="flex flex-col justify-center rounded-xl border border-onyx-border bg-onyx-surface/50 p-5 md:col-span-5">
                     <h2 className="text-xs font-semibold text-onyx-ink">
-                      Formatos suportados e seguranca
+                      Instancias suportadas
                     </h2>
                     <ul className="mt-3 space-y-2.5 text-xs text-onyx-secondary">
-                      <li className="flex items-start gap-2">
-                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                        <span>Onyx (.zip) e Prism/MultiMC (.zip) com normalizacao de .minecraft/ e overrides portaveis.</span>
+                      <li className="flex items-center justify-between gap-2 rounded-lg border border-onyx-border/70 bg-onyx-canvas/50 px-3 py-2">
+                        <span className="font-medium text-onyx-ink">Onyx Launcher</span>
+                        <span className="font-mono-tech text-[11px] text-onyx-accent">.zip</span>
                       </li>
-                      <li className="flex items-start gap-2">
-                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                        <span>Modrinth (.mrpack) com selecao de arquivos opcionais e validacao SHA-512.</span>
+                      <li className="flex items-center justify-between gap-2 rounded-lg border border-onyx-border/70 bg-onyx-canvas/50 px-3 py-2">
+                        <span className="font-medium text-onyx-ink">Prism / MultiMC</span>
+                        <span className="font-mono-tech text-[11px] text-onyx-muted">.zip</span>
                       </li>
-                      <li className="flex items-start gap-2">
-                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                        <span>Protecao contra path traversal, novo ID isolado e sanitizacao de caminhos locais.</span>
-                      </li>
-                      <li className="flex items-start gap-2">
-                        <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                        <span>Apos importar, a instancia fica 100% editavel como qualquer outra.</span>
+                      <li className="flex items-center justify-between gap-2 rounded-lg border border-onyx-border/70 bg-onyx-canvas/50 px-3 py-2">
+                        <span className="font-medium text-onyx-ink">Modrinth</span>
+                        <span className="font-mono-tech text-[11px] text-onyx-muted">.mrpack</span>
                       </li>
                     </ul>
                   </div>

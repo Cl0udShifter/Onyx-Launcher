@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
   FileArchive,
   Loader2,
   RotateCcw,
-  Save,
   Trash2,
   X,
 } from "lucide-react";
@@ -59,8 +58,11 @@ export function InstanceSettingsView({
 }: InstanceSettingsViewProps) {
   const [manifest, setManifest] = useState<InstanceManifest_Serialize | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<ParsedCoreError | null>(null);
+  const hydratedInstanceRef = useRef<string | null>(null);
+  const lastSavedKeyRef = useRef<string>("");
+  const saveEpochRef = useRef(0);
 
   // Identity fields
   const [name, setName] = useState(instance.name);
@@ -150,6 +152,28 @@ export function InstanceSettingsView({
       setPreLaunch(ov.preLaunchCommand ?? "");
       setPostExit(ov.postExitCommand ?? "");
       setGlobalDataPacksPath(ov.globalDataPacksPath ?? "");
+      lastSavedKeyRef.current = JSON.stringify({
+        name: m.name.trim() || m.name,
+        iconKey: m.iconKey,
+        notes: m.notes,
+        mcVersion: m.minecraftVersion,
+        loader: m.loader,
+        loaderVersion: m.loader === "vanilla" ? "" : (m.loaderVersion ?? ""),
+        memOverride: Boolean(ov.memory),
+        minMb: ov.memory?.minMb ?? globalSettings?.memory.minMb ?? 1024,
+        maxMb: ov.memory?.maxMb ?? globalSettings?.memory.maxMb ?? 4096,
+        winOverride: Boolean(ov.window),
+        winWidth: ov.window?.width ?? globalSettings?.window.width ?? 1280,
+        winHeight: ov.window?.height ?? globalSettings?.window.height ?? 720,
+        winMax: ov.window?.maximized ?? globalSettings?.window.maximized ?? false,
+        javaPath: (ov.javaPath ?? "").trim(),
+        ignoreJavaCompat: Boolean(ov.ignoreJavaCompatibility),
+        jvmArgs: (ov.jvmArgs ?? []).join(" ").trim(),
+        preLaunch: (ov.preLaunchCommand ?? "").trim(),
+        postExit: (ov.postExitCommand ?? "").trim(),
+        globalDataPacksPath: (ov.globalDataPacksPath ?? "").trim(),
+      });
+      hydratedInstanceRef.current = instance.id;
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -158,6 +182,7 @@ export function InstanceSettingsView({
   }, [instance.id, globalSettings?.memory.maxMb, globalSettings?.memory.minMb, globalSettings?.window.height, globalSettings?.window.maximized, globalSettings?.window.width]);
 
   useEffect(() => {
+    hydratedInstanceRef.current = null;
     loadManifest();
   }, [loadManifest]);
 
@@ -184,70 +209,118 @@ export function InstanceSettingsView({
     };
   }, [loader, mcVersion, loaderVersion]);
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
-    if (!manifest) return;
-    setSaving(true);
-    setError(null);
+  // Immediate auto-save whenever any setting changes (short debounce for typing)
+  useEffect(() => {
+    if (!manifest || hydratedInstanceRef.current !== instance.id) return;
+    const trimmedName = name.trim() || manifest.name;
+    const normalizedLoaderVersion = loader === "vanilla" ? "" : loaderVersion;
+    const currentKey = JSON.stringify({
+      name: trimmedName,
+      iconKey,
+      notes,
+      mcVersion,
+      loader,
+      loaderVersion: normalizedLoaderVersion,
+      memOverride,
+      minMb,
+      maxMb,
+      winOverride,
+      winWidth,
+      winHeight,
+      winMax,
+      javaPath: javaPath.trim(),
+      ignoreJavaCompat,
+      jvmArgs: jvmArgs.trim(),
+      preLaunch: preLaunch.trim(),
+      postExit: postExit.trim(),
+      globalDataPacksPath: globalDataPacksPath.trim(),
+    });
+    if (currentKey === lastSavedKeyRef.current) return;
 
-    const parsedJvm = jvmArgs
-      .split(/\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const timer = window.setTimeout(async () => {
+      const epoch = ++saveEpochRef.current;
+      setSaveState("saving");
+      setError(null);
 
-    const overrides: InstanceOverrides_Deserialize = {
-      memory: memOverride ? { minMb, maxMb } : null,
-      window: winOverride ? { width: winWidth, height: winHeight, maximized: winMax } : null,
-      javaPath: javaPath.trim() || null,
-      ignoreJavaCompatibility: ignoreJavaCompat ? true : null,
-      jvmArgs: parsedJvm.length > 0 ? parsedJvm : null,
-      env: manifest.overrides.env,
-      preLaunchCommand: preLaunch.trim() || null,
-      postExitCommand: postExit.trim() || null,
-      accountId: manifest.overrides.accountId,
-      globalDataPacksEnabled: manifest.overrides.globalDataPacksEnabled,
-      globalDataPacksPath: globalDataPacksPath.trim() || null,
+      const parsedJvm = jvmArgs
+        .split(/\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const overrides: InstanceOverrides_Deserialize = {
+        memory: memOverride ? { minMb, maxMb } : null,
+        window: winOverride ? { width: winWidth, height: winHeight, maximized: winMax } : null,
+        javaPath: javaPath.trim() || null,
+        ignoreJavaCompatibility: ignoreJavaCompat ? true : null,
+        jvmArgs: parsedJvm.length > 0 ? parsedJvm : null,
+        env: manifest.overrides.env,
+        preLaunchCommand: preLaunch.trim() || null,
+        postExitCommand: postExit.trim() || null,
+        accountId: manifest.overrides.accountId,
+        globalDataPacksEnabled: manifest.overrides.globalDataPacksEnabled,
+        globalDataPacksPath: globalDataPacksPath.trim() || null,
+      };
+
+      const versionChanged =
+        !isRunning &&
+        (mcVersion !== manifest.minecraftVersion ||
+          loader !== manifest.loader ||
+          (loader !== "vanilla" && (loaderVersion || null) !== manifest.loaderVersion));
+
+      try {
+        const updated = await api.instanceUpdate(instance.id, {
+          name: trimmedName,
+          iconKey,
+          notes,
+          minecraftVersion: versionChanged ? mcVersion : null,
+          loader: versionChanged ? loader : null,
+          loaderVersion: versionChanged
+            ? loader === "vanilla"
+              ? null
+              : loaderVersion || null
+            : null,
+          overrides,
+        });
+        if (saveEpochRef.current !== epoch) return;
+        lastSavedKeyRef.current = currentKey;
+        setManifest(updated);
+        onUpdated();
+        setSaveState("saved");
+      } catch (err) {
+        if (saveEpochRef.current !== epoch) return;
+        setError(normalizeCoreError(err));
+        setSaveState("idle");
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
     };
-
-    const versionChanged =
-      mcVersion !== manifest.minecraftVersion ||
-      loader !== manifest.loader ||
-      (loader !== "vanilla" && (loaderVersion || null) !== manifest.loaderVersion);
-
-    const prevSnapshot = structuredClone(manifest);
-    try {
-      await api.instanceUpdate(instance.id, {
-        name: name.trim() || manifest.name,
-        iconKey,
-        notes,
-        minecraftVersion: versionChanged ? mcVersion : null,
-        loader: versionChanged ? loader : null,
-        loaderVersion: versionChanged ? (loader === "vanilla" ? null : loaderVersion || null) : null,
-        overrides,
-      });
-      await loadManifest();
-      onUpdated();
-      onNotify("Configuracoes da instancia alteradas", name.trim() || manifest.name, {
-        onUndo: async () => {
-          await api.instanceUpdate(instance.id, {
-            name: prevSnapshot.name,
-            iconKey: prevSnapshot.iconKey,
-            notes: prevSnapshot.notes,
-            minecraftVersion: versionChanged ? prevSnapshot.minecraftVersion : null,
-            loader: versionChanged ? prevSnapshot.loader : null,
-            loaderVersion: versionChanged ? prevSnapshot.loaderVersion : null,
-            overrides: prevSnapshot.overrides,
-          });
-          await loadManifest();
-          onUpdated();
-        },
-      });
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setSaving(false);
-    }
-  }
+  }, [
+    manifest,
+    instance.id,
+    isRunning,
+    name,
+    iconKey,
+    notes,
+    mcVersion,
+    loader,
+    loaderVersion,
+    memOverride,
+    minMb,
+    maxMb,
+    winOverride,
+    winWidth,
+    winHeight,
+    winMax,
+    javaPath,
+    ignoreJavaCompat,
+    jvmArgs,
+    preLaunch,
+    postExit,
+    globalDataPacksPath,
+    onUpdated,
+  ]);
 
   function handleDelete() {
     setDeleting(true);
@@ -369,22 +442,25 @@ export function InstanceSettingsView({
   }
 
   return (
-    <form onSubmit={handleSave} className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-6">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-onyx-ink">Configuracoes da Instancia</h2>
           <p className="text-xs text-onyx-muted">
-            Overrides definidos aqui prevalecem sobre as configuracoes globais.
+            Alteracoes sao salvas automaticamente e prevalecem sobre as configuracoes globais.
           </p>
         </div>
-        <button
-          type="submit"
-          disabled={saving}
-          className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
-        >
-          <Save size={14} />
-          <span>{saving ? "Salvando..." : "Salvar Alteracoes"}</span>
-        </button>
+        {saveState === "saving" ? (
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-secondary">
+            <Loader2 size={13} className="spin-fast text-onyx-accent" />
+            <span>Salvando...</span>
+          </span>
+        ) : saveState === "saved" ? (
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-secondary">
+            <Check size={13} className="text-onyx-accent" />
+            <span>Salvo</span>
+          </span>
+        ) : null}
       </div>
 
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
@@ -995,6 +1071,6 @@ export function InstanceSettingsView({
           )}
         </div>
       </section>
-    </form>
+    </div>
   );
 }

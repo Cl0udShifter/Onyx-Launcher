@@ -5879,3 +5879,114 @@ JavaPath=C:/Users/OldUser/java/bin/javaw.exe
         Err(CoreError::Validation { .. })
     ));
 }
+
+#[tokio::test]
+async fn prism_import_sanitizes_quoted_jvm_args_and_hydrates_modrinth_ids() {
+    use onyx_core::content::{ContentService, InstanceImportArchiveInput};
+    use onyx_core::launch::validate_custom_jvm_args;
+    use sha2::{Digest, Sha512};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let (dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let create_jar_bytes = b"prism-create-mod-jar-bytes";
+    let create_sha512 = hex::encode(Sha512::digest(create_jar_bytes));
+
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            create_sha512.clone(): {
+                "id": "ver_create_1",
+                "project_id": "proj_create",
+                "version_number": "6.0.2",
+                "name": "Create 6.0.2",
+                "version_type": "release",
+                "date_published": "2026-01-10T00:00:00Z",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/create.jar"),
+                    "filename": "create.jar",
+                    "primary": true,
+                    "size": create_jar_bytes.len(),
+                    "hashes": { "sha512": create_sha512 }
+                }]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        format!("{base}/v2"),
+    );
+
+    let prism_zip_path = dir.path().join("prism-quoted-args.zip");
+    {
+        let f = std::fs::File::create(&prism_zip_path).unwrap();
+        let mut z = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let cfg = "\
+name=\"Prism Quoted Pack\"
+OverrideJavaArgs=true
+JvmArgs=\"-Xms2G -Xmx6G -XX:+UseG1GC -Dcustom.prop=\\\"hello world\\\" -XX:+UnlockExperimentalVMOptions\"
+";
+        let mmc_pack = serde_json::json!({
+            "formatVersion": 1,
+            "components": [
+                { "uid": "net.minecraft", "version": "1.21.1" },
+                { "uid": "net.neoforged", "version": "21.1.92" }
+            ]
+        })
+        .to_string();
+        z.start_file("instance.cfg", opts).unwrap();
+        z.write_all(cfg.as_bytes()).unwrap();
+        z.start_file("mmc-pack.json", opts).unwrap();
+        z.write_all(mmc_pack.as_bytes()).unwrap();
+        z.start_file(".minecraft/mods/create.jar", opts).unwrap();
+        z.write_all(create_jar_bytes).unwrap();
+        z.finish().unwrap();
+    }
+
+    let imported = content
+        .import_instance_archive(
+            &prism_zip_path.to_string_lossy(),
+            InstanceImportArchiveInput::default(),
+            "t-imp-prism-quoted",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(imported.manifest.name, "Prism Quoted Pack");
+    let jvm_args = imported
+        .manifest
+        .overrides
+        .jvm_args
+        .as_deref()
+        .expect("jvm_args should be present");
+    assert_eq!(
+        jvm_args,
+        &[
+            "-XX:+UseG1GC".to_string(),
+            "-Dcustom.prop=hello world".to_string(),
+            "-XX:+UnlockExperimentalVMOptions".to_string(),
+        ]
+    );
+    assert!(validate_custom_jvm_args(jvm_args).is_ok());
+
+    let mods = content
+        .list_installed_mods(&imported.manifest.id)
+        .unwrap();
+    assert_eq!(mods.len(), 1);
+    assert_eq!(mods[0].project_id.as_deref(), Some("proj_create"));
+    assert_eq!(mods[0].version_id.as_deref(), Some("ver_create_1"));
+    assert_eq!(mods[0].version.as_deref(), Some("6.0.2"));
+}
