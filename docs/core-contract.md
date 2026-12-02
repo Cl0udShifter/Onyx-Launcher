@@ -150,7 +150,7 @@ Subtipos de erro:
   - `InstanceArchiveFormat`: `"onyx" | "prism" | "modrinth" | "curseforge"`
   - `InstanceArchiveInspectResult`: `{ format: InstanceArchiveFormat, supported: bool, unsupportedReason: Option<String>, name: String, minecraftVersion: String, loader: LoaderKind, loaderVersion: Option<String>, summary: Option<String>, filesCount: u32, totalUncompressedBytes: u64, rootPrefix: Option<String> }`
   - `InstanceImportArchiveInput`: `{ name?: Option<String>, groupId?: Option<String>, iconKey?: Option<String>, mrpackOptionalPolicy?: Option<MrpackOptionalPolicy>, mrpackSelectedOptionalPaths?: Option<Vec<String>> }`
-  - `InstanceImportArchiveResult`: `{ format: InstanceArchiveFormat, manifest: InstanceManifest, filesExtracted: u32 }`
+  - `InstanceImportArchiveResult`: `{ format: InstanceArchiveFormat, manifest: InstanceManifest, filesExtracted: u32, blockedFiles: Vec<CurseforgeBlockedFile> }`
   - `InstanceExportZipInput`: `{ outputPath: String, includeMods?: bool, includeConfig?: bool, includeResourcepacks?: bool, includeShaderpacks?: bool, includeDatapacks?: bool, includeSaves?: bool, includeScreenshots?: bool, includeOptionsTxt?: bool, includeServersDat?: bool, includeLogs?: bool, excludePaths?: Option<Vec<String>> }`
   - `InstanceExportZipResult`: `{ outputPath: String, filesPacked: u32, totalSizeBytes: u64 }`
 
@@ -219,6 +219,24 @@ Subtipos de erro:
   - `MrpackUpdateResult`: `{ manifest: InstanceManifest, addedCount: u32, updatedCount: u32, unchangedCount: u32, removedCount: u32, overridesApplied: u32 }`
   - `MrpackExportInput`: `{ outputPath: String, name?: Option<String>, versionId: String, summary?: Option<String>, includePaths?: Option<Vec<String>>, excludePaths?: Option<Vec<String>> }`
   - `MrpackExportResult`: `{ outputPath: String, indexedFilesCount: u32, overridesFilesCount: u32, totalSizeBytes: u64 }`
+- **CurseForge API v1 (Mods, Packs, Shaders, Modpacks e Fingerprints Murmur2)**:
+  - `CurseforgeApiKeySource`: `"dpapi" | "env" | "bundled" | "none"`
+  - `CurseforgeApiKeyStatus`: `{ configured: bool, source: CurseforgeApiKeySource }`
+  - `CurseforgeContentKind`: `"mod" | "resourcepack" | "shader" | "modpack" | "datapack"` (padrão `"mod"`)
+  - `CurseforgeSearchSort`: `"featured" | "popularity" | "lastUpdated" | "name" | "author" | "totalDownloads" | "releasedDate"` (padrão `"popularity"`)
+  - `CurseforgeSearchQuery`: `{ query: String, kind?: CurseforgeContentKind, minecraftVersion: Option<String>, loader: Option<LoaderKind>, offset: u32, limit: u32, sort?: CurseforgeSearchSort, categoryId: Option<u32> }`
+  - `CurseforgeProjectSummary`: `{ modId: u32, slug: String, name: String, summary: String, iconUrl: Option<String>, websiteUrl: Option<String>, author: String, downloadCount: u64, classId: u32, categories: Vec<String> }`
+  - `CurseforgeSearchResponse`: `{ hits: Vec<CurseforgeProjectSummary>, totalCount: u64, offset: u32, limit: u32 }`
+  - `CurseforgeProjectDetail`: `{ summary: CurseforgeProjectSummary, descriptionHtml: String }`
+  - `CurseforgeFileDependency`: `{ modId: u32, relationType: u32 }` (`relationType == 3` indica `RequiredDependency`)
+  - `CurseforgeFileSummary`: `{ fileId: u32, modId: u32, displayName: String, fileName: String, releaseType: String, fileDateUtc: String, fileLength: u64, downloadUrl: Option<String>, sha1: Option<String>, md5: Option<String>, fingerprint: u32, gameVersions: Vec<String>, dependencies: Vec<CurseforgeFileDependency> }`
+  - `CurseforgeBlockedFile`: `{ modId: u32, fileId: u32, fileName: String, downloadPageUrl: String, expectedSha1: Option<String>, expectedMd5: Option<String>, targetSubdir: String }`
+  - `CurseforgeInstallFileResult`: `{ installedFiles: Vec<String>, modrinthFallbacksUsed: u32, blockedFiles: Vec<CurseforgeBlockedFile> }`
+  - `CurseforgeImportModpackInput`: `{ name?: Option<String>, groupId?: Option<String>, iconKey?: Option<String> }`
+  - `CurseforgeImportModpackResult`: `{ manifest: InstanceManifest, filesDownloaded: u32, modrinthFallbacksUsed: u32, overridesApplied: u32, blockedFiles: Vec<CurseforgeBlockedFile> }`
+  - `CurseforgeWatchResult`: `{ resolvedFiles: Vec<String>, remainingBlocked: Vec<CurseforgeBlockedFile> }`
+  - `CurseforgeExportModpackInput`: `{ outputPath: String, name?: Option<String>, version: String, author?: Option<String>, includePaths?: Option<Vec<String>>, excludePaths?: Option<Vec<String>> }`
+  - `CurseforgeExportModpackResult`: `{ outputPath: String, indexedFilesCount: u32, overridesFilesCount: u32, totalSizeBytes: u64 }`
 
 ### 4.8 Atualizações In-App (GitHub Releases)
 - `UpdateMode`: `"inPlace" | "installer"`
@@ -290,8 +308,8 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `instance_update(id: String, patch: UpdateInstanceInput) -> InstanceManifest` (suporta alterar `minecraftVersion`/`loader`/`loaderVersion` quando a instância não estiver rodando)
 - `instance_delete(id: String, move_to_trash: bool) -> ()`
 - `instance_open_folder(id: String) -> ()`
-- `instance_inspect_archive(archive_path: String) -> InstanceArchiveInspectResult` (detecta automaticamente `.zip` Onyx `instance.json`, Prism/MultiMC `instance.cfg` + `mmc-pack.json`, Modrinth `modrinth.index.json` ou CurseForge `manifest.json`, inclusive em subpasta raiz, validando contra path traversal)
-- `instance_import_archive(archive_path: String, input: InstanceImportArchiveInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceImportArchiveResult` (importa `.zip` Onyx, Prism/MultiMC convertendo overrides portáveis e normalizando `.minecraft/` legado para `minecraft/`, ou delega `.mrpack` para o motor Modrinth; sempre gera novo ULID, zera playtime e sanitiza `javaPath`/`accountId`; rollback automático em falha/cancelamento)
+- `instance_inspect_archive(archive_path: String) -> InstanceArchiveInspectResult` (detecta automaticamente `.zip` Onyx `instance.json`, Prism/MultiMC `instance.cfg` + `mmc-pack.json`, Modrinth `modrinth.index.json` ou CurseForge `manifest.json`, inclusive em subpasta raiz, validando contra path traversal; para CurseForge, retorna `supported: true` quando há API key configurada)
+- `instance_import_archive(archive_path: String, input: InstanceImportArchiveInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceImportArchiveResult` (importa `.zip` Onyx, Prism/MultiMC convertendo overrides portáveis e normalizando `.minecraft/` legado para `minecraft/`, delega `.mrpack` para o motor Modrinth e delega `.zip` CurseForge para `curseforge_import_modpack` retornando `blockedFiles` se houver arquivos bloqueados; sempre gera novo ULID, zera playtime e sanitiza `javaPath`/`accountId`; rollback automático em falha/cancelamento)
 - `instance_export_zip(instance_id: String, input: InstanceExportZipInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceExportZipResult` (exporta `.zip` Onyx com filtros booleanos de pastas/arquivos + `excludePaths`, sanitizando playtime, `javaPath` e `accountId`, escrita atômica `.onyx.tmp`; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `group_list() -> Vec<InstanceGroup>`
 - `group_upsert(group: InstanceGroup) -> InstanceGroup`
@@ -376,6 +394,17 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `mrpack_check_update(instance_id: String, channel: Option<ReleaseChannel>) -> MrpackUpdateCheckResult` (consulta versões do `projectId` vinculado respeitando o canal com padrão `release`)
 - `mrpack_update_instance(instance_id: String, input: MrpackUpdateInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> MrpackUpdateResult` (atualização incremental por diff de hash a partir do Modrinth ou de um `.mrpack` local: mantém arquivos inalterados sem rebaixar, baixa apenas novos/alterados, remove apenas arquivos rastreados do modpack anterior que saíram preservando arquivos adicionados manualmente pelo usuário, reaplica `overrides/` + `client-overrides/` e atualiza versão MC/loader; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `mrpack_export_instance(instance_id: String, input: MrpackExportInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> MrpackExportResult` (resolve arquivos de `mods/`, `resourcepacks/` e `shaderpacks/` via `POST /v2/version_files` SHA-512 para `modrinth.index.json`, empacota o restante em `overrides/` excluindo `logs/`, `crash-reports/`, `saves/`, `screenshots/` e artefatos temporários por padrão, e grava o `.mrpack` atomicamente via `.onyx.tmp`)
+
+### CurseForge API v1
+- `curseforge_set_api_key(api_key: Option<String>) -> CurseforgeApiKeyStatus` (salva ou remove a chave `x-api-key` da CurseForge criptografada via Windows DPAPI; nunca grava em texto plano em `settings.json`)
+- `curseforge_get_api_key_status() -> CurseforgeApiKeyStatus` (retorna se há chave configurada e sua origem na ordem de precedência: `dpapi` -> `env` `ONYX_CURSEFORGE_API_KEY` -> `bundled` -> `none`)
+- `curseforge_search(query: CurseforgeSearchQuery) -> CurseforgeSearchResponse` (busca mods `classId=6`, resource packs `12`, shaders `6552`, modpacks `4471` ou data packs `6945` em `GET /v1/mods/search?gameId=432`)
+- `curseforge_get_project(mod_id: u32) -> CurseforgeProjectDetail` (retorna metadados do projeto via `GET /v1/mods/{modId}` e descrição HTML via `GET /v1/mods/{modId}/description`)
+- `curseforge_list_files(mod_id: u32, minecraft_version: Option<String>, loader: Option<LoaderKind>, offset: u32, limit: u32) -> Vec<CurseforgeFileSummary>` (lista arquivos compatíveis com hashes SHA-1/MD5, fingerprint Murmur2 e dependências)
+- `curseforge_install_file(instance_id: String, mod_id: u32, file_id: u32, kind: CurseforgeContentKind, task_id: String, on_progress: Channel<TaskProgressEvent>) -> CurseforgeInstallFileResult` (instala o arquivo e dependências `RequiredDependency` `relationType == 3` na subpasta correta, aplica fallback automático via SHA-1 no Modrinth `POST /v2/version_files` quando `downloadUrl == null`, e retorna quaisquer arquivos ainda bloqueados em `blockedFiles`; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `curseforge_import_modpack(archive_path: String, input: CurseforgeImportModpackInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> CurseforgeImportModpackResult` (importa `.zip` CurseForge com `manifest.json`, trata `neoforge-1.20.1-<ver>`, resolve arquivos em lote via `POST /v1/mods/files`, usa fallback automático via SHA-1 no Modrinth para `downloadUrl == null`, aplica `overrides/` com proteção contra path traversal, grava rastreamento em `<instanceDir>/flame/` e retorna `blockedFiles` para fluxo assistido; rollback automático em erro/cancelamento)
+- `curseforge_watch_manual_downloads(instance_id: String, blocked_files: Vec<CurseforgeBlockedFile>, downloads_dir: Option<String>, task_id: String, on_progress: Channel<TaskProgressEvent>) -> CurseforgeWatchResult` (monitora a pasta `Downloads` do usuário ou `downloads_dir` informado com suporte a `task_cancel`, ignora `.crdownload`/`.part`/`.tmp`, valida cada arquivo encontrado por SHA-1, MD5 ou nome esperado e move atomicamente para a subpasta correta da instância)
+- `curseforge_export_modpack(instance_id: String, input: CurseforgeExportModpackInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> CurseforgeExportModpackResult` (calcula Murmur2 seed `1` ignorando whitespace `0x09/0x0A/0x0D/0x20`, consulta `POST /v1/fingerprints/432`, referencia apenas arquivos com `isAvailable == true` em `manifest.json` e `modlist.html`, empacota o restante em `overrides/` e grava o `.zip` atomicamente via `.onyx.tmp`; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 
 ### Atualizações In-App (GitHub Releases)
 - `updater_check(include_prerelease: Option<bool>) -> UpdateCheckResult` (revalida sempre via ETag contra GitHub Releases API de `Cl0udShifter/Onyx-Launcher`, valida SemVer, prioriza o binário standalone `Onyx-Launcher-x64.exe` em modo `inPlace` quando a pasta do executável é gravável com fallback automático para `*-setup.exe` em modo `installer`, resolve `SHA256SUMS.txt` e atualiza `settings.updates.lastCheckedAtUtc`)

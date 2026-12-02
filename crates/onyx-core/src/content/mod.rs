@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod curseforge;
 pub mod datapacks;
 pub mod deps;
 pub mod mrpack;
@@ -23,11 +24,19 @@ use crate::instance::{InstanceRunState, InstanceService};
 use crate::launch::{TaskProgressEvent, TaskState};
 use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
-use crate::storage::{ContentIndexRecord, DataPaths, Database};
+use crate::storage::{ContentIndexRecord, DataPaths, Database, SecretStore};
 
 pub use archive::{
     InstanceArchiveFormat, InstanceArchiveInspectResult, InstanceExportZipInput,
     InstanceExportZipResult, InstanceImportArchiveInput, InstanceImportArchiveResult,
+};
+pub use curseforge::{
+    CurseforgeApiKeySource, CurseforgeApiKeyStatus, CurseforgeBlockedFile, CurseforgeContentKind,
+    CurseforgeExportModpackInput, CurseforgeExportModpackResult, CurseforgeFileDependency,
+    CurseforgeFileSummary, CurseforgeImportModpackInput, CurseforgeImportModpackResult,
+    CurseforgeInstallFileResult, CurseforgeProjectDetail, CurseforgeProjectSummary,
+    CurseforgeSearchQuery, CurseforgeSearchResponse, CurseforgeSearchSort, CurseforgeWatchResult,
+    DEFAULT_CURSEFORGE_API_URL, compute_curseforge_murmur2, compute_file_murmur2,
 };
 pub use datapacks::{DataPackCopyResult, DataPackItem, DataPackScope};
 pub use deps::{
@@ -362,7 +371,9 @@ pub struct ContentService {
     db: Database,
     net: NetClient,
     instances: InstanceService,
+    secrets: SecretStore,
     modrinth_base_url: String,
+    curseforge_base_url: String,
     mrpack_test_allowed_host: Option<String>,
     project_cache: ProjectCache,
     category_cache: CategoryCache,
@@ -394,12 +405,15 @@ impl ContentService {
         instances: InstanceService,
         modrinth_base_url: String,
     ) -> Self {
+        let secrets = SecretStore::new(paths.secrets_file());
         Self {
             paths,
             db,
             net,
             instances,
+            secrets,
             modrinth_base_url: modrinth_base_url.trim_end_matches('/').to_string(),
+            curseforge_base_url: DEFAULT_CURSEFORGE_API_URL.to_string(),
             mrpack_test_allowed_host: None,
             project_cache: Arc::new(Mutex::new(HashMap::new())),
             category_cache: Arc::new(Mutex::new(HashMap::new())),
@@ -407,6 +421,12 @@ impl ContentService {
             project_versions_cache: Arc::new(Mutex::new(HashMap::new())),
             icon_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Overrides the CurseForge API v1 base URL (used in integration tests).
+    pub fn with_curseforge_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.curseforge_base_url = base_url.into().trim_end_matches('/').to_string();
+        self
     }
 
     /// Allows an additional host (including `http://`) for `.mrpack` download URLs in integration tests.

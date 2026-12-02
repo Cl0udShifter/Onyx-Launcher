@@ -8,11 +8,15 @@ use onyx_core::auth::{
 };
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
-    ContentQueueUpdatedEvent, DataPackCopyResult, DataPackItem, DataPackScope, InstallModResult,
-    InstalledMod, InstalledModVersionsResponse, InstanceArchiveInspectResult,
-    InstanceDependencyReport, InstanceExportZipInput, InstanceExportZipResult,
-    InstanceImportArchiveInput, InstanceImportArchiveResult, LocalPackItem,
-    LocalPackVersionsResponse, ModCategory, ModDependentsImpact, ModImpactAction,
+    ContentQueueUpdatedEvent, CurseforgeApiKeyStatus, CurseforgeBlockedFile,
+    CurseforgeContentKind, CurseforgeExportModpackInput, CurseforgeExportModpackResult,
+    CurseforgeFileSummary, CurseforgeImportModpackInput, CurseforgeImportModpackResult,
+    CurseforgeInstallFileResult, CurseforgeProjectDetail, CurseforgeSearchQuery,
+    CurseforgeSearchResponse, CurseforgeWatchResult, DataPackCopyResult, DataPackItem,
+    DataPackScope, InstallModResult, InstalledMod, InstalledModVersionsResponse,
+    InstanceArchiveInspectResult, InstanceDependencyReport, InstanceExportZipInput,
+    InstanceExportZipResult, InstanceImportArchiveInput, InstanceImportArchiveResult,
+    LocalPackItem, LocalPackVersionsResponse, ModCategory, ModDependentsImpact, ModImpactAction,
     ModInstallAnalysis, ModProjectDetail, ModSearchQuery, ModSearchResponse, ModUpdateApplyInput,
     ModUpdateCheckResponse, ModVersionSummary, ModpackSearchQuery, MrpackExportInput,
     MrpackExportResult, MrpackImportInput, MrpackImportResult, MrpackInspectResult,
@@ -1292,6 +1296,162 @@ pub async fn instance_export_zip(
         .export_instance_zip(&instance_id, input, &task_id, &cancel, move |ev| {
             let _ = on_progress.send(ev);
         });
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn curseforge_set_api_key(
+    core: State<'_, OnyxCore>,
+    api_key: Option<String>,
+) -> CoreResult<CurseforgeApiKeyStatus> {
+    core.content.curseforge_set_api_key(api_key.as_deref())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn curseforge_get_api_key_status(
+    core: State<'_, OnyxCore>,
+) -> CoreResult<CurseforgeApiKeyStatus> {
+    core.content.curseforge_get_api_key_status()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn curseforge_search(
+    core: State<'_, OnyxCore>,
+    query: CurseforgeSearchQuery,
+) -> CoreResult<CurseforgeSearchResponse> {
+    core.content
+        .curseforge_search(&query, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn curseforge_get_project(
+    core: State<'_, OnyxCore>,
+    mod_id: u32,
+) -> CoreResult<CurseforgeProjectDetail> {
+    core.content
+        .curseforge_get_project(mod_id, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn curseforge_list_files(
+    core: State<'_, OnyxCore>,
+    mod_id: u32,
+    minecraft_version: Option<String>,
+    loader: Option<LoaderKind>,
+) -> CoreResult<Vec<CurseforgeFileSummary>> {
+    core.content
+        .curseforge_list_files(
+            mod_id,
+            minecraft_version.as_deref(),
+            loader,
+            &CancellationToken::new(),
+        )
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub async fn curseforge_install_file(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    mod_id: u32,
+    file_id: u32,
+    kind: CurseforgeContentKind,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<CurseforgeInstallFileResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .curseforge_install_file(
+            &instance_id,
+            mod_id,
+            file_id,
+            kind,
+            &task_id,
+            &cancel,
+            move |ev| {
+                let _ = on_progress.send(ev);
+            },
+        )
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn curseforge_import_modpack(
+    core: State<'_, OnyxCore>,
+    zip_path: String,
+    input: CurseforgeImportModpackInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<CurseforgeImportModpackResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .curseforge_import_modpack(&zip_path, input, &task_id, &cancel, move |ev| {
+            let _ = on_progress.send(ev);
+        })
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn curseforge_watch_manual_downloads(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    blocked_files: Vec<CurseforgeBlockedFile>,
+    downloads_dir: Option<String>,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<CurseforgeWatchResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .curseforge_watch_manual_downloads(
+            &instance_id,
+            blocked_files,
+            downloads_dir.as_deref().map(Path::new),
+            &task_id,
+            &cancel,
+            move |ev| {
+                let _ = on_progress.send(ev);
+            },
+        )
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn curseforge_export_modpack(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    input: CurseforgeExportModpackInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<CurseforgeExportModpackResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .curseforge_export_modpack(&instance_id, input, &task_id, &cancel, move |ev| {
+            let _ = on_progress.send(ev);
+        })
+        .await;
     core.tasks.finish(&task_id);
     res
 }

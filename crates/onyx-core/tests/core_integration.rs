@@ -6384,3 +6384,419 @@ JvmArgs=\"-Xms2G -Xmx6G -XX:+UseG1GC -Dcustom.prop=\\\"hello world\\\" -XX:+Unlo
     assert_eq!(mods[0].version_id.as_deref(), Some("ver_create_1"));
     assert_eq!(mods[0].version.as_deref(), Some("6.0.2"));
 }
+
+#[tokio::test]
+async fn curseforge_murmur2_api_search_modrinth_fallback_watch_import_and_export() {
+    use onyx_core::content::{
+        ContentService, CurseforgeApiKeySource, CurseforgeContentKind,
+        CurseforgeExportModpackInput, CurseforgeSearchQuery, CurseforgeSearchSort,
+        InstanceArchiveFormat, InstanceImportArchiveInput, compute_curseforge_murmur2,
+    };
+    use sha1::{Digest as _, Sha1};
+    use std::io::Read;
+
+    let sha1_hex = |bytes: &[u8]| hex::encode(Sha1::digest(bytes));
+
+    // 1. Murmur2 whitespace-skipping verification (0x09, 0x0A, 0x0D, 0x20)
+    let clean_bytes = b"CurseForgeMurmur2Payload1234567890!";
+    let dirty_bytes = b" \tCurseForge\r\nMurmur2 \tPayload\n1234567890! \r";
+    let h_clean = compute_curseforge_murmur2(clean_bytes);
+    let h_dirty = compute_curseforge_murmur2(dirty_bytes);
+    assert_eq!(h_clean, h_dirty);
+    assert_ne!(h_clean, 0);
+    assert_eq!(
+        compute_curseforge_murmur2(b""),
+        compute_curseforge_murmur2(b" \t\r\n ")
+    );
+
+    let (dir, core) = setup_test_core();
+    let cf_server = MockServer::start().await;
+    let mr_server = MockServer::start().await;
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        mr_server.uri(),
+    )
+    .with_curseforge_base_url(cf_server.uri());
+
+    // 2. DPAPI API key storage and status
+    let initial_status = content.curseforge_get_api_key_status().unwrap();
+    if initial_status.source == CurseforgeApiKeySource::None {
+        assert!(!initial_status.configured);
+    }
+    let set_status = content
+        .curseforge_set_api_key(Some("cf-test-key-123"))
+        .unwrap();
+    assert!(set_status.configured);
+    assert_eq!(set_status.source, CurseforgeApiKeySource::Dpapi);
+
+    // 3. Search, project detail, and file listing
+    Mock::given(method("GET"))
+        .and(path("/mods/search"))
+        .and(header("x-api-key", "cf-test-key-123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{
+                "id": 238222,
+                "slug": "jei",
+                "name": "Just Enough Items (JEI)",
+                "summary": "View Items and Recipes",
+                "downloadCount": 350000000,
+                "classId": 6,
+                "logo": { "url": "https://media.forgecdn.net/jei.png" },
+                "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/jei" },
+                "authors": [{ "name": "mezz" }],
+                "categories": [{ "name": "Map and Information" }]
+            }],
+            "pagination": { "index": 0, "pageSize": 20, "resultCount": 1, "totalCount": 1 }
+        })))
+        .mount(&cf_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/mods/238222"))
+        .and(header("x-api-key", "cf-test-key-123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {
+                "id": 238222,
+                "slug": "jei",
+                "name": "Just Enough Items (JEI)",
+                "summary": "View Items and Recipes",
+                "downloadCount": 350000000,
+                "classId": 6,
+                "authors": [{ "name": "mezz" }],
+                "categories": []
+            }
+        })))
+        .mount(&cf_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/mods/238222/description"))
+        .and(header("x-api-key", "cf-test-key-123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": "<p>JEI description HTML</p>"
+        })))
+        .mount(&cf_server)
+        .await;
+
+    let search = content
+        .curseforge_search(
+            &CurseforgeSearchQuery {
+                query: "jei".to_string(),
+                kind: CurseforgeContentKind::Mod,
+                minecraft_version: Some("1.20.1".to_string()),
+                loader: Some(LoaderKind::NeoForge),
+                offset: 0,
+                limit: 20,
+                sort: CurseforgeSearchSort::Popularity,
+                category_id: None,
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(search.hits.len(), 1);
+    assert_eq!(search.hits[0].mod_id, 238222);
+    assert_eq!(search.hits[0].author, "mezz");
+
+    let detail = content
+        .curseforge_get_project(238222, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(detail.description_html, "<p>JEI description HTML</p>");
+
+    // 4. Modpack import: 1 direct file, 1 blocked resolved via Modrinth SHA-1, 1 blocked manual
+    let direct_bytes = b"PK\x03\x04direct-cf-mod-jar-bytes".to_vec();
+    let direct_sha1 = sha1_hex(&direct_bytes);
+    let direct_fp = compute_curseforge_murmur2(&direct_bytes);
+
+    let fallback_bytes = b"PK\x03\x04modrinth-fallback-mod-bytes".to_vec();
+    let fallback_sha1 = sha1_hex(&fallback_bytes);
+
+    let manual_bytes = b"PK\x03\x04manual-blocked-mod-bytes".to_vec();
+    let manual_sha1 = sha1_hex(&manual_bytes);
+
+    Mock::given(method("POST"))
+        .and(path("/mods/files"))
+        .and(header("x-api-key", "cf-test-key-123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [
+                {
+                    "id": 1001,
+                    "modId": 101,
+                    "displayName": "DirectMod 1.0",
+                    "fileName": "direct-mod.jar",
+                    "releaseType": 1,
+                    "fileDate": "2026-01-01T00:00:00Z",
+                    "fileLength": direct_bytes.len(),
+                    "downloadUrl": format!("{}/cdn/direct-mod.jar", cf_server.uri()),
+                    "fileFingerprint": direct_fp,
+                    "hashes": [{ "value": direct_sha1, "algo": 1 }],
+                    "gameVersions": ["1.20.1", "NeoForge"],
+                    "dependencies": []
+                },
+                {
+                    "id": 1002,
+                    "modId": 102,
+                    "displayName": "FallbackMod 1.0",
+                    "fileName": "fallback-mod.jar",
+                    "releaseType": 1,
+                    "fileDate": "2026-01-01T00:00:00Z",
+                    "fileLength": fallback_bytes.len(),
+                    "downloadUrl": null,
+                    "fileFingerprint": compute_curseforge_murmur2(&fallback_bytes),
+                    "hashes": [{ "value": fallback_sha1, "algo": 1 }],
+                    "gameVersions": ["1.20.1", "NeoForge"],
+                    "dependencies": []
+                },
+                {
+                    "id": 1003,
+                    "modId": 103,
+                    "displayName": "ManualMod 1.0",
+                    "fileName": "manual-mod.jar",
+                    "releaseType": 1,
+                    "fileDate": "2026-01-01T00:00:00Z",
+                    "fileLength": manual_bytes.len(),
+                    "downloadUrl": null,
+                    "fileFingerprint": compute_curseforge_murmur2(&manual_bytes),
+                    "hashes": [{ "value": manual_sha1, "algo": 1 }],
+                    "gameVersions": ["1.20.1", "NeoForge"],
+                    "dependencies": []
+                }
+            ]
+        })))
+        .mount(&cf_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/direct-mod.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(direct_bytes.clone()))
+        .mount(&cf_server)
+        .await;
+
+    // Modrinth SHA-1 batch fallback returns only fallback_sha1, not manual_sha1
+    Mock::given(method("POST"))
+        .and(path("/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            fallback_sha1.clone(): {
+                "id": "mr-ver-fallback",
+                "project_id": "mr-proj-fallback",
+                "files": [{
+                    "url": format!("{}/cdn/fallback-mod.jar", mr_server.uri()),
+                    "filename": "fallback-mod.jar",
+                    "primary": true,
+                    "hashes": { "sha1": fallback_sha1.clone() }
+                }]
+            }
+        })))
+        .mount(&mr_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/fallback-mod.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(fallback_bytes.clone()))
+        .mount(&mr_server)
+        .await;
+
+    // Mock /mods for blocked file website URL lookup
+    Mock::given(method("POST"))
+        .and(path("/mods"))
+        .and(header("x-api-key", "cf-test-key-123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{
+                "id": 103,
+                "slug": "manual-mod",
+                "name": "Manual Mod",
+                "summary": "Restricted",
+                "downloadCount": 1000,
+                "classId": 6,
+                "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/manual-mod" },
+                "authors": [{ "name": "author" }],
+                "categories": []
+            }]
+        })))
+        .mount(&cf_server)
+        .await;
+
+    // Create a CurseForge modpack .zip with neoforge-1.20.1-47.1.106
+    let cf_zip_path = dir.path().join("cf-pack.zip");
+    {
+        let f = std::fs::File::create(&cf_zip_path).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        let manifest_json = serde_json::json!({
+            "minecraft": {
+                "version": "1.20.1",
+                "modLoaders": [{ "id": "neoforge-1.20.1-47.1.106", "primary": true }]
+            },
+            "manifestType": "minecraftModpack",
+            "manifestVersion": 1,
+            "name": "CF NeoPack",
+            "version": "1.2.0",
+            "author": "Daniel",
+            "files": [
+                { "projectID": 101, "fileID": 1001, "required": true },
+                { "projectID": 102, "fileID": 1002, "required": true },
+                { "projectID": 103, "fileID": 1003, "required": true }
+            ],
+            "overrides": "overrides"
+        });
+        z.start_file("manifest.json", opts).unwrap();
+        z.write_all(manifest_json.to_string().as_bytes()).unwrap();
+        z.start_file("overrides/config/cf-pack.toml", opts).unwrap();
+        z.write_all(b"enabled = true\n").unwrap();
+        z.finish().unwrap();
+    }
+
+    // Unified inspect_instance_archive must now report supported == true
+    let inspected = content
+        .inspect_instance_archive(&cf_zip_path.to_string_lossy())
+        .unwrap();
+    assert_eq!(inspected.format, InstanceArchiveFormat::Curseforge);
+    assert!(inspected.supported);
+    assert_eq!(inspected.loader, LoaderKind::NeoForge);
+    assert_eq!(inspected.loader_version.as_deref(), Some("47.1.106"));
+
+    // Unified import_instance_archive delegates to curseforge_import_modpack
+    let imported = content
+        .import_instance_archive(
+            &cf_zip_path.to_string_lossy(),
+            InstanceImportArchiveInput::default(),
+            "t-cf-import",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(imported.format, InstanceArchiveFormat::Curseforge);
+    assert_eq!(imported.manifest.name, "CF NeoPack");
+    assert_eq!(imported.manifest.loader, LoaderKind::NeoForge);
+    assert_eq!(imported.manifest.loader_version.as_deref(), Some("47.1.106"));
+    assert_eq!(imported.blocked_files.len(), 1);
+    assert_eq!(imported.blocked_files[0].mod_id, 103);
+    assert_eq!(imported.blocked_files[0].file_id, 1003);
+    assert_eq!(
+        imported.blocked_files[0].download_page_url,
+        "https://www.curseforge.com/minecraft/mc-mods/manual-mod/download/1003"
+    );
+
+    let game_root = core.paths.instance_game_root(&imported.manifest.id);
+    assert!(game_root.join("mods/direct-mod.jar").is_file());
+    assert!(game_root.join("mods/fallback-mod.jar").is_file());
+    assert!(!game_root.join("mods/manual-mod.jar").exists());
+    assert!(game_root.join("config/cf-pack.toml").is_file());
+
+    // 5. Watch manual Downloads folder for the blocked file
+    let downloads_dir = dir.path().join("fake-downloads");
+    std::fs::create_dir_all(&downloads_dir).unwrap();
+    // Place an ignored partial file and the real file
+    std::fs::write(downloads_dir.join("manual-mod.jar.crdownload"), b"partial").unwrap();
+    std::fs::write(downloads_dir.join("manual-mod.jar"), &manual_bytes).unwrap();
+
+    let watch_res = content
+        .curseforge_watch_manual_downloads(
+            &imported.manifest.id,
+            imported.blocked_files.clone(),
+            Some(downloads_dir.as_path()),
+            "t-cf-watch",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(watch_res.resolved_files, vec!["manual-mod.jar".to_string()]);
+    assert!(watch_res.remaining_blocked.is_empty());
+    assert!(game_root.join("mods/manual-mod.jar").is_file());
+
+    // 6. Export CurseForge modpack via /fingerprints/432
+    Mock::given(method("POST"))
+        .and(path("/fingerprints/432"))
+        .and(header("x-api-key", "cf-test-key-123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {
+                "exactMatches": [{
+                    "id": 101,
+                    "file": {
+                        "id": 1001,
+                        "modId": 101,
+                        "isAvailable": true,
+                        "fileName": "direct-mod.jar",
+                        "fileFingerprint": direct_fp
+                    }
+                }]
+            }
+        })))
+        .mount(&cf_server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/mods"))
+        .and(header("x-api-key", "cf-test-key-123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{
+                "id": 101,
+                "slug": "direct-mod",
+                "name": "Direct Mod",
+                "summary": "Direct",
+                "downloadCount": 500,
+                "classId": 6,
+                "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/direct-mod" },
+                "authors": [{ "name": "DirectAuthor" }],
+                "categories": []
+            }]
+        })))
+        .mount(&cf_server)
+        .await;
+
+    let exported_zip = dir.path().join("exported-cf-pack.zip");
+    let export_res = content
+        .curseforge_export_modpack(
+            &imported.manifest.id,
+            CurseforgeExportModpackInput {
+                output_path: exported_zip.to_string_lossy().to_string(),
+                name: Some("Exported CF Pack".to_string()),
+                version: "2.0.0".to_string(),
+                author: Some("Daniel".to_string()),
+                include_paths: None,
+                exclude_paths: None,
+            },
+            "t-cf-export",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(export_res.indexed_files_count, 1);
+    assert!(export_res.overrides_files_count >= 3); // fallback-mod.jar, manual-mod.jar, config/cf-pack.toml
+    assert!(export_res.total_size_bytes > 0);
+
+    let exported_file = std::fs::File::open(&exported_zip).unwrap();
+    let mut ez = zip::ZipArchive::new(exported_file).unwrap();
+    let mut exported_manifest_str = String::new();
+    ez.by_name("manifest.json")
+        .unwrap()
+        .read_to_string(&mut exported_manifest_str)
+        .unwrap();
+    let exported_manifest: serde_json::Value =
+        serde_json::from_str(&exported_manifest_str).unwrap();
+    assert_eq!(exported_manifest["name"], "Exported CF Pack");
+    assert_eq!(
+        exported_manifest["minecraft"]["modLoaders"][0]["id"],
+        "neoforge-1.20.1-47.1.106"
+    );
+    assert_eq!(exported_manifest["files"].as_array().unwrap().len(), 1);
+    assert_eq!(exported_manifest["files"][0]["projectID"], 101);
+    assert_eq!(exported_manifest["files"][0]["fileID"], 1001);
+    assert!(ez.by_name("modlist.html").is_ok());
+    assert!(ez.by_name("overrides/config/cf-pack.toml").is_ok());
+    assert!(ez.by_name("overrides/mods/fallback-mod.jar").is_ok());
+    assert!(ez.by_name("overrides/mods/manual-mod.jar").is_ok());
+    assert!(ez.by_name("overrides/mods/direct-mod.jar").is_err());
+
+    // Clean up DPAPI key
+    let cleared = content.curseforge_set_api_key(None).unwrap();
+    assert_ne!(cleared.source, CurseforgeApiKeySource::Dpapi);
+}

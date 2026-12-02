@@ -10,7 +10,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::content::{
-    ContentService, MrpackImportInput, MrpackOptionalPolicy, sanitize_mrpack_rel_path,
+    ContentService, CurseforgeBlockedFile, CurseforgeImportModpackInput, MrpackImportInput,
+    MrpackOptionalPolicy, sanitize_mrpack_rel_path,
 };
 use crate::error::{CoreError, CoreResult};
 use crate::instance::{
@@ -72,6 +73,8 @@ pub struct InstanceImportArchiveResult {
     pub format: InstanceArchiveFormat,
     pub manifest: InstanceManifest,
     pub files_extracted: u32,
+    #[serde(default)]
+    pub blocked_files: Vec<CurseforgeBlockedFile>,
 }
 
 fn default_true() -> bool {
@@ -538,10 +541,14 @@ fn parse_curseforge_manifest_summary(
             LoaderKind::Quilt,
             Some(l.id.trim_start_matches("quilt-").to_string()),
         ),
-        Some(l) if l.id.starts_with("neoforge-") => (
-            LoaderKind::NeoForge,
-            Some(l.id.trim_start_matches("neoforge-").to_string()),
-        ),
+        Some(l) if l.id.starts_with("neoforge-") => {
+            let raw_ver = l.id.trim_start_matches("neoforge-");
+            let clean_ver = raw_ver
+                .strip_prefix("1.20.1-")
+                .unwrap_or(raw_ver)
+                .to_string();
+            (LoaderKind::NeoForge, Some(clean_ver))
+        }
         Some(l) if l.id.starts_with("forge-") => (
             LoaderKind::Forge,
             Some(l.id.trim_start_matches("forge-").to_string()),
@@ -781,13 +788,18 @@ impl ContentService {
                     )
                 })?;
                 let cf = parse_curseforge_manifest_summary(&raw, &fallback_name)?;
+                let has_key = self.has_curseforge_api_key();
                 Ok(InstanceArchiveInspectResult {
                     format: InstanceArchiveFormat::Curseforge,
-                    supported: false,
-                    unsupported_reason: Some(
-                        "Importacao de modpacks CurseForge (.zip) requer integracao com a CurseForge API v1 (ainda nao habilitada)."
-                            .to_string(),
-                    ),
+                    supported: has_key,
+                    unsupported_reason: if has_key {
+                        None
+                    } else {
+                        Some(
+                            "Configure uma chave de API da CurseForge (curseforge_set_api_key ou ONYX_CURSEFORGE_API_KEY) para importar modpacks CurseForge (.zip)."
+                                .to_string(),
+                        )
+                    },
                     name: cf.name,
                     minecraft_version: cf.minecraft_version,
                     loader: cf.loader,
@@ -844,6 +856,29 @@ impl ContentService {
                 format: InstanceArchiveFormat::Modrinth,
                 manifest: mr.manifest,
                 files_extracted: mr.files_downloaded + mr.overrides_applied,
+                blocked_files: Vec::new(),
+            });
+        }
+
+        if inspected.format == InstanceArchiveFormat::Curseforge {
+            let cf = self
+                .curseforge_import_modpack(
+                    archive_path,
+                    CurseforgeImportModpackInput {
+                        name: input.name,
+                        group_id: input.group_id,
+                        icon_key: input.icon_key,
+                    },
+                    task_id,
+                    cancel,
+                    on_progress,
+                )
+                .await?;
+            return Ok(InstanceImportArchiveResult {
+                format: InstanceArchiveFormat::Curseforge,
+                manifest: cf.manifest,
+                files_extracted: cf.files_downloaded + cf.overrides_applied,
+                blocked_files: cf.blocked_files,
             });
         }
 
@@ -1020,6 +1055,7 @@ impl ContentService {
                     format: detected.format,
                     manifest,
                     files_extracted,
+                    blocked_files: Vec::new(),
                 })
             }
             Err(err) => {

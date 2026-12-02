@@ -121,6 +121,15 @@ export const commands = {
 	mrpackCheckUpdate: (instanceId: string, channel: ReleaseChannel | null, options?: InvokeOptions) => __TAURI_INVOKE<MrpackUpdateCheckResult_Serialize>("mrpack_check_update", { instanceId, channel }, options),
 	mrpackUpdateInstance: (instanceId: string, input: MrpackUpdateInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<MrpackUpdateResult_Serialize>("mrpack_update_instance", { instanceId, input, taskId, onProgress }, options),
 	mrpackExportInstance: (instanceId: string, input: MrpackExportInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<MrpackExportResult>("mrpack_export_instance", { instanceId, input, taskId, onProgress }, options),
+	curseforgeSetApiKey: (apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeApiKeyStatus>("curseforge_set_api_key", { apiKey }, options),
+	curseforgeGetApiKeyStatus: (options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeApiKeyStatus>("curseforge_get_api_key_status", undefined, options),
+	curseforgeSearch: (query: CurseforgeSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeSearchResponse_Serialize>("curseforge_search", { query }, options),
+	curseforgeGetProject: (modId: number, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeProjectDetail_Serialize>("curseforge_get_project", { modId }, options),
+	curseforgeListFiles: (modId: number, minecraftVersion: string | null, loader: LoaderKind | null, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeFileSummary_Serialize[]>("curseforge_list_files", { modId, minecraftVersion, loader }, options),
+	curseforgeInstallFile: (instanceId: string, modId: number, fileId: number, kind: CurseforgeContentKind, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeInstallFileResult_Serialize>("curseforge_install_file", { instanceId, modId, fileId, kind, taskId, onProgress }, options),
+	curseforgeImportModpack: (zipPath: string, input: CurseforgeImportModpackInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeImportModpackResult_Serialize>("curseforge_import_modpack", { zipPath, input, taskId, onProgress }, options),
+	curseforgeWatchManualDownloads: (instanceId: string, blockedFiles: CurseforgeBlockedFile_Deserialize[], downloadsDir: string | null, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeWatchResult_Serialize>("curseforge_watch_manual_downloads", { instanceId, blockedFiles, downloadsDir, taskId, onProgress }, options),
+	curseforgeExportModpack: (instanceId: string, input: CurseforgeExportModpackInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<CurseforgeExportModpackResult>("curseforge_export_modpack", { instanceId, input, taskId, onProgress }, options),
 	updaterCheck: (includePrerelease: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("updater_check", { includePrerelease }, options),
 	updaterDownload: (release: UpdateReleaseInfo_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DownloadedUpdate_Serialize>("updater_download", { release, taskId, onProgress }, options),
 	updaterInstall: (installerPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("updater_install", { installerPath }, options),
@@ -361,6 +370,243 @@ export type CreateInstanceInput_Serialize = {
 	iconKey: string | null,
 	groupId: string | null,
 	notes: string | null,
+};
+
+export type CurseforgeApiKeySource = "dpapi" | "env" | "bundled" | "none";
+
+export type CurseforgeApiKeyStatus = {
+	configured: boolean,
+	source: CurseforgeApiKeySource,
+};
+
+export type CurseforgeBlockedFile = CurseforgeBlockedFile_Serialize | CurseforgeBlockedFile_Deserialize;
+
+export type CurseforgeBlockedFile_Deserialize = {
+	modId: number,
+	fileId: number,
+	fileName: string,
+	downloadPageUrl: string,
+	expectedSha1?: string | null,
+	expectedMd5?: string | null,
+	targetSubdir: string,
+};
+
+export type CurseforgeBlockedFile_Serialize = {
+	modId: number,
+	fileId: number,
+	fileName: string,
+	downloadPageUrl: string,
+	expectedSha1: string | null,
+	expectedMd5: string | null,
+	targetSubdir: string,
+};
+
+export type CurseforgeContentKind = "mod" | "resourcepack" | "shader" | "modpack" | "datapack";
+
+export type CurseforgeExportModpackInput = CurseforgeExportModpackInput_Serialize | CurseforgeExportModpackInput_Deserialize;
+
+export type CurseforgeExportModpackInput_Deserialize = {
+	outputPath: string,
+	name?: string | null,
+	version: string,
+	author?: string | null,
+	includePaths?: string[] | null,
+	excludePaths?: string[] | null,
+};
+
+export type CurseforgeExportModpackInput_Serialize = {
+	outputPath: string,
+	name: string | null,
+	version: string,
+	author: string | null,
+	includePaths: string[] | null,
+	excludePaths: string[] | null,
+};
+
+export type CurseforgeExportModpackResult = {
+	outputPath: string,
+	indexedFilesCount: number,
+	overridesFilesCount: number,
+	totalSizeBytes: number | null,
+};
+
+export type CurseforgeFileDependency = {
+	modId: number,
+	relationType: number,
+};
+
+export type CurseforgeFileSummary = CurseforgeFileSummary_Serialize | CurseforgeFileSummary_Deserialize;
+
+export type CurseforgeFileSummary_Deserialize = {
+	fileId: number,
+	modId: number,
+	displayName: string,
+	fileName: string,
+	releaseType: string,
+	fileDateUtc: string,
+	fileLength: number | null,
+	downloadUrl?: string | null,
+	sha1?: string | null,
+	md5?: string | null,
+	fingerprint: number,
+	gameVersions: string[],
+	dependencies: CurseforgeFileDependency[],
+};
+
+export type CurseforgeFileSummary_Serialize = {
+	fileId: number,
+	modId: number,
+	displayName: string,
+	fileName: string,
+	releaseType: string,
+	fileDateUtc: string,
+	fileLength: number | null,
+	downloadUrl: string | null,
+	sha1: string | null,
+	md5: string | null,
+	fingerprint: number,
+	gameVersions: string[],
+	dependencies: CurseforgeFileDependency[],
+};
+
+export type CurseforgeImportModpackInput = CurseforgeImportModpackInput_Serialize | CurseforgeImportModpackInput_Deserialize;
+
+export type CurseforgeImportModpackInput_Deserialize = {
+	name?: string | null,
+	groupId?: string | null,
+	iconKey?: string | null,
+};
+
+export type CurseforgeImportModpackInput_Serialize = {
+	name: string | null,
+	groupId: string | null,
+	iconKey: string | null,
+};
+
+export type CurseforgeImportModpackResult = CurseforgeImportModpackResult_Serialize | CurseforgeImportModpackResult_Deserialize;
+
+export type CurseforgeImportModpackResult_Deserialize = {
+	manifest: InstanceManifest_Deserialize,
+	filesDownloaded: number,
+	modrinthFallbacksUsed: number,
+	overridesApplied: number,
+	blockedFiles: CurseforgeBlockedFile_Deserialize[],
+};
+
+export type CurseforgeImportModpackResult_Serialize = {
+	manifest: InstanceManifest_Serialize,
+	filesDownloaded: number,
+	modrinthFallbacksUsed: number,
+	overridesApplied: number,
+	blockedFiles: CurseforgeBlockedFile_Serialize[],
+};
+
+export type CurseforgeInstallFileResult = CurseforgeInstallFileResult_Serialize | CurseforgeInstallFileResult_Deserialize;
+
+export type CurseforgeInstallFileResult_Deserialize = {
+	installedFiles: string[],
+	modrinthFallbacksUsed: number,
+	blockedFiles: CurseforgeBlockedFile_Deserialize[],
+};
+
+export type CurseforgeInstallFileResult_Serialize = {
+	installedFiles: string[],
+	modrinthFallbacksUsed: number,
+	blockedFiles: CurseforgeBlockedFile_Serialize[],
+};
+
+export type CurseforgeProjectDetail = CurseforgeProjectDetail_Serialize | CurseforgeProjectDetail_Deserialize;
+
+export type CurseforgeProjectDetail_Deserialize = {
+	summary: CurseforgeProjectSummary_Deserialize,
+	descriptionHtml: string,
+};
+
+export type CurseforgeProjectDetail_Serialize = {
+	summary: CurseforgeProjectSummary_Serialize,
+	descriptionHtml: string,
+};
+
+export type CurseforgeProjectSummary = CurseforgeProjectSummary_Serialize | CurseforgeProjectSummary_Deserialize;
+
+export type CurseforgeProjectSummary_Deserialize = {
+	modId: number,
+	slug: string,
+	name: string,
+	summary: string,
+	iconUrl?: string | null,
+	websiteUrl?: string | null,
+	author: string,
+	downloadCount: number | null,
+	classId: number,
+	categories: string[],
+};
+
+export type CurseforgeProjectSummary_Serialize = {
+	modId: number,
+	slug: string,
+	name: string,
+	summary: string,
+	iconUrl: string | null,
+	websiteUrl: string | null,
+	author: string,
+	downloadCount: number | null,
+	classId: number,
+	categories: string[],
+};
+
+export type CurseforgeSearchQuery = CurseforgeSearchQuery_Serialize | CurseforgeSearchQuery_Deserialize;
+
+export type CurseforgeSearchQuery_Deserialize = {
+	query: string,
+	kind?: CurseforgeContentKind,
+	minecraftVersion?: string | null,
+	loader?: LoaderKind | null,
+	offset: number,
+	limit: number,
+	sort?: CurseforgeSearchSort,
+	categoryId?: number | null,
+};
+
+export type CurseforgeSearchQuery_Serialize = {
+	query: string,
+	kind: CurseforgeContentKind,
+	minecraftVersion: string | null,
+	loader: LoaderKind | null,
+	offset: number,
+	limit: number,
+	sort: CurseforgeSearchSort,
+	categoryId: number | null,
+};
+
+export type CurseforgeSearchResponse = CurseforgeSearchResponse_Serialize | CurseforgeSearchResponse_Deserialize;
+
+export type CurseforgeSearchResponse_Deserialize = {
+	hits: CurseforgeProjectSummary_Deserialize[],
+	totalCount: number | null,
+	offset: number,
+	limit: number,
+};
+
+export type CurseforgeSearchResponse_Serialize = {
+	hits: CurseforgeProjectSummary_Serialize[],
+	totalCount: number | null,
+	offset: number,
+	limit: number,
+};
+
+export type CurseforgeSearchSort = "featured" | "popularity" | "lastUpdated" | "name" | "author" | "totalDownloads" | "releasedDate";
+
+export type CurseforgeWatchResult = CurseforgeWatchResult_Serialize | CurseforgeWatchResult_Deserialize;
+
+export type CurseforgeWatchResult_Deserialize = {
+	resolvedFiles: string[],
+	remainingBlocked: CurseforgeBlockedFile_Deserialize[],
+};
+
+export type CurseforgeWatchResult_Serialize = {
+	resolvedFiles: string[],
+	remainingBlocked: CurseforgeBlockedFile_Serialize[],
 };
 
 export type DataPackCopyResult = {
@@ -667,12 +913,14 @@ export type InstanceImportArchiveResult_Deserialize = {
 	format: InstanceArchiveFormat,
 	manifest: InstanceManifest_Deserialize,
 	filesExtracted: number,
+	blockedFiles?: CurseforgeBlockedFile_Deserialize[],
 };
 
 export type InstanceImportArchiveResult_Serialize = {
 	format: InstanceArchiveFormat,
 	manifest: InstanceManifest_Serialize,
 	filesExtracted: number,
+	blockedFiles: CurseforgeBlockedFile_Serialize[],
 };
 
 export type InstanceLogFile = {

@@ -4012,6 +4012,7 @@ export const api = {
       format: inspected.format,
       manifest: structuredClone(manifest),
       filesExtracted: inspected.filesCount,
+      blockedFiles: [],
     };
   },
 
