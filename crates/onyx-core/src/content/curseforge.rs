@@ -1060,16 +1060,30 @@ impl ContentService {
                 }
                 installed_files.push(safe_name.clone());
 
-                if kind == CurseforgeContentKind::Mod {
+                let db_kind = match kind {
+                    CurseforgeContentKind::Mod => Some(ContentKind::Mod.as_db_str()),
+                    CurseforgeContentKind::Resourcepack => {
+                        Some(ContentKind::Resourcepack.as_db_str())
+                    }
+                    CurseforgeContentKind::Shader => Some(ContentKind::Shader.as_db_str()),
+                    CurseforgeContentKind::Datapack => Some("datapack:global"),
+                    CurseforgeContentKind::Modpack => None,
+                };
+                if let Some(db_kind) = db_kind {
                     let sha512 = compute_file_hash(&dest, HashAlgorithm::Sha512)?;
+                    let display_name = mods_meta
+                        .get(&f.mod_id)
+                        .map(|m| m.name.clone())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| f.display_name.clone());
                     let rec = ContentIndexRecord {
                         id: Ulid::new().to_string(),
                         instance_id: instance_id.to_string(),
-                        kind: ContentKind::Mod.as_db_str().to_string(),
+                        kind: db_kind.to_string(),
                         provider: "curseforge".to_string(),
                         project_id: Some(f.mod_id.to_string()),
                         version_id: Some(f.file_id.to_string()),
-                        name: f.display_name.clone(),
+                        name: display_name,
                         version: Some(f.file_id.to_string()),
                         filename: safe_name,
                         sha512,

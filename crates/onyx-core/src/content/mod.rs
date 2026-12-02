@@ -288,6 +288,8 @@ pub struct ModVersionSummary {
 pub struct InstalledMod {
     pub id: String,
     pub instance_id: String,
+    #[serde(default)]
+    pub provider: Option<String>,
     pub project_id: Option<String>,
     pub version_id: Option<String>,
     pub name: String,
@@ -2606,6 +2608,11 @@ fn record_to_installed_mod(r: ContentIndexRecord, icon_base64: Option<String>) -
     InstalledMod {
         id: r.id,
         instance_id: r.instance_id,
+        provider: if r.provider.is_empty() {
+            None
+        } else {
+            Some(r.provider)
+        },
         project_id: r.project_id,
         version_id: r.version_id,
         name: r.name,

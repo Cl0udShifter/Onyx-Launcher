@@ -39,6 +39,10 @@ import type {
   ResolvedDependencyItem_Serialize,
   ShaderLoaderFilter,
 } from "../lib/bindings";
+import {
+  buildInstalledMatcher,
+  type InstalledContentRef,
+} from "../lib/contentMatch";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { formatDownloads, formatRelativeUtc } from "../lib/format";
 import { CurseforgeContentPane } from "./CurseforgeContentPane";
@@ -52,6 +56,7 @@ interface ModrinthBrowserProps {
   kind: ContentKind;
   dataPackScope?: DataPackScope;
   installedVersionsByProject: Map<string, string | null>;
+  installedItems?: InstalledContentRef[];
   queueItems: ContentQueueItem_Serialize[];
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
@@ -92,6 +97,7 @@ export function ModrinthBrowser({
   kind,
   dataPackScope,
   installedVersionsByProject,
+  installedItems,
   queueItems,
   onCancelQueueItem,
   onClearFinishedQueue,
@@ -451,6 +457,11 @@ export function ModrinthBrowser({
   }
 
   // Keyboard navigation: ArrowUp / ArrowDown + Enter (non-blocking)
+  const installedMatcher = useMemo(
+    () => buildInstalledMatcher(installedItems ?? [], installedVersionsByProject),
+    [installedItems, installedVersionsByProject],
+  );
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -483,7 +494,7 @@ export function ModrinthBrowser({
         });
       } else if (e.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
         const mod = hits[selectedIndex];
-        if (mod && !installedVersionsByProject.has(mod.projectId)) {
+        if (mod && !installedMatcher.isModrinthInstalled(mod.projectId, mod.slug, mod.title)) {
           e.preventDefault();
           enqueueItem(mod.projectId, mod.title);
         }
@@ -491,7 +502,7 @@ export function ModrinthBrowser({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hits, selectedIndex, enqueueItem, lightboxUrl, installedVersionsByProject, loadMoreHits]);
+  }, [hits, selectedIndex, enqueueItem, lightboxUrl, installedMatcher, loadMoreHits]);
 
   const instanceQueue = useMemo(
     () => queueItems.filter((q) => q.instanceId === instance.id),
@@ -531,10 +542,14 @@ export function ModrinthBrowser({
 
   const kindInfo = KIND_LABELS[kind];
   const selectedInstalled = selectedItem
-    ? installedVersionsByProject.has(selectedItem.projectId)
+    ? installedMatcher.isModrinthInstalled(
+        selectedItem.projectId,
+        selectedItem.slug,
+        selectedItem.title,
+      )
     : false;
   const selectedInstalledVersionId = selectedItem
-    ? (installedVersionsByProject.get(selectedItem.projectId) ?? null)
+    ? installedMatcher.getModrinthVersionId(selectedItem.projectId)
     : null;
   const isDifferentVersionSelected =
     selectedInstalled &&
@@ -581,6 +596,7 @@ export function ModrinthBrowser({
         instance={instance}
         kind={kind}
         providerSwitcher={providerSwitcher}
+        installedMatcher={installedMatcher}
         onModsChanged={onModsChanged}
         onNotify={onNotify}
       />
@@ -802,7 +818,11 @@ export function ModrinthBrowser({
             ) : (
               hits.map((mod, idx) => {
                 const isSelected = idx === selectedIndex;
-                const isInstalled = installedVersionsByProject.has(mod.projectId);
+                const isInstalled = installedMatcher.isModrinthInstalled(
+                  mod.projectId,
+                  mod.slug,
+                  mod.title,
+                );
                 const qItem = queueByProjectId.get(mod.projectId);
                 const isQueued =
                   qItem &&

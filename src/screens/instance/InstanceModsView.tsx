@@ -36,6 +36,7 @@ import { ModDependentsModal } from "../../components/ModDependentsModal";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
 import { ModUpdatesModal } from "../../components/ModUpdatesModal";
 import { ModVersionSwitchModal } from "../../components/ModVersionSwitchModal";
+import { ProviderBadge } from "../../components/ProviderBadge";
 
 type ModSortKey = "name" | "installedAt" | "status";
 type SortDir = "asc" | "desc";
@@ -536,6 +537,13 @@ export function InstanceModsView({
         instance={instance}
         kind="mod"
         installedVersionsByProject={installedVersionsByProject}
+        installedItems={mods.map((m) => ({
+          provider: m.provider,
+          projectId: m.projectId,
+          versionId: m.versionId,
+          name: m.name,
+          fileName: m.fileName,
+        }))}
         queueItems={queueItems}
         onCancelQueueItem={onCancelQueueItem}
         onClearFinishedQueue={onClearFinishedQueue}
@@ -910,6 +918,7 @@ export function InstanceModsView({
                             {mod.version}
                           </span>
                         ) : null}
+                        <ProviderBadge provider={mod.provider} />
                         {!mod.projectId ? (
                           <span className="font-mono-tech rounded border border-onyx-border bg-onyx-canvas/70 px-1.5 py-0.5 text-[10px] text-onyx-muted">
                             local

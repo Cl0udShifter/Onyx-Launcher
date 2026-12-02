@@ -21,6 +21,7 @@ import type {
   InstanceSummary_Serialize,
   TaskProgressEvent_Serialize,
 } from "../lib/bindings";
+import type { InstalledContentMatcher } from "../lib/contentMatch";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import {
   createTaskId,
@@ -35,6 +36,7 @@ interface CurseforgeContentPaneProps {
   instance: InstanceSummary_Serialize;
   kind: ContentKind;
   providerSwitcher: React.ReactNode;
+  installedMatcher: InstalledContentMatcher;
   onModsChanged?: () => void;
   onNotify: (title: string, msg?: string) => void;
 }
@@ -63,6 +65,7 @@ export function CurseforgeContentPane({
   instance,
   kind,
   providerSwitcher,
+  installedMatcher,
   onModsChanged,
   onNotify,
 }: CurseforgeContentPaneProps) {
@@ -359,7 +362,11 @@ export function CurseforgeContentPane({
         });
       } else if (e.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
         const mod = hits[selectedIndex];
-        if (mod && !installedModIds.has(mod.modId)) {
+        if (
+          mod &&
+          !installedModIds.has(mod.modId) &&
+          !installedMatcher.isCurseforgeInstalled(mod.modId, mod.slug, mod.name)
+        ) {
           e.preventDefault();
           handleInstall(mod);
         }
@@ -367,7 +374,15 @@ export function CurseforgeContentPane({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hits, selectedIndex, installedModIds, blockedModalFiles.length, loadMore, handleInstall]);
+  }, [
+    hits,
+    selectedIndex,
+    installedModIds,
+    installedMatcher,
+    blockedModalFiles.length,
+    loadMore,
+    handleInstall,
+  ]);
 
   const activeFile = useMemo(() => {
     if (selectedFileId === "auto") return files[0] ?? null;
@@ -379,7 +394,14 @@ export function CurseforgeContentPane({
     [activeFile],
   );
 
-  const selectedInstalled = selectedHit ? installedModIds.has(selectedHit.modId) : false;
+  const selectedInstalled = selectedHit
+    ? installedModIds.has(selectedHit.modId) ||
+      installedMatcher.isCurseforgeInstalled(
+        selectedHit.modId,
+        selectedHit.slug,
+        selectedHit.name,
+      )
+    : false;
 
   function openLink(e: React.MouseEvent, url: string) {
     e.preventDefault();
@@ -477,7 +499,9 @@ export function CurseforgeContentPane({
               hits.map((mod, idx) => {
                 const isSelected = idx === selectedIndex;
                 const isInstalling = installingModId === mod.modId;
-                const isInstalled = installedModIds.has(mod.modId);
+                const isInstalled =
+                  installedModIds.has(mod.modId) ||
+                  installedMatcher.isCurseforgeInstalled(mod.modId, mod.slug, mod.name);
 
                 return (
                   <div

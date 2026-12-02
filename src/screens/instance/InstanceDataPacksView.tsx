@@ -27,6 +27,7 @@ import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format
 import { DownloadQueuePopover } from "../../components/DownloadQueuePopover";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
+import { ProviderBadge } from "../../components/ProviderBadge";
 
 interface InstanceDataPacksViewProps {
   instance: InstanceSummary_Serialize;
@@ -236,6 +237,13 @@ export function InstanceDataPacksView({
         kind="datapack"
         dataPackScope={scope}
         installedVersionsByProject={installedVersionsByProject}
+        installedItems={packs.map((p) => ({
+          provider: p.provider,
+          projectId: p.projectId,
+          versionId: p.versionId,
+          name: p.name,
+          fileName: p.fileName,
+        }))}
         queueItems={queueItems}
         onCancelQueueItem={onCancelQueueItem}
         onClearFinishedQueue={onClearFinishedQueue}
@@ -522,6 +530,7 @@ export function InstanceDataPacksView({
                           {pack.version}
                         </span>
                       ) : null}
+                      <ProviderBadge provider={pack.provider} />
                       {pack.packFormat !== null ? (
                         <span className="font-mono-tech rounded border border-onyx-border bg-onyx-canvas px-1.5 py-0.5 text-[10px] text-onyx-muted">
                           format {pack.packFormat}

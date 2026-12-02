@@ -54,6 +54,8 @@ pub struct DataPackItem {
     pub is_directory: bool,
     pub enabled: bool,
     pub has_data_dir: bool,
+    #[serde(default)]
+    pub provider: Option<String>,
     pub project_id: Option<String>,
     pub version_id: Option<String>,
     pub version: Option<String>,
@@ -192,6 +194,7 @@ impl ContentService {
                 is_directory: is_dir,
                 enabled,
                 has_data_dir,
+                provider: rec.map(|r| r.provider.clone()).filter(|p| !p.is_empty()),
                 project_id: rec.and_then(|r| r.project_id.clone()),
                 version_id: rec.and_then(|r| r.version_id.clone()),
                 version: rec.and_then(|r| r.version.clone()),

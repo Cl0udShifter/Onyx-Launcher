@@ -559,6 +559,11 @@ impl ContentService {
             .map(|r| InstalledMod {
                 id: r.id,
                 instance_id: r.instance_id,
+                provider: if r.provider.is_empty() {
+                    None
+                } else {
+                    Some(r.provider)
+                },
                 project_id: r.project_id,
                 version_id: r.version_id,
                 name: r.name,

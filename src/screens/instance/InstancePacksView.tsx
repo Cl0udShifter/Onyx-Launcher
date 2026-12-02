@@ -26,6 +26,7 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
 import { PackUpdatesModal } from "../../components/PackUpdatesModal";
 import { PackVersionSwitchModal } from "../../components/PackVersionSwitchModal";
+import { ProviderBadge } from "../../components/ProviderBadge";
 
 interface InstancePacksViewProps {
   instance: InstanceSummary_Serialize;
@@ -316,6 +317,13 @@ export function InstancePacksView({
         instance={instance}
         kind={kind}
         installedVersionsByProject={installedVersionsByProject}
+        installedItems={packs.map((p) => ({
+          provider: p.provider,
+          projectId: p.projectId,
+          versionId: p.versionId,
+          name: p.name,
+          fileName: p.fileName,
+        }))}
         queueItems={queueItems}
         onCancelQueueItem={onCancelQueueItem}
         onClearFinishedQueue={onClearFinishedQueue}
@@ -554,6 +562,7 @@ export function InstancePacksView({
                     <span className="truncate text-[13px] font-semibold text-onyx-ink">
                       {pack.name}
                     </span>
+                    <ProviderBadge provider={pack.provider} />
                     {pack.packFormat !== null ? (
                       <span className="font-mono-tech rounded border border-onyx-border bg-onyx-canvas px-1.5 py-0.5 text-[10px] text-onyx-secondary">
                         format {pack.packFormat}
