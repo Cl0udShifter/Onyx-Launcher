@@ -24,11 +24,53 @@ param(
     [string]$Notes,
     [switch]$Prerelease,
     [switch]$SkipChecks,
-    [switch]$SkipRelease
+    [switch]$SkipRelease,
+    [switch]$CleanAll,
+    [switch]$NoClean,
+    [Alias("h")]
+    [switch]$Help
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
+if ($Help) {
+    Write-Host @"
+Onyx Launcher - Release & Build Script (release.ps1)
+
+USO:
+  .\release.ps1 [opcoes]
+
+PARAMETROS:
+  -Version <semver>   Atualiza a versao em Cargo.toml, package.json e tauri.conf.json
+                      (ex: 0.6.1 ou 0.6.1-beta.1), faz commit/push e gera a release.
+                      Se omitido, usa a versao atual configurada no projeto.
+  -Notes <texto>      Texto customizado para as notas da GitHub Release.
+                      Se omitido, usa --generate-notes automaticamente.
+  -Prerelease         Marca a GitHub Release como pre-release.
+  -SkipChecks         Pula cargo clippy, cargo test e bun run typecheck.
+  -SkipRelease        Compila o executavel/instalador e atualiza Onyx-Launcher.exe
+                      localmente, sem publicar GitHub Release.
+  -CleanAll           Ao final, executa 'cargo clean' completo (apaga target/debug
+                      e target/release para liberar todo o espaco em disco).
+  -NoClean            Nao limpa target/debug automaticamente ao final do script.
+  -Help, -h           Exibe esta ajuda e sai.
+
+MANUTENCAO AUTOMATICA DE DISCO:
+  Por padrao, ao finalizar o script, 'cargo clean --profile dev' e executado para
+  limpar target/debug (evitando acumulo de dezenas de GB), mantendo target/release
+  em cache para proximas builds. Use -CleanAll para limpar target/ inteiro ou
+  -NoClean para manter tudo.
+
+EXEMPLOS:
+  .\release.ps1 -Help
+  .\release.ps1 -Version 0.6.1
+  .\release.ps1 -Version 0.6.1-beta.1 -Prerelease
+  .\release.ps1 -SkipRelease
+  .\release.ps1 -SkipRelease -CleanAll
+"@
+    exit 0
+}
 
 function Write-Utf8NoBom {
     param(
@@ -162,33 +204,46 @@ try {
         }
     }
 
+    if (-not $SkipRelease) {
+        $tag = "v$targetVersion"
+        $ghArgs = @(
+            "release", "create", $tag,
+            $standaloneAssetPath,
+            $installer.FullName,
+            $sumsPath,
+            "--title", "Onyx Launcher $tag"
+        )
+        if ($Prerelease) {
+            $ghArgs += "--prerelease"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Notes)) {
+            $ghArgs += @("--notes", $Notes)
+        } else {
+            $ghArgs += "--generate-notes"
+        }
+
+        Invoke-Step "Publish GitHub Release $tag" {
+            & gh @ghArgs
+        }
+    }
+
+    if (-not $NoClean) {
+        if ($CleanAll) {
+            Invoke-Step "Clean entire Cargo target directory (cargo clean)" {
+                cargo clean
+            }
+        } else {
+            Invoke-Step "Clean Cargo dev cache (cargo clean --profile dev)" {
+                cargo clean --profile dev
+            }
+        }
+    }
+
     if ($SkipRelease) {
         Write-Host "`nDone (SkipRelease enabled). Local executable and NSIS installer are ready." -ForegroundColor Green
-        return
-    }
-
-    $tag = "v$targetVersion"
-    $ghArgs = @(
-        "release", "create", $tag,
-        $standaloneAssetPath,
-        $installer.FullName,
-        $sumsPath,
-        "--title", "Onyx Launcher $tag"
-    )
-    if ($Prerelease) {
-        $ghArgs += "--prerelease"
-    }
-    if (-not [string]::IsNullOrWhiteSpace($Notes)) {
-        $ghArgs += @("--notes", $Notes)
     } else {
-        $ghArgs += "--generate-notes"
+        Write-Host "`nRelease v$targetVersion published and local Onyx-Launcher.exe updated." -ForegroundColor Green
     }
-
-    Invoke-Step "Publish GitHub Release $tag" {
-        & gh @ghArgs
-    }
-
-    Write-Host "`nRelease $tag published and local Onyx-Launcher.exe updated." -ForegroundColor Green
 }
 finally {
     Pop-Location
