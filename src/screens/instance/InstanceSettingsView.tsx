@@ -12,6 +12,7 @@ import {
 import { api } from "../../lib/api";
 import type {
   GlobalSettings_Serialize,
+  InstanceExportZipResult,
   InstanceManifest_Serialize,
   InstanceOverrides_Deserialize,
   InstanceSummary_Serialize,
@@ -93,7 +94,21 @@ export function InstanceSettingsView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  // Export .mrpack state
+  // Unified Export state (.zip Onyx | .mrpack Modrinth)
+  const [exportMode, setExportMode] = useState<"zip" | "mrpack">("zip");
+  const [zipIncludeMods, setZipIncludeMods] = useState(true);
+  const [zipIncludeConfig, setZipIncludeConfig] = useState(true);
+  const [zipIncludeResourcepacks, setZipIncludeResourcepacks] = useState(true);
+  const [zipIncludeShaderpacks, setZipIncludeShaderpacks] = useState(true);
+  const [zipIncludeDatapacks, setZipIncludeDatapacks] = useState(true);
+  const [zipIncludeOptionsTxt, setZipIncludeOptionsTxt] = useState(true);
+  const [zipIncludeServersDat, setZipIncludeServersDat] = useState(true);
+  const [zipIncludeSaves, setZipIncludeSaves] = useState(false);
+  const [zipIncludeScreenshots, setZipIncludeScreenshots] = useState(false);
+  const [zipIncludeLogs, setZipIncludeLogs] = useState(false);
+  const [zipExcludePaths, setZipExcludePaths] = useState("");
+  const [zipExportResult, setZipExportResult] = useState<InstanceExportZipResult | null>(null);
+
   const [exportVersion, setExportVersion] = useState("1.0.0");
   const [exportSummary, setExportSummary] = useState("");
   const [exportTaskId, setExportTaskId] = useState<string | null>(null);
@@ -247,6 +262,64 @@ export function InstanceSettingsView({
         Carregando configuracoes...
       </div>
     );
+  }
+
+  async function handleExportZip() {
+    if (exportTaskId || isRunning) return;
+    setError(null);
+    setZipExportResult(null);
+    const defaultName = `${name.trim() || instance.name}-onyx`;
+    const outputPath = await api.pickSaveZipPath(defaultName);
+    if (!outputPath) return;
+
+    const excludeList = zipExcludePaths
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const taskId = createTaskId("zip-export");
+    setExportTaskId(taskId);
+    setExportProgress({
+      taskId,
+      kind: "instance_export",
+      step: "scan",
+      state: "running",
+      current: 0,
+      total: 1,
+      bytesPerSec: null,
+      message: "Coletando arquivos selecionados...",
+    });
+    try {
+      const res = await api.instanceExportZip(
+        instance.id,
+        {
+          outputPath,
+          includeMods: zipIncludeMods,
+          includeConfig: zipIncludeConfig,
+          includeResourcepacks: zipIncludeResourcepacks,
+          includeShaderpacks: zipIncludeShaderpacks,
+          includeDatapacks: zipIncludeDatapacks,
+          includeSaves: zipIncludeSaves,
+          includeScreenshots: zipIncludeScreenshots,
+          includeOptionsTxt: zipIncludeOptionsTxt,
+          includeServersDat: zipIncludeServersDat,
+          includeLogs: zipIncludeLogs,
+          excludePaths: excludeList.length > 0 ? excludeList : null,
+        },
+        taskId,
+        (ev) => setExportProgress(ev),
+      );
+      setZipExportResult(res);
+      onNotify("Backup .zip exportado", `${res.filesPacked} arquivo(s) empacotado(s).`);
+    } catch (err) {
+      const parsed = normalizeCoreError(err);
+      if (parsed.code !== "CANCELLED") {
+        setError(parsed);
+      }
+    } finally {
+      setExportTaskId(null);
+      setExportProgress(null);
+    }
   }
 
   async function handleExportMrpack() {
@@ -633,55 +706,197 @@ export function InstanceSettingsView({
 
       {/* Export as .mrpack */}
       <section className="onyx-facet rounded-xl border border-onyx-border bg-onyx-surface p-5">
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <FileArchive size={15} className="text-onyx-accent" />
             <div>
-              <h3 className="text-xs font-semibold text-onyx-ink">
-                Exportar Modpack (.mrpack)
-              </h3>
+              <h3 className="text-xs font-semibold text-onyx-ink">Exportar Instancia</h3>
               <p className="text-[11px] text-onyx-muted">
-                Resolve mods/packs do Modrinth por SHA-512 e empacota configuracoes em overrides/ (ignora saves, logs e capturas).
+                {exportMode === "zip"
+                  ? "Gera um backup portavel Onyx (.zip) com filtros de pastas e arquivos, sanitizando Java, conta e tempo de jogo."
+                  : "Resolve mods/packs do Modrinth por SHA-512 e empacota configuracoes em overrides/ (ignora saves, logs e capturas)."}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={Boolean(exportTaskId)}
-            onClick={handleExportMrpack}
-            className="anim-btn inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent disabled:opacity-50"
-          >
-            {exportTaskId ? (
-              <Loader2 size={13} className="spin-fast text-onyx-accent" />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-onyx-border bg-onyx-canvas p-0.5">
+              <button
+                type="button"
+                disabled={Boolean(exportTaskId)}
+                onClick={() => setExportMode("zip")}
+                className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                  exportMode === "zip"
+                    ? "bg-onyx-accent/15 text-onyx-accent"
+                    : "text-onyx-secondary hover:text-onyx-ink"
+                }`}
+              >
+                Backup Onyx (.zip)
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(exportTaskId)}
+                onClick={() => setExportMode("mrpack")}
+                className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                  exportMode === "mrpack"
+                    ? "bg-onyx-accent/15 text-onyx-accent"
+                    : "text-onyx-secondary hover:text-onyx-ink"
+                }`}
+              >
+                Modpack Modrinth (.mrpack)
+              </button>
+            </div>
+
+            {exportMode === "zip" ? (
+              <button
+                type="button"
+                disabled={Boolean(exportTaskId) || isRunning}
+                onClick={handleExportZip}
+                className="anim-btn inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent disabled:opacity-50"
+              >
+                {exportTaskId ? (
+                  <Loader2 size={13} className="spin-fast text-onyx-accent" />
+                ) : (
+                  <FileArchive size={13} />
+                )}
+                <span>Exportar .zip</span>
+              </button>
             ) : (
-              <FileArchive size={13} />
+              <button
+                type="button"
+                disabled={Boolean(exportTaskId)}
+                onClick={handleExportMrpack}
+                className="anim-btn inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent disabled:opacity-50"
+              >
+                {exportTaskId ? (
+                  <Loader2 size={13} className="spin-fast text-onyx-accent" />
+                ) : (
+                  <FileArchive size={13} />
+                )}
+                <span>Exportar .mrpack</span>
+              </button>
             )}
-            <span>Exportar .mrpack</span>
-          </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div className="space-y-1">
-            <label className="text-[11px] text-onyx-secondary">Versao do pacote</label>
-            <input
-              type="text"
-              value={exportVersion}
-              onChange={(e) => setExportVersion(e.target.value)}
-              placeholder="1.0.0"
-              className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
-            />
+        {exportMode === "zip" ? (
+          <div className="space-y-3">
+            {isRunning ? (
+              <p className="text-[11px] text-status-warn">
+                Feche a instancia antes de exportar um backup .zip.
+              </p>
+            ) : null}
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+              {(
+                [
+                  { label: "Mods", checked: zipIncludeMods, set: setZipIncludeMods },
+                  { label: "Config (config/)", checked: zipIncludeConfig, set: setZipIncludeConfig },
+                  {
+                    label: "Resource Packs",
+                    checked: zipIncludeResourcepacks,
+                    set: setZipIncludeResourcepacks,
+                  },
+                  {
+                    label: "Shaders",
+                    checked: zipIncludeShaderpacks,
+                    set: setZipIncludeShaderpacks,
+                  },
+                  {
+                    label: "Data Packs",
+                    checked: zipIncludeDatapacks,
+                    set: setZipIncludeDatapacks,
+                  },
+                  {
+                    label: "options.txt",
+                    checked: zipIncludeOptionsTxt,
+                    set: setZipIncludeOptionsTxt,
+                  },
+                  {
+                    label: "servers.dat",
+                    checked: zipIncludeServersDat,
+                    set: setZipIncludeServersDat,
+                  },
+                  {
+                    label: "Mundos (saves/)",
+                    checked: zipIncludeSaves,
+                    set: setZipIncludeSaves,
+                  },
+                  {
+                    label: "Capturas",
+                    checked: zipIncludeScreenshots,
+                    set: setZipIncludeScreenshots,
+                  },
+                  { label: "Logs", checked: zipIncludeLogs, set: setZipIncludeLogs },
+                ] as const
+              ).map((item) => (
+                <label
+                  key={item.label}
+                  className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-[11px] transition-colors ${
+                    item.checked
+                      ? "border-onyx-accent/45 bg-onyx-accent/10 text-onyx-ink"
+                      : "border-onyx-border bg-onyx-canvas/60 text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
+                  }`}
+                >
+                  <span
+                    className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                      item.checked
+                        ? "border-onyx-accent bg-onyx-accent text-onyx-on-accent"
+                        : "border-onyx-border-strong bg-onyx-canvas"
+                    }`}
+                  >
+                    {item.checked ? <Check size={10} strokeWidth={2.8} /> : null}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    disabled={Boolean(exportTaskId)}
+                    onChange={(e) => item.set(e.target.checked)}
+                    className="sr-only"
+                  />
+                  <span className="truncate">{item.label}</span>
+                </label>
+              ))}
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] text-onyx-secondary">
+                Caminhos excluidos (opcional, separados por virgula)
+              </label>
+              <input
+                type="text"
+                value={zipExcludePaths}
+                disabled={Boolean(exportTaskId)}
+                onChange={(e) => setZipExcludePaths(e.target.value)}
+                placeholder="ex.: config/secrets.json, mods/debug-only.jar"
+                className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none disabled:opacity-50"
+              />
+            </div>
           </div>
-          <div className="space-y-1 md:col-span-2">
-            <label className="text-[11px] text-onyx-secondary">Resumo (opcional)</label>
-            <input
-              type="text"
-              value={exportSummary}
-              onChange={(e) => setExportSummary(e.target.value)}
-              placeholder="Descricao curta incluida no modrinth.index.json"
-              className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
-            />
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="space-y-1">
+              <label className="text-[11px] text-onyx-secondary">Versao do pacote</label>
+              <input
+                type="text"
+                value={exportVersion}
+                onChange={(e) => setExportVersion(e.target.value)}
+                placeholder="1.0.0"
+                className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1 md:col-span-2">
+              <label className="text-[11px] text-onyx-secondary">Resumo (opcional)</label>
+              <input
+                type="text"
+                value={exportSummary}
+                onChange={(e) => setExportSummary(e.target.value)}
+                placeholder="Descricao curta incluida no modrinth.index.json"
+                className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         {exportTaskId && exportProgress ? (
           <div className="mt-3 rounded-lg border border-onyx-border bg-onyx-canvas/70 p-3">
@@ -711,7 +926,18 @@ export function InstanceSettingsView({
           </div>
         ) : null}
 
-        {exportResult ? (
+        {exportMode === "zip" && zipExportResult ? (
+          <div className="font-mono-tech mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-onyx-border bg-onyx-canvas/70 px-3 py-2 text-[11px] text-onyx-secondary">
+            <Check size={13} className="text-onyx-accent" />
+            <span className="truncate text-onyx-ink">{zipExportResult.outputPath}</span>
+            <span>· {zipExportResult.filesPacked} arquivo(s)</span>
+            {zipExportResult.totalSizeBytes ? (
+              <span>· {formatBytes(zipExportResult.totalSizeBytes)}</span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {exportMode === "mrpack" && exportResult ? (
           <div className="font-mono-tech mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-onyx-border bg-onyx-canvas/70 px-3 py-2 text-[11px] text-onyx-secondary">
             <Check size={13} className="text-onyx-accent" />
             <span className="truncate text-onyx-ink">{exportResult.outputPath}</span>

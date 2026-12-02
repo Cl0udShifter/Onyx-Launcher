@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
+  AlertTriangle,
   BookOpen,
   Bug,
   Check,
@@ -25,6 +26,8 @@ import {
 } from "lucide-react";
 import { api, isTauriRuntime } from "../lib/api";
 import type {
+  InstanceArchiveFormat,
+  InstanceArchiveInspectResult_Serialize,
   InstanceManifest_Serialize,
   LoaderKind,
   LoaderVersionSummary,
@@ -86,6 +89,34 @@ const OPTIONAL_POLICY_OPTIONS: { id: MrpackOptionalPolicy; label: string }[] = [
   { id: "skip", label: "Ignorar opcionais" },
 ];
 
+function getArchiveFormatBadge(format: InstanceArchiveFormat): {
+  label: string;
+  className: string;
+} {
+  switch (format) {
+    case "onyx":
+      return {
+        label: "Onyx .zip",
+        className: "border-onyx-accent/45 bg-onyx-accent/14 text-onyx-accent",
+      };
+    case "prism":
+      return {
+        label: "Prism / MultiMC",
+        className: "border-onyx-border-strong bg-onyx-raised text-onyx-ink",
+      };
+    case "modrinth":
+      return {
+        label: "Modrinth .mrpack",
+        className: "border-onyx-border-strong bg-onyx-raised text-onyx-ink",
+      };
+    case "curseforge":
+      return {
+        label: "CurseForge",
+        className: "border-status-warn/40 bg-status-warn/10 text-status-warn",
+      };
+  }
+}
+
 export function CreateInstanceModal({
   open,
   onClose,
@@ -135,9 +166,12 @@ export function CreateInstanceModal({
   const mpListScrollRef = useRef<HTMLDivElement>(null);
   const mpLoadMoreSentinelRef = useRef<HTMLDivElement>(null);
 
-  // Tab 3: Local .mrpack import state
+  // Tab 3: Unified local archive import state (.zip Onyx/Prism & .mrpack)
   const [mrpackPath, setMrpackPath] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
+  const [archiveInfo, setArchiveInfo] = useState<InstanceArchiveInspectResult_Serialize | null>(
+    null,
+  );
   const [inspected, setInspected] = useState<MrpackInspectResult_Serialize | null>(null);
   const [importName, setImportName] = useState("");
   const [importIconKey, setImportIconKey] = useState<InstanceIconKey>("crystal");
@@ -352,19 +386,29 @@ export function CreateInstanceModal({
     };
   }, [open, tab, selectedHit?.projectId, mpMcFilter, mpLoaderFilter]);
 
-  // Inspect a local .mrpack path
+  // Inspect a local archive (.zip Onyx/Prism or .mrpack)
   const inspectLocalFile = useCallback(async (path: string) => {
     setError(null);
     setMrpackPath(path);
     setInspecting(true);
+    setArchiveInfo(null);
     setInspected(null);
+    setSelectedOptionals(new Set());
     try {
-      const info = await api.mrpackInspectFile(path);
-      setInspected(info);
+      const info = await api.instanceInspectArchive(path);
+      setArchiveInfo(info);
       setImportName(info.name);
-      setImportOptionalPolicy("enable");
-      setSelectedOptionals(new Set(info.optionalFiles.map((f) => f.path)));
-      setOptionalsExpanded(true);
+      if (info.format === "modrinth" && info.supported) {
+        try {
+          const mrpackDetails = await api.mrpackInspectFile(path);
+          setInspected(mrpackDetails);
+          setImportOptionalPolicy("enable");
+          setSelectedOptionals(new Set(mrpackDetails.optionalFiles.map((f) => f.path)));
+          setOptionalsExpanded(true);
+        } catch {
+          setInspected(null);
+        }
+      }
     } catch (err) {
       setError(normalizeCoreError(err));
       setMrpackPath(null);
@@ -388,16 +432,17 @@ export function CreateInstanceModal({
           setDragHover(false);
         } else if (event.payload.type === "drop") {
           setDragHover(false);
-          const mrpack = event.payload.paths.find((p) =>
-            p.toLowerCase().endsWith(".mrpack"),
-          );
-          if (mrpack) {
-            inspectLocalFile(mrpack);
+          const archive = event.payload.paths.find((p) => {
+            const lower = p.toLowerCase();
+            return lower.endsWith(".zip") || lower.endsWith(".mrpack");
+          });
+          if (archive) {
+            inspectLocalFile(archive);
           } else {
             setError({
               code: "VALIDATION",
               title: "Arquivo invalido",
-              message: "Selecione ou arraste um arquivo com extensao .mrpack.",
+              message: "Selecione ou arraste um arquivo com extensao .zip ou .mrpack.",
             });
           }
         }
@@ -422,7 +467,7 @@ export function CreateInstanceModal({
     if (isBusy || inspecting) return;
     setError(null);
     try {
-      const selected = await api.pickMrpackFile();
+      const selected = await api.pickInstanceArchiveFile();
       if (selected) {
         await inspectLocalFile(selected);
       }
@@ -506,38 +551,39 @@ export function CreateInstanceModal({
   }
 
   async function handleImportLocal() {
-    if (!mrpackPath || !inspected || isBusy) return;
-    const taskId = createTaskId("mrpack-import");
+    if (!mrpackPath || !archiveInfo || !archiveInfo.supported || isBusy) return;
+    const taskId = createTaskId("archive-import");
     setError(null);
     setActiveTaskId(taskId);
-    setActiveTaskTitle(importName.trim() || inspected.name);
+    setActiveTaskTitle(importName.trim() || archiveInfo.name);
     setTaskProgress({
       taskId,
-      kind: "mrpack_import",
+      kind: archiveInfo.format === "modrinth" ? "mrpack_import" : "instance_import",
       step: "validate",
       state: "running",
       current: 0,
       total: 1,
       bytesPerSec: null,
-      message: "Iniciando importacao do arquivo .mrpack...",
+      message: "Iniciando importacao do arquivo...",
     });
     setCancellingTask(false);
 
-    const hasOptionals = inspected.optionalFiles.length > 0;
+    const isModrinth = archiveInfo.format === "modrinth";
+    const hasOptionals = Boolean(inspected && inspected.optionalFiles.length > 0);
     const selectedList =
-      hasOptionals && importOptionalPolicy !== "skip"
+      isModrinth && hasOptionals && importOptionalPolicy !== "skip"
         ? Array.from(selectedOptionals)
         : null;
 
     try {
-      const res = await api.mrpackImportFile(
+      const res = await api.instanceImportArchive(
         mrpackPath,
         {
-          name: importName.trim() || inspected.name,
+          name: importName.trim() || archiveInfo.name,
           groupId: null,
           iconKey: importIconKey,
-          optionalPolicy: importOptionalPolicy,
-          selectedOptionalPaths: selectedList,
+          mrpackOptionalPolicy: isModrinth ? importOptionalPolicy : null,
+          mrpackSelectedOptionalPaths: selectedList,
         },
         taskId,
         (ev) => setTaskProgress(ev),
@@ -545,6 +591,7 @@ export function CreateInstanceModal({
       setActiveTaskId(null);
       setTaskProgress(null);
       setMrpackPath(null);
+      setArchiveInfo(null);
       setInspected(null);
       onCreated(res.manifest);
       onClose();
@@ -641,7 +688,7 @@ export function CreateInstanceModal({
                 Nova Instancia
               </h1>
               <p className="text-xs text-onyx-muted">
-                Crie do zero ou instale um modpack Modrinth (.mrpack)
+                Crie do zero, instale do Modrinth ou importe .zip (Onyx, Prism/MultiMC) e .mrpack
               </p>
             </div>
           </div>
@@ -662,7 +709,7 @@ export function CreateInstanceModal({
             [
               { id: "custom", label: "Personalizada", icon: SlidersHorizontal },
               { id: "modrinth", label: "Modrinth", icon: Package },
-              { id: "import", label: "Importar .mrpack", icon: FileArchive },
+              { id: "import", label: "Importar Arquivo", icon: FileArchive },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -1333,10 +1380,10 @@ export function CreateInstanceModal({
             </div>
           </div>
         ) : (
-          /* TAB 3: IMPORT LOCAL .MRPACK */
+          /* TAB 3: UNIFIED IMPORT (.ZIP ONYX / PRISM / MULTIMC & .MRPACK) */
           <div className="flex h-[min(520px,66vh)] flex-col">
             <div className="flex-1 overflow-y-auto p-5">
-              {!inspected ? (
+              {!archiveInfo ? (
                 <div className="grid h-full grid-cols-1 gap-5 md:grid-cols-12">
                   <div
                     onClick={handlePickFile}
@@ -1363,36 +1410,36 @@ export function CreateInstanceModal({
                     </span>
                     <p className="text-sm font-semibold text-onyx-ink">
                       {inspecting
-                        ? "Inspecionando arquivo .mrpack..."
+                        ? "Inspecionando arquivo..."
                         : dragHover
-                          ? "Solte o arquivo .mrpack aqui"
-                          : "Arraste um arquivo .mrpack ou clique para escolher"}
+                          ? "Solte o arquivo .zip ou .mrpack aqui"
+                          : "Arraste um arquivo .zip ou .mrpack ou clique para escolher"}
                     </p>
                     <p className="mt-1 max-w-sm text-xs text-onyx-muted">
-                      Selecione um pacote Modrinth local para inspecionar mods, overrides e arquivos opcionais.
+                      Detecta automaticamente instancias Onyx (.zip), Prism/MultiMC (.zip) e modpacks Modrinth (.mrpack).
                     </p>
                     <span className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-dock px-3 py-1.5 text-xs font-medium text-onyx-ink">
                       <FolderOpen size={13} />
-                      Selecionar .mrpack
+                      Selecionar .zip ou .mrpack
                     </span>
                   </div>
 
                   <div className="flex flex-col justify-center rounded-xl border border-onyx-border bg-onyx-surface/50 p-5 md:col-span-5">
                     <h2 className="text-xs font-semibold text-onyx-ink">
-                      Verificacoes na importacao
+                      Formatos suportados e seguranca
                     </h2>
                     <ul className="mt-3 space-y-2.5 text-xs text-onyx-secondary">
                       <li className="flex items-start gap-2">
                         <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                        <span>Protecao contra path traversal em files[] e overrides/.</span>
+                        <span>Onyx (.zip) e Prism/MultiMC (.zip) com normalizacao de .minecraft/ e overrides portaveis.</span>
                       </li>
                       <li className="flex items-start gap-2">
                         <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                        <span>Respeito a env.client (required, optional e unsupported).</span>
+                        <span>Modrinth (.mrpack) com selecao de arquivos opcionais e validacao SHA-512.</span>
                       </li>
                       <li className="flex items-start gap-2">
                         <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                        <span>Download paralelo com validacao SHA-512 e aplicacao de client-overrides/.</span>
+                        <span>Protecao contra path traversal, novo ID isolado e sanitizacao de caminhos locais.</span>
                       </li>
                       <li className="flex items-start gap-2">
                         <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
@@ -1408,16 +1455,23 @@ export function CreateInstanceModal({
                     <div className="rounded-xl border border-onyx-border-strong bg-onyx-surface p-4">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="truncate text-sm font-semibold text-onyx-ink">
-                              {inspected.name}
+                              {archiveInfo.name}
                             </span>
-                            <span className="font-mono-tech rounded border border-onyx-border bg-onyx-raised px-1.5 py-0.5 text-[11px] text-onyx-secondary">
-                              v{inspected.versionId}
+                            <span
+                              className={`font-mono-tech rounded border px-1.5 py-0.5 text-[11px] font-medium ${getArchiveFormatBadge(archiveInfo.format).className}`}
+                            >
+                              {getArchiveFormatBadge(archiveInfo.format).label}
                             </span>
+                            {inspected?.versionId ? (
+                              <span className="font-mono-tech rounded border border-onyx-border bg-onyx-raised px-1.5 py-0.5 text-[11px] text-onyx-secondary">
+                                v{inspected.versionId}
+                              </span>
+                            ) : null}
                           </div>
-                          {inspected.summary ? (
-                            <p className="mt-1 text-xs text-onyx-secondary">{inspected.summary}</p>
+                          {archiveInfo.summary ? (
+                            <p className="mt-1 text-xs text-onyx-secondary">{archiveInfo.summary}</p>
                           ) : null}
                         </div>
                         <button
@@ -1431,186 +1485,268 @@ export function CreateInstanceModal({
 
                       <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
                         <span className="font-mono-tech rounded-md border border-onyx-border bg-onyx-canvas px-2 py-0.5 text-onyx-ink">
-                          MC {inspected.minecraftVersion}
+                          MC {archiveInfo.minecraftVersion}
                         </span>
-                        <LoaderBadge loader={inspected.loader} />
-                        {inspected.loaderVersion ? (
+                        <LoaderBadge loader={archiveInfo.loader} />
+                        {archiveInfo.loaderVersion ? (
                           <span className="font-mono-tech text-onyx-muted">
-                            {inspected.loaderVersion}
+                            {archiveInfo.loaderVersion}
                           </span>
                         ) : null}
                       </div>
 
                       <div className="font-mono-tech mt-2.5 flex flex-wrap items-center gap-2 text-[11px] text-onyx-secondary">
-                        <span>{inspected.requiredFilesCount} obrigatorios</span>
-                        {inspected.overridesCount > 0 ? (
-                          <span>· {inspected.overridesCount} overrides</span>
-                        ) : null}
-                        {inspected.totalDownloadBytes ? (
-                          <span>· {formatBytes(inspected.totalDownloadBytes)}</span>
-                        ) : null}
+                        {inspected ? (
+                          <>
+                            <span>{inspected.requiredFilesCount} obrigatorios</span>
+                            {inspected.overridesCount > 0 ? (
+                              <span>· {inspected.overridesCount} overrides</span>
+                            ) : null}
+                            {inspected.totalDownloadBytes ? (
+                              <span>· {formatBytes(inspected.totalDownloadBytes)}</span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <>
+                            <span>{archiveInfo.filesCount} arquivo(s)</span>
+                            {archiveInfo.totalUncompressedBytes ? (
+                              <span>· {formatBytes(archiveInfo.totalUncompressedBytes)}</span>
+                            ) : null}
+                          </>
+                        )}
                       </div>
 
-                      {inspected.unsupportedFilesCount > 0 ? (
+                      {inspected && inspected.unsupportedFilesCount > 0 ? (
                         <p className="mt-2 text-[11px] text-onyx-muted">
                           {inspected.unsupportedFilesCount} arquivo(s) apenas servidor serao ignorados.
                         </p>
                       ) : null}
                     </div>
 
-                    <label className="block space-y-1.5">
-                      <span className="text-xs font-medium text-onyx-secondary">
-                        Nome da instancia
-                      </span>
-                      <input
-                        type="text"
-                        required
-                        value={importName}
-                        onChange={(e) => setImportName(e.target.value)}
-                        placeholder="Nome da instancia"
-                        className="w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-[13px] text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
-                      />
-                    </label>
-
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-medium text-onyx-secondary">Emblema</span>
-                      <div className="flex flex-wrap gap-2">
-                        {INSTANCE_ICON_KEYS.map((key) => {
-                          const selected = importIconKey === key;
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              onClick={() => setImportIconKey(key)}
-                              aria-label={`Emblema ${key}`}
-                              className={`anim-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border ${
-                                selected
-                                  ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"
-                                  : "border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
-                              }`}
-                            >
-                              <InstanceCrestIcon iconKey={key} size={17} />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right: Optional Files Panel */}
-                  <div className="flex flex-col md:col-span-6">
-                    {inspected.optionalFiles.length > 0 ? (
-                      <div className="flex flex-1 flex-col rounded-xl border border-onyx-border bg-onyx-surface/70">
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-                          <button
-                            type="button"
-                            onClick={() => setOptionalsExpanded((v) => !v)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-onyx-ink"
-                          >
-                            {optionalsExpanded ? (
-                              <ChevronDown size={14} className="text-onyx-muted" />
-                            ) : (
-                              <ChevronRight size={14} className="text-onyx-muted" />
-                            )}
-                            <Layers size={13} className="text-onyx-accent" />
-                            Arquivos opcionais
-                            <span className="font-mono-tech text-[11px] text-onyx-muted">
-                              ({importOptionalPolicy === "skip"
-                                ? `0/${inspected.optionalFiles.length}`
-                                : `${selectedOptionals.size}/${inspected.optionalFiles.length}`})
-                            </span>
-                          </button>
-
-                          <div className="flex items-center gap-1">
-                            {(
-                              [
-                                { id: "enable", label: "Ativar" },
-                                { id: "disable", label: "Desativar" },
-                                { id: "skip", label: "Ignorar" },
-                              ] as const
-                            ).map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => setImportOptionalPolicy(opt.id)}
-                                className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                                  importOptionalPolicy === opt.id
-                                    ? "border-onyx-accent/50 bg-onyx-accent/14 text-onyx-accent"
-                                    : "border-onyx-border bg-onyx-dock text-onyx-muted hover:text-onyx-ink"
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
+                    {!archiveInfo.supported ? (
+                      <div className="rounded-xl border border-status-warn/40 bg-status-warn/10 p-4">
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle
+                            size={16}
+                            className="mt-0.5 shrink-0 text-status-warn"
+                          />
+                          <div className="space-y-1">
+                            <h3 className="text-xs font-semibold text-onyx-ink">
+                              Formato nao suportado para importacao automatica
+                            </h3>
+                            <p className="text-xs text-onyx-secondary">
+                              {archiveInfo.unsupportedReason ??
+                                "Este formato de arquivo nao pode ser importado diretamente."}
+                            </p>
                           </div>
                         </div>
-
-                        {optionalsExpanded && importOptionalPolicy !== "skip" ? (
-                          <div className="flex-1 border-t border-onyx-border/70 px-3.5 py-2.5">
-                            <div className="mb-2 flex items-center justify-end gap-3 text-[11px]">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setSelectedOptionals(
-                                    new Set(inspected.optionalFiles.map((f) => f.path)),
-                                  )
-                                }
-                                className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
-                              >
-                                Marcar todos
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedOptionals(new Set())}
-                                className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
-                              >
-                                Desmarcar todos
-                              </button>
-                            </div>
-                            <div className="max-h-60 space-y-1 overflow-y-auto pr-1">
-                              {inspected.optionalFiles.map((file) => {
-                                const checked = selectedOptionals.has(file.path);
-                                return (
-                                  <label
-                                    key={file.path}
-                                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-onyx-hover"
-                                  >
-                                    <span className="flex min-w-0 items-center gap-2">
-                                      <span
-                                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                          checked
-                                            ? "border-onyx-accent bg-onyx-accent text-onyx-on-accent"
-                                            : "border-onyx-border-strong bg-onyx-canvas"
-                                        }`}
-                                      >
-                                        {checked ? <Check size={11} strokeWidth={2.5} /> : null}
-                                      </span>
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() => toggleOptionalFile(file.path)}
-                                        className="sr-only"
-                                      />
-                                      <span className="font-mono-tech truncate text-[11px] text-onyx-ink">
-                                        {file.path}
-                                      </span>
-                                    </span>
-                                    {file.fileSize ? (
-                                      <span className="font-mono-tech shrink-0 text-[10px] text-onyx-muted">
-                                        {formatBytes(file.fileSize)}
-                                      </span>
-                                    ) : null}
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ) : null}
                       </div>
                     ) : (
-                      <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-onyx-border bg-onyx-surface/40 p-6 text-center text-xs text-onyx-muted">
-                        <Layers size={20} className="mb-2 text-onyx-muted/60" />
-                        Este modpack nao possui arquivos opcionais.
+                      <>
+                        <label className="block space-y-1.5">
+                          <span className="text-xs font-medium text-onyx-secondary">
+                            Nome da instancia
+                          </span>
+                          <input
+                            type="text"
+                            required
+                            value={importName}
+                            onChange={(e) => setImportName(e.target.value)}
+                            placeholder="Nome da instancia"
+                            className="w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-[13px] text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
+                          />
+                        </label>
+
+                        <div className="space-y-1.5">
+                          <span className="text-xs font-medium text-onyx-secondary">Emblema</span>
+                          <div className="flex flex-wrap gap-2">
+                            {INSTANCE_ICON_KEYS.map((key) => {
+                              const selected = importIconKey === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => setImportIconKey(key)}
+                                  aria-label={`Emblema ${key}`}
+                                  className={`anim-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border ${
+                                    selected
+                                      ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"
+                                      : "border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
+                                  }`}
+                                >
+                                  <InstanceCrestIcon iconKey={key} size={17} />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Right: Optional Files Panel (Modrinth) or Archive Details (Onyx / Prism / Unsupported) */}
+                  <div className="flex flex-col md:col-span-6">
+                    {!archiveInfo.supported ? (
+                      <div className="flex flex-1 flex-col justify-center rounded-xl border border-onyx-border bg-onyx-surface/40 p-5 text-xs text-onyx-secondary">
+                        <h3 className="font-semibold text-onyx-ink">Como importar este modpack</h3>
+                        <ul className="mt-2.5 space-y-2">
+                          <li className="flex items-start gap-2">
+                            <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                            <span>Busque a versao do projeto na aba Modrinth deste modal.</span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                            <span>Ou exporte a instancia como .zip no Prism Launcher ou Onyx Launcher.</span>
+                          </li>
+                        </ul>
+                      </div>
+                    ) : archiveInfo.format === "modrinth" && inspected ? (
+                      inspected.optionalFiles.length > 0 ? (
+                        <div className="flex flex-1 flex-col rounded-xl border border-onyx-border bg-onyx-surface/70">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setOptionalsExpanded((v) => !v)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-onyx-ink"
+                            >
+                              {optionalsExpanded ? (
+                                <ChevronDown size={14} className="text-onyx-muted" />
+                              ) : (
+                                <ChevronRight size={14} className="text-onyx-muted" />
+                              )}
+                              <Layers size={13} className="text-onyx-accent" />
+                              Arquivos opcionais
+                              <span className="font-mono-tech text-[11px] text-onyx-muted">
+                                ({importOptionalPolicy === "skip"
+                                  ? `0/${inspected.optionalFiles.length}`
+                                  : `${selectedOptionals.size}/${inspected.optionalFiles.length}`})
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-1">
+                              {(
+                                [
+                                  { id: "enable", label: "Ativar" },
+                                  { id: "disable", label: "Desativar" },
+                                  { id: "skip", label: "Ignorar" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setImportOptionalPolicy(opt.id)}
+                                  className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                    importOptionalPolicy === opt.id
+                                      ? "border-onyx-accent/50 bg-onyx-accent/14 text-onyx-accent"
+                                      : "border-onyx-border bg-onyx-dock text-onyx-muted hover:text-onyx-ink"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {optionalsExpanded && importOptionalPolicy !== "skip" ? (
+                            <div className="flex-1 border-t border-onyx-border/70 px-3.5 py-2.5">
+                              <div className="mb-2 flex items-center justify-end gap-3 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedOptionals(
+                                      new Set(inspected.optionalFiles.map((f) => f.path)),
+                                    )
+                                  }
+                                  className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
+                                >
+                                  Marcar todos
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOptionals(new Set())}
+                                  className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
+                                >
+                                  Desmarcar todos
+                                </button>
+                              </div>
+                              <div className="max-h-60 space-y-1 overflow-y-auto pr-1">
+                                {inspected.optionalFiles.map((file) => {
+                                  const checked = selectedOptionals.has(file.path);
+                                  return (
+                                    <label
+                                      key={file.path}
+                                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-onyx-hover"
+                                    >
+                                      <span className="flex min-w-0 items-center gap-2">
+                                        <span
+                                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                            checked
+                                              ? "border-onyx-accent bg-onyx-accent text-onyx-on-accent"
+                                              : "border-onyx-border-strong bg-onyx-canvas"
+                                          }`}
+                                        >
+                                          {checked ? <Check size={11} strokeWidth={2.5} /> : null}
+                                        </span>
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={() => toggleOptionalFile(file.path)}
+                                          className="sr-only"
+                                        />
+                                        <span className="font-mono-tech truncate text-[11px] text-onyx-ink">
+                                          {file.path}
+                                        </span>
+                                      </span>
+                                      {file.fileSize ? (
+                                        <span className="font-mono-tech shrink-0 text-[10px] text-onyx-muted">
+                                          {formatBytes(file.fileSize)}
+                                        </span>
+                                      ) : null}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-onyx-border bg-onyx-surface/40 p-6 text-center text-xs text-onyx-muted">
+                          <Layers size={20} className="mb-2 text-onyx-muted/60" />
+                          Este modpack nao possui arquivos opcionais.
+                        </div>
+                      )
+                    ) : (
+                      <div className="flex flex-1 flex-col justify-center rounded-xl border border-onyx-border bg-onyx-surface/50 p-5">
+                        <h3 className="text-xs font-semibold text-onyx-ink">
+                          Detalhes da importacao ({getArchiveFormatBadge(archiveInfo.format).label})
+                        </h3>
+                        <ul className="mt-3 space-y-2.5 text-xs text-onyx-secondary">
+                          <li className="flex items-start gap-2">
+                            <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                            <span>Novo ID unico gerado e tempo de jogo zerado automaticamente.</span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                            <span>Caminhos locais de Java e conta sao removidos para portabilidade.</span>
+                          </li>
+                          {archiveInfo.format === "prism" ? (
+                            <li className="flex items-start gap-2">
+                              <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                              <span>Pasta .minecraft/ legada e overrides de memoria/janela serao convertidos para o padrao Onyx.</span>
+                            </li>
+                          ) : null}
+                          {archiveInfo.rootPrefix ? (
+                            <li className="flex items-start gap-2">
+                              <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
+                              <span>
+                                Subpasta raiz detectada:{" "}
+                                <span className="font-mono-tech text-onyx-ink">
+                                  {archiveInfo.rootPrefix}
+                                </span>
+                              </span>
+                            </li>
+                          ) : null}
+                        </ul>
                       </div>
                     )}
                   </div>
@@ -1629,11 +1765,11 @@ export function CreateInstanceModal({
               <button
                 type="button"
                 onClick={handleImportLocal}
-                disabled={!inspected || !importName.trim() || isBusy}
+                disabled={!archiveInfo || !archiveInfo.supported || !importName.trim() || isBusy}
                 className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
               >
                 <Download size={14} />
-                Importar Modpack
+                Importar Instancia
               </button>
             </div>
           </div>

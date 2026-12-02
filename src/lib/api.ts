@@ -20,8 +20,13 @@ import {
   type InstallModResult_Serialize,
   type InstalledMod_Serialize,
   type InstalledModVersionsResponse_Serialize,
+  type InstanceArchiveInspectResult_Serialize,
   type InstanceDependencyReport_Serialize,
+  type InstanceExportZipInput_Deserialize,
+  type InstanceExportZipResult,
   type InstanceGroup,
+  type InstanceImportArchiveInput_Deserialize,
+  type InstanceImportArchiveResult_Serialize,
   type InstanceLogFile,
   type InstanceManifest_Serialize,
   type InstanceOverview_Serialize,
@@ -101,6 +106,7 @@ type StateListener = (payload: InstanceStateChangedEvent) => void;
 type QueueListener = (payload: ContentQueueUpdatedEvent) => void;
 const mockListeners = new Set<StateListener>();
 const mockQueueListeners = new Set<QueueListener>();
+let mockArchivePickCounter = 0;
 const cancelledTasks = new Set<string>();
 const runningTimers = new Map<string, number>();
 let mockQueue: ContentQueueItem_Serialize[] = [];
@@ -2863,6 +2869,31 @@ export const api = {
     return "C:\\Downloads\\Fabulously-Optimized-6.2.1.mrpack";
   },
 
+  async pickInstanceArchiveFile(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Selecionar Instancia ou Modpack (.zip / .mrpack)",
+        filters: [
+          { name: "Instancia / Modpack", extensions: ["zip", "mrpack"] },
+          { name: "Onyx / Prism (.zip)", extensions: ["zip"] },
+          { name: "Modrinth Modpack (.mrpack)", extensions: ["mrpack"] },
+        ],
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    const mockPaths = [
+      "C:\\Downloads\\Prism-Cobblemon-1.21.1.zip",
+      "C:\\Downloads\\Fabulously-Optimized-6.2.1.mrpack",
+      "C:\\Downloads\\Onyx-Survival-Backup.zip",
+      "C:\\Downloads\\CurseForge-RLCraft.zip",
+    ];
+    const idx = mockArchivePickCounter % mockPaths.length;
+    mockArchivePickCounter += 1;
+    return mockPaths[idx];
+  },
+
   async pickSaveMrpackPath(defaultName: string): Promise<string | null> {
     const safeName = defaultName.replace(/[<>:"/\\|?*]+/g, "-").trim() || "modpack";
     const suggested = safeName.endsWith(".mrpack") ? safeName : `${safeName}.mrpack`;
@@ -2871,6 +2902,20 @@ export const api = {
         title: "Exportar Modpack (.mrpack)",
         defaultPath: suggested,
         filters: [{ name: "Modrinth Modpack", extensions: ["mrpack"] }],
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    return `C:\\Exports\\${suggested}`;
+  },
+
+  async pickSaveZipPath(defaultName: string): Promise<string | null> {
+    const safeName = defaultName.replace(/[<>:"/\\|?*]+/g, "-").trim() || "instance";
+    const suggested = safeName.endsWith(".zip") ? safeName : `${safeName}.zip`;
+    if (isTauriRuntime()) {
+      const selected = await saveDialog({
+        title: "Exportar Instancia Onyx (.zip)",
+        defaultPath: suggested,
+        filters: [{ name: "Arquivo ZIP Onyx", extensions: ["zip"] }],
       });
       return typeof selected === "string" ? selected : null;
     }
@@ -3582,6 +3627,240 @@ export const api = {
       indexedFilesCount: 28,
       overridesFilesCount: 14,
       totalSizeBytes: 12_480_000,
+    };
+  },
+
+  async instanceInspectArchive(archivePath: string): Promise<InstanceArchiveInspectResult_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.instanceInspectArchive(archivePath);
+    }
+    await delay(140);
+    const lower = archivePath.toLowerCase();
+    if (lower.endsWith(".mrpack")) {
+      return {
+        format: "modrinth",
+        supported: true,
+        unsupportedReason: null,
+        name: "Fabulously Optimized",
+        minecraftVersion: "1.21.4",
+        loader: "fabric",
+        loaderVersion: "0.16.10",
+        summary: "Melhore seus graficos e FPS com mods modernos do Modrinth.",
+        filesCount: 54,
+        totalUncompressedBytes: 62_400_000,
+        rootPrefix: null,
+      };
+    }
+    if (lower.includes("curseforge")) {
+      return {
+        format: "curseforge",
+        supported: false,
+        unsupportedReason:
+          "Modpacks CurseForge (.zip com manifest.json) exigem API comercial da CurseForge e nao sao suportados nesta versao. Exporte como .mrpack (Modrinth) ou .zip Prism/Onyx.",
+        name: "RLCraft (CurseForge)",
+        minecraftVersion: "1.12.2",
+        loader: "forge",
+        loaderVersion: "14.23.5.2860",
+        summary: null,
+        filesCount: 182,
+        totalUncompressedBytes: 48_900_000,
+        rootPrefix: null,
+      };
+    }
+    if (lower.includes("onyx")) {
+      return {
+        format: "onyx",
+        supported: true,
+        unsupportedReason: null,
+        name: "Onyx Survival Backup",
+        minecraftVersion: "1.21.4",
+        loader: "fabric",
+        loaderVersion: "0.16.10",
+        summary: "Backup completo exportado do Onyx Launcher.",
+        filesCount: 148,
+        totalUncompressedBytes: 84_200_000,
+        rootPrefix: null,
+      };
+    }
+    return {
+      format: "prism",
+      supported: true,
+      unsupportedReason: null,
+      name: "Prism Cobblemon 1.21.1",
+      minecraftVersion: "1.21.1",
+      loader: "neoForge",
+      loaderVersion: "21.1.119",
+      summary: "Instancia importada do Prism Launcher / MultiMC.",
+      filesCount: 214,
+      totalUncompressedBytes: 126_500_000,
+      rootPrefix: "Prism-Cobblemon-1.21.1/",
+    };
+  },
+
+  async instanceImportArchive(
+    archivePath: string,
+    input: InstanceImportArchiveInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<InstanceImportArchiveResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.instanceImportArchive(archivePath, input, taskId, ch);
+    }
+    const inspected = await this.instanceInspectArchive(archivePath);
+    if (!inspected.supported) {
+      throw {
+        code: "VALIDATION",
+        details: {
+          field: "archivePath",
+          message: inspected.unsupportedReason ?? "Formato de arquivo nao suportado.",
+        },
+      };
+    }
+    onProgress({
+      taskId,
+      kind: "instance_import",
+      step: "extract",
+      state: "running",
+      current: 1,
+      total: 3,
+      bytesPerSec: null,
+      message: "Validando e extraindo arquivos da instancia...",
+    });
+    await delay(240);
+    onProgress({
+      taskId,
+      kind: "instance_import",
+      step: "normalize",
+      state: "running",
+      current: 2,
+      total: 3,
+      bytesPerSec: null,
+      message: "Normalizando manifesto e overrides portaveis...",
+    });
+    await delay(220);
+    const id = `01JONYXIMP${Date.now().toString(36).toUpperCase()}`;
+    const manifest: InstanceManifest_Serialize = {
+      schemaVersion: 1,
+      id,
+      name: input.name?.trim() || inspected.name,
+      iconKey: input.iconKey ?? "crystal",
+      notes: inspected.summary ?? "",
+      groupId: input.groupId ?? null,
+      minecraftVersion: inspected.minecraftVersion,
+      loader: inspected.loader,
+      loaderVersion: inspected.loaderVersion,
+      components: [
+        { uid: "net.minecraft", version: inspected.minecraftVersion, dependencyOnly: false, disabled: false },
+      ],
+      overrides: {
+        memory: null,
+        window: null,
+        javaPath: null,
+        ignoreJavaCompatibility: null,
+        jvmArgs: null,
+        env: null,
+        preLaunchCommand: null,
+        postExitCommand: null,
+        accountId: null,
+        globalDataPacksEnabled: null,
+        globalDataPacksPath: null,
+      },
+      createdAtUtc: new Date().toISOString(),
+      lastLaunchedAtUtc: null,
+      totalPlaytimeSecs: 0,
+      managedPack:
+        inspected.format === "modrinth"
+          ? {
+              provider: "modrinth",
+              projectId: null,
+              versionId: null,
+              name: inspected.name,
+              versionNumber: "6.2.1",
+              summary: inspected.summary,
+            }
+          : null,
+    };
+    mockInstances.unshift({ ...manifest, runState: "idle" });
+    onProgress({
+      taskId,
+      kind: "instance_import",
+      step: "done",
+      state: "succeeded",
+      current: 3,
+      total: 3,
+      bytesPerSec: null,
+      message: "Instancia importada com sucesso",
+    });
+    return {
+      format: inspected.format,
+      manifest: structuredClone(manifest),
+      filesExtracted: inspected.filesCount,
+    };
+  },
+
+  async instanceExportZip(
+    instanceId: string,
+    input: InstanceExportZipInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<InstanceExportZipResult> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.instanceExportZip(instanceId, input, taskId, ch);
+    }
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    if (!inst) throw { code: "NOT_FOUND", details: { entity: "instance", id: instanceId } };
+    onProgress({
+      taskId,
+      kind: "instance_export",
+      step: "scan",
+      state: "running",
+      current: 1,
+      total: 3,
+      bytesPerSec: null,
+      message: "Coletando arquivos selecionados da instancia...",
+    });
+    await delay(200);
+    onProgress({
+      taskId,
+      kind: "instance_export",
+      step: "pack",
+      state: "running",
+      current: 2,
+      total: 3,
+      bytesPerSec: null,
+      message: "Compactando backup Onyx (.zip)...",
+    });
+    await delay(240);
+    const enabledCount = [
+      input.includeMods,
+      input.includeConfig,
+      input.includeResourcepacks,
+      input.includeShaderpacks,
+      input.includeDatapacks,
+      input.includeSaves,
+      input.includeScreenshots,
+      input.includeOptionsTxt,
+      input.includeServersDat,
+      input.includeLogs,
+    ].filter(Boolean).length;
+    onProgress({
+      taskId,
+      kind: "instance_export",
+      step: "done",
+      state: "succeeded",
+      current: 3,
+      total: 3,
+      bytesPerSec: null,
+      message: "Backup .zip concluido",
+    });
+    return {
+      outputPath: input.outputPath,
+      filesPacked: Math.max(1, enabledCount * 14),
+      totalSizeBytes: Math.max(250_000, enabledCount * 4_200_000),
     };
   },
 
