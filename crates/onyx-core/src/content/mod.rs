@@ -1,3 +1,4 @@
+pub mod datapacks;
 pub mod deps;
 pub mod mrpack;
 pub mod packs;
@@ -23,6 +24,7 @@ use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
 use crate::storage::{ContentIndexRecord, DataPaths, Database};
 
+pub use datapacks::{DataPackCopyResult, DataPackItem, DataPackScope};
 pub use deps::{
     DependentModItem, InstanceDependencyReport, MissingDependencyItem, ModConflictDirection,
     ModConflictItem, ModDependentsImpact, ModImpactAction, ModInstallAnalysis,
@@ -47,6 +49,7 @@ pub enum ContentKind {
     Mod,
     Resourcepack,
     Shader,
+    Datapack,
 }
 
 impl ContentKind {
@@ -55,6 +58,7 @@ impl ContentKind {
             Self::Mod => "mod",
             Self::Resourcepack => "resourcepack",
             Self::Shader => "shader",
+            Self::Datapack => "datapack",
         }
     }
 
@@ -63,6 +67,7 @@ impl ContentKind {
             Self::Mod => "mod",
             Self::Resourcepack => "resourcepack",
             Self::Shader => "shader",
+            Self::Datapack => "datapack",
         }
     }
 
@@ -71,6 +76,7 @@ impl ContentKind {
             Self::Mod => "mods",
             Self::Resourcepack => "resourcepacks",
             Self::Shader => "shaderpacks",
+            Self::Datapack => "datapacks",
         }
     }
 }
@@ -1339,6 +1345,9 @@ impl ContentService {
                 let l_json = serde_json::to_string(&loaders)?;
                 url.query_pairs_mut().append_pair("loaders", &l_json);
             }
+        } else if kind == ContentKind::Datapack {
+            url.query_pairs_mut()
+                .append_pair("loaders", r#"["datapack"]"#);
         }
 
         let versions: Vec<ApiModVersion> = self.net.get_json(url.as_str(), cancel).await?;

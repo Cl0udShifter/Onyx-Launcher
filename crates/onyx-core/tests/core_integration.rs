@@ -5308,3 +5308,299 @@ async fn mod_dependents_impact_detects_local_jar_fabric_mod_json_offline() {
     assert_eq!(impact.dependents[0].content_id, hud.id);
     assert!(impact.dependents[0].direct);
 }
+
+fn build_test_datapack_zip(description: &str, pack_format: i32, include_data: bool) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let mcmeta = serde_json::json!({
+            "pack": {
+                "pack_format": pack_format,
+                "description": description
+            }
+        })
+        .to_string();
+        zip.start_file("pack.mcmeta", opts).unwrap();
+        zip.write_all(mcmeta.as_bytes()).unwrap();
+        zip.start_file("pack.png", opts).unwrap();
+        zip.write_all(b"\x89PNG\r\n\x1a\nfakeicon").unwrap();
+        if include_data {
+            zip.start_file("data/terralith/worldgen/biome/test.json", opts)
+                .unwrap();
+            zip.write_all(b"{}").unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[tokio::test]
+async fn datapacks_world_and_global_crud_custom_path_modrinth_install_copy_and_running_guard() {
+    use onyx_core::content::{
+        ContentKind, ContentQueueStatus, ContentService, DataPackScope, ModSearchQuery,
+        ModSearchSort, ReleaseChannel,
+    };
+    use onyx_core::instance::{InstanceOverrides, InstanceRunState, UpdateInstanceInput};
+    use sha2::{Digest, Sha512};
+
+    let (dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "DataPacksTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    // Create a world folder under saves/Survival
+    let world_dir = core
+        .paths
+        .instance_game_root(&inst.id)
+        .join("saves")
+        .join("Survival");
+    std::fs::create_dir_all(&world_dir).unwrap();
+
+    let global_zip = build_test_datapack_zip("Global Terralith Pack", 61, true);
+    let disabled_zip = build_test_datapack_zip("Disabled Global Pack", 61, true);
+    let modrinth_dp_zip = build_test_datapack_zip("Modrinth Incendium", 61, true);
+    let modrinth_dp_sha = hex::encode(Sha512::digest(&modrinth_dp_zip));
+
+    let src_global = dir.path().join("terralith.zip");
+    let src_disabled = dir.path().join("extra-disabled.zip");
+    std::fs::write(&src_global, &global_zip).unwrap();
+    std::fs::write(&src_disabled, &disabled_zip).unwrap();
+
+    // 1. Import into Global scope (default <gameRoot>/datapacks/)
+    let imported = core
+        .content
+        .import_datapack(&inst.id, &DataPackScope::Global, &src_global)
+        .unwrap();
+    assert_eq!(imported.file_name, "terralith.zip");
+    assert_eq!(imported.pack_format, Some(61));
+    assert_eq!(
+        imported.description.as_deref(),
+        Some("Global Terralith Pack")
+    );
+    assert!(imported.icon_base64.is_some());
+    assert!(imported.has_data_dir);
+    assert!(imported.enabled);
+
+    // Import second pack and disable it
+    core.content
+        .import_datapack(&inst.id, &DataPackScope::Global, &src_disabled)
+        .unwrap();
+    let toggled_off = core
+        .content
+        .toggle_datapack(&inst.id, &DataPackScope::Global, "extra-disabled.zip", false)
+        .unwrap();
+    assert!(!toggled_off.enabled);
+
+    // 2. Copy enabled global datapacks to world (skips disabled, skips already existing on second call)
+    let copied = core
+        .content
+        .copy_global_datapacks_to_world(&inst.id, "Survival", None)
+        .unwrap();
+    assert_eq!(copied.copied_count, 1);
+    assert_eq!(copied.skipped_existing, 0);
+    assert!(world_dir.join("datapacks/terralith.zip").is_file());
+    assert!(!world_dir.join("datapacks/extra-disabled.zip").exists());
+
+    let copied_again = core
+        .content
+        .copy_global_datapacks_to_world(&inst.id, "Survival", None)
+        .unwrap();
+    assert_eq!(copied_again.copied_count, 0);
+    assert_eq!(copied_again.skipped_existing, 1);
+
+    // 3. Running guard blocks mutations
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Running);
+    assert!(matches!(
+        core.content
+            .toggle_datapack(&inst.id, &DataPackScope::Global, "terralith.zip", false),
+        Err(CoreError::Conflict { .. })
+    ));
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Idle);
+
+    // 4. Custom globalDataPacksPath in InstanceOverrides (+ path traversal guard)
+    core.instances
+        .update(
+            &inst.id,
+            UpdateInstanceInput {
+                overrides: Some(InstanceOverrides {
+                    global_data_packs_enabled: Some(true),
+                    global_data_packs_path: Some("../escape".to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        core.content.list_datapacks(&inst.id, &DataPackScope::Global),
+        Err(CoreError::Validation { .. })
+    ));
+
+    core.instances
+        .update(
+            &inst.id,
+            UpdateInstanceInput {
+                overrides: Some(InstanceOverrides {
+                    global_data_packs_enabled: Some(true),
+                    global_data_packs_path: Some("config/paxi/datapacks".to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let custom_imported = core
+        .content
+        .import_datapack(&inst.id, &DataPackScope::Global, &src_global)
+        .unwrap();
+    assert_eq!(custom_imported.file_name, "terralith.zip");
+    assert!(
+        core.paths
+            .instance_game_root(&inst.id)
+            .join("config/paxi/datapacks/terralith.zip")
+            .is_file()
+    );
+    core.content
+        .remove_datapack(&inst.id, &DataPackScope::Global, "terralith.zip", false)
+        .unwrap();
+    assert!(
+        core.content
+            .list_datapacks(&inst.id, &DataPackScope::Global)
+            .unwrap()
+            .is_empty()
+    );
+
+    // 5. Modrinth search + versions + background queue install into World scope
+    Mock::given(method("GET"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "hits": [{
+                "project_id": "proj_incendium",
+                "slug": "incendium",
+                "title": "Incendium",
+                "description": "Nether overhaul datapack",
+                "icon_url": null,
+                "author": "StardustLabs",
+                "downloads": 5000000,
+                "categories": ["worldgen"]
+            }],
+            "total_hits": 1,
+            "offset": 0,
+            "limit": 20
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/project/proj_incendium/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+            "id": "ver_incendium_1",
+            "project_id": "proj_incendium",
+            "version_number": "5.4.4",
+            "name": "Incendium 5.4.4",
+            "version_type": "release",
+            "date_published": "2026-04-01T00:00:00Z",
+            "dependencies": [],
+            "files": [{
+                "url": format!("{base}/cdn/incendium-5.4.4.zip"),
+                "filename": "incendium-5.4.4.zip",
+                "primary": true,
+                "size": modrinth_dp_zip.len(),
+                "hashes": { "sha512": modrinth_dp_sha }
+            }]
+        }])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/incendium-5.4.4.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(modrinth_dp_zip))
+        .mount(&server)
+        .await;
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        format!("{base}/v2"),
+    );
+
+    let search = content
+        .search_mods(
+            ModSearchQuery {
+                query: "incendium".to_string(),
+                minecraft_version: "1.21.4".to_string(),
+                loader: LoaderKind::Fabric,
+                offset: 0,
+                limit: 20,
+                sort: ModSearchSort::Downloads,
+                categories: Vec::new(),
+                environment: None,
+                open_source_only: false,
+                kind: ContentKind::Datapack,
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(search.hits.len(), 1);
+
+    let world_scope = DataPackScope::World {
+        world_folder: "Survival".to_string(),
+    };
+    let q_item = core
+        .content_queue
+        .enqueue_datapack(
+            content.clone(),
+            core.tasks.clone(),
+            inst.id.clone(),
+            world_scope.clone(),
+            "Incendium".to_string(),
+            Some("proj_incendium".to_string()),
+            None,
+            Some(ReleaseChannel::Release),
+            None,
+        )
+        .unwrap();
+
+    for _ in 0..100 {
+        let items = core.content_queue.list(Some(&inst.id)).unwrap();
+        if let Some(it) = items.iter().find(|i| i.task_id == q_item.task_id)
+            && !it.status.is_active()
+        {
+            assert_eq!(it.status, ContentQueueStatus::Installed);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let world_packs = content.list_datapacks(&inst.id, &world_scope).unwrap();
+    assert_eq!(world_packs.len(), 2); // terralith.zip + incendium-5.4.4.zip
+    let inc = world_packs
+        .iter()
+        .find(|p| p.file_name == "incendium-5.4.4.zip")
+        .unwrap();
+    assert_eq!(inc.project_id.as_deref(), Some("proj_incendium"));
+    assert_eq!(inc.version.as_deref(), Some("5.4.4"));
+    assert!(inc.has_data_dir);
+}

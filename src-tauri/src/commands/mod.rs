@@ -8,13 +8,13 @@ use onyx_core::auth::{
 };
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
-    ContentQueueUpdatedEvent, InstallModResult, InstalledMod, InstalledModVersionsResponse,
-    InstanceDependencyReport, LocalPackItem, ModCategory, ModDependentsImpact, ModImpactAction,
-    ModInstallAnalysis, ModProjectDetail, ModSearchQuery,
-    ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary,
-    ModpackSearchQuery, MrpackExportInput, MrpackExportResult, MrpackImportInput,
-    MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult, MrpackUpdateInput,
-    MrpackUpdateResult, ReleaseChannel,
+    ContentQueueUpdatedEvent, DataPackCopyResult, DataPackItem, DataPackScope, InstallModResult,
+    InstalledMod, InstalledModVersionsResponse, InstanceDependencyReport, LocalPackItem,
+    ModCategory, ModDependentsImpact, ModImpactAction, ModInstallAnalysis, ModProjectDetail,
+    ModSearchQuery, ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse,
+    ModVersionSummary, ModpackSearchQuery, MrpackExportInput, MrpackExportResult,
+    MrpackImportInput, MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult,
+    MrpackUpdateInput, MrpackUpdateResult, ReleaseChannel,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
@@ -1040,6 +1040,124 @@ pub async fn content_check_instance_conflicts(
             &CancellationToken::new(),
         )
         .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn datapack_list(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    scope: DataPackScope,
+) -> CoreResult<Vec<DataPackItem>> {
+    core.content.list_datapacks(&instance_id, &scope)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn datapack_toggle(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    scope: DataPackScope,
+    file_name: String,
+    enabled: bool,
+) -> CoreResult<DataPackItem> {
+    core.content
+        .toggle_datapack(&instance_id, &scope, &file_name, enabled)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn datapack_remove(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    scope: DataPackScope,
+    file_name: String,
+    move_to_trash: bool,
+) -> CoreResult<()> {
+    core.content
+        .remove_datapack(&instance_id, &scope, &file_name, move_to_trash)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn datapack_import(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    scope: DataPackScope,
+    source_path: String,
+) -> CoreResult<DataPackItem> {
+    core.content
+        .import_datapack(&instance_id, &scope, Path::new(&source_path))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn datapack_open_folder(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    scope: DataPackScope,
+) -> CoreResult<()> {
+    core.content.open_datapack_folder(&instance_id, &scope)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn datapack_install_version(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    scope: DataPackScope,
+    version_id: String,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<DataPackItem> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .install_datapack_version(&instance_id, &scope, &version_id, &task_id, move |ev| {
+            let _ = on_progress.send(ev);
+        }, &cancel)
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub async fn datapack_enqueue_install(
+    app: AppHandle,
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    scope: DataPackScope,
+    title: String,
+    project_id: Option<String>,
+    version_id: Option<String>,
+    preferred_channel: Option<ReleaseChannel>,
+) -> CoreResult<ContentQueueItem> {
+    let observer = Arc::new(TauriContentQueueObserver { app });
+    core.content_queue.enqueue_datapack(
+        core.content.clone(),
+        core.tasks.clone(),
+        instance_id,
+        scope,
+        title,
+        project_id,
+        version_id,
+        preferred_channel,
+        Some(observer),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn datapack_copy_global_to_world(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    world_folder: String,
+    file_names: Option<Vec<String>>,
+) -> CoreResult<DataPackCopyResult> {
+    core.content
+        .copy_global_datapacks_to_world(&instance_id, &world_folder, file_names.as_deref())
 }
 
 #[tauri::command]

@@ -80,6 +80,7 @@ const KIND_LABELS: Record<ContentKind, { plural: string; backLabel: string }> = 
   mod: { plural: "mods", backLabel: "Voltar para Mods" },
   resourcepack: { plural: "resourcepacks", backLabel: "Voltar para Resourcepacks" },
   shader: { plural: "shaders", backLabel: "Voltar para Shaders" },
+  datapack: { plural: "data packs", backLabel: "Voltar para Data Packs" },
 };
 
 export function ModrinthBrowser({

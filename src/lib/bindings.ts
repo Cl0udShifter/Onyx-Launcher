@@ -98,6 +98,14 @@ export const commands = {
 	contentAnalyzeModInstall: (instanceId: string, projectId: string | null, versionId: string | null, preferredChannel: ReleaseChannel | null, includeDisabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<ModInstallAnalysis_Serialize>("content_analyze_mod_install", { instanceId, projectId, versionId, preferredChannel, includeDisabled }, options),
 	contentCheckInstanceConflicts: (instanceId: string, includeDisabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<InstanceDependencyReport_Serialize>("content_check_instance_conflicts", { instanceId, includeDisabled }, options),
 	contentCheckModDependents: (instanceId: string, targetContentIds: string[], action: ModImpactAction, options?: InvokeOptions) => __TAURI_INVOKE<ModDependentsImpact_Serialize>("content_check_mod_dependents", { instanceId, targetContentIds, action }, options),
+	datapackList: (instanceId: string, scope: DataPackScope, options?: InvokeOptions) => __TAURI_INVOKE<DataPackItem_Serialize[]>("datapack_list", { instanceId, scope }, options),
+	datapackToggle: (instanceId: string, scope: DataPackScope, fileName: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DataPackItem_Serialize>("datapack_toggle", { instanceId, scope, fileName, enabled }, options),
+	datapackRemove: (instanceId: string, scope: DataPackScope, fileName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("datapack_remove", { instanceId, scope, fileName, moveToTrash }, options),
+	datapackImport: (instanceId: string, scope: DataPackScope, sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<DataPackItem_Serialize>("datapack_import", { instanceId, scope, sourcePath }, options),
+	datapackOpenFolder: (instanceId: string, scope: DataPackScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("datapack_open_folder", { instanceId, scope }, options),
+	datapackInstallVersion: (instanceId: string, scope: DataPackScope, versionId: string, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<DataPackItem_Serialize>("datapack_install_version", { instanceId, scope, versionId, taskId, onProgress }, options),
+	datapackEnqueueInstall: (instanceId: string, scope: DataPackScope, title: string, projectId: string | null, versionId: string | null, preferredChannel: ReleaseChannel | null, options?: InvokeOptions) => __TAURI_INVOKE<ContentQueueItem_Serialize>("datapack_enqueue_install", { instanceId, scope, title, projectId, versionId, preferredChannel }, options),
+	datapackCopyGlobalToWorld: (instanceId: string, worldFolder: string, fileNames: string[] | null, options?: InvokeOptions) => __TAURI_INVOKE<DataPackCopyResult>("datapack_copy_global_to_world", { instanceId, worldFolder, fileNames }, options),
 	mrpackInspectFile: (mrpackPath: string, options?: InvokeOptions) => __TAURI_INVOKE<MrpackInspectResult_Serialize>("mrpack_inspect_file", { mrpackPath }, options),
 	mrpackSearchModpacks: (query: ModpackSearchQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ModSearchResponse_Serialize>("mrpack_search_modpacks", { query }, options),
 	mrpackListModpackVersions: (projectId: string, minecraftVersion: string | null, loader: LoaderKind | null, options?: InvokeOptions) => __TAURI_INVOKE<ModVersionSummary_Serialize[]>("mrpack_list_modpack_versions", { projectId, minecraftVersion, loader }, options),
@@ -230,7 +238,7 @@ export type ContentInstallTarget_Deserialize = { kind: "latest"; projectId: stri
 
 export type ContentInstallTarget_Serialize = { kind: "latest"; projectId: string; preferredChannel: ReleaseChannel | null; contentKind: ContentKind; optionalVersionIds: string[] } | { kind: "exactVersion"; versionId: string; projectId: string | null; contentKind: ContentKind; optionalVersionIds: string[] } | { kind: "switchVersion"; contentId: string; versionId: string; projectId: string | null };
 
-export type ContentKind = "mod" | "resourcepack" | "shader";
+export type ContentKind = "mod" | "resourcepack" | "shader" | "datapack";
 
 export type ContentQueueItem = ContentQueueItem_Serialize | ContentQueueItem_Deserialize;
 
@@ -347,6 +355,52 @@ export type CreateInstanceInput_Serialize = {
 	groupId: string | null,
 	notes: string | null,
 };
+
+export type DataPackCopyResult = {
+	worldFolder: string,
+	copiedCount: number,
+	skippedExisting: number,
+};
+
+export type DataPackItem = DataPackItem_Serialize | DataPackItem_Deserialize;
+
+export type DataPackItem_Deserialize = {
+	instanceId: string,
+	scope: DataPackScope,
+	fileName: string,
+	name: string,
+	description?: string | null,
+	packFormat?: number | null,
+	iconBase64?: string | null,
+	sizeBytes: number | null,
+	isDirectory: boolean,
+	enabled: boolean,
+	hasDataDir: boolean,
+	projectId?: string | null,
+	versionId?: string | null,
+	version?: string | null,
+	modifiedAtUtc: string,
+};
+
+export type DataPackItem_Serialize = {
+	instanceId: string,
+	scope: DataPackScope,
+	fileName: string,
+	name: string,
+	description: string | null,
+	packFormat: number | null,
+	iconBase64: string | null,
+	sizeBytes: number | null,
+	isDirectory: boolean,
+	enabled: boolean,
+	hasDataDir: boolean,
+	projectId: string | null,
+	versionId: string | null,
+	version: string | null,
+	modifiedAtUtc: string,
+};
+
+export type DataPackScope = { kind: "global" } | { kind: "world"; worldFolder: string };
 
 export type DependentModItem = DependentModItem_Serialize | DependentModItem_Deserialize;
 
@@ -570,6 +624,8 @@ export type InstanceOverrides_Deserialize = {
 	preLaunchCommand?: string | null,
 	postExitCommand?: string | null,
 	accountId?: string | null,
+	globalDataPacksEnabled?: boolean | null,
+	globalDataPacksPath?: string | null,
 };
 
 export type InstanceOverrides_Serialize = {
@@ -582,6 +638,8 @@ export type InstanceOverrides_Serialize = {
 	preLaunchCommand: string | null,
 	postExitCommand: string | null,
 	accountId: string | null,
+	globalDataPacksEnabled: boolean | null,
+	globalDataPacksPath: string | null,
 };
 
 export type InstanceOverview = InstanceOverview_Serialize | InstanceOverview_Deserialize;

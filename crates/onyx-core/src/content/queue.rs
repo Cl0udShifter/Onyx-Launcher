@@ -7,7 +7,9 @@ use specta::Type;
 use ulid::Ulid;
 
 use crate::TaskRegistry;
-use crate::content::{ContentKind, ContentService, ModUpdateApplyInput, ReleaseChannel};
+use crate::content::{
+    ContentKind, ContentService, DataPackScope, ModUpdateApplyInput, ReleaseChannel,
+};
 use crate::error::{CoreError, CoreResult};
 use crate::launch::TaskState;
 
@@ -389,6 +391,162 @@ impl ContentInstallQueue {
             enqueued.push(item);
         }
         Ok(enqueued)
+    }
+
+    /// Enqueues a Modrinth Data Pack installation (latest or exact version) into a world or global scope
+    /// in the background queue and returns immediately.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_datapack(
+        &self,
+        content: ContentService,
+        tasks: TaskRegistry,
+        instance_id: String,
+        scope: DataPackScope,
+        title: String,
+        project_id: Option<String>,
+        version_id: Option<String>,
+        preferred_channel: Option<ReleaseChannel>,
+        observer: Option<Arc<dyn ContentQueueObserver>>,
+    ) -> CoreResult<ContentQueueItem> {
+        content.ensure_instance_not_running(&instance_id, "enqueue datapack install")?;
+        let _ = content.resolve_datapack_dir(&instance_id, &scope)?;
+        if project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+            && version_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+        {
+            return Err(CoreError::validation(
+                Some("projectId".to_string()),
+                "either projectId or versionId must be provided",
+            ));
+        }
+
+        let task_id = format!("dpq_{}", Ulid::new());
+        let item = ContentQueueItem {
+            task_id: task_id.clone(),
+            instance_id: instance_id.clone(),
+            project_id: project_id.clone(),
+            version_id: version_id.clone(),
+            title,
+            status: ContentQueueStatus::Queued,
+            current: 0,
+            total: 100,
+            dependencies_count: 0,
+            error: None,
+            updated_at_utc: Utc::now().to_rfc3339(),
+        };
+
+        {
+            let mut items = self
+                .items
+                .lock()
+                .map_err(|_| CoreError::storage("content queue mutex poisoned"))?;
+            let mut order = self
+                .order
+                .lock()
+                .map_err(|_| CoreError::storage("content queue order poisoned"))?;
+            items.insert(task_id.clone(), item.clone());
+            order.push(task_id.clone());
+        }
+        self.notify(&observer);
+
+        let queue = self.clone();
+        let cancel = tasks.register(&task_id);
+        let tid = task_id.clone();
+
+        let fut = async move {
+            queue.update_item(&tid, &observer, |it| {
+                it.status = ContentQueueStatus::Resolving;
+                it.updated_at_utc = Utc::now().to_rfc3339();
+            });
+
+            let q_prog = queue.clone();
+            let tid_prog = tid.clone();
+            let obs_prog = observer.clone();
+            let progress_cb = move |evt: crate::launch::TaskProgressEvent| {
+                q_prog.update_item(&tid_prog, &obs_prog, |it| {
+                    it.current = evt.current;
+                    it.total = evt.total.max(1);
+                    if evt.step == "download" {
+                        it.status = ContentQueueStatus::Downloading;
+                    } else if evt.step == "dependencies" {
+                        it.status = ContentQueueStatus::Resolving;
+                    } else if evt.state == TaskState::Succeeded {
+                        it.status = ContentQueueStatus::Installed;
+                    }
+                    it.updated_at_utc = Utc::now().to_rfc3339();
+                });
+            };
+
+            let res = if let Some(vid) = version_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                content
+                    .install_datapack_version(&instance_id, &scope, vid, &tid, progress_cb, &cancel)
+                    .await
+            } else {
+                let pid = project_id.as_deref().unwrap_or_default().trim();
+                content
+                    .install_latest_datapack(
+                        &instance_id,
+                        &scope,
+                        pid,
+                        preferred_channel,
+                        &tid,
+                        progress_cb,
+                        &cancel,
+                    )
+                    .await
+            };
+
+            tasks.finish(&tid);
+
+            match res {
+                Ok(installed) => {
+                    queue.update_item(&tid, &observer, |it| {
+                        it.status = ContentQueueStatus::Installed;
+                        it.project_id = installed.project_id.clone().or(it.project_id.clone());
+                        it.version_id = installed.version_id.clone().or(it.version_id.clone());
+                        it.current = it.total.max(1);
+                        it.error = None;
+                        it.updated_at_utc = Utc::now().to_rfc3339();
+                    });
+                }
+                Err(CoreError::Cancelled) => {
+                    queue.update_item(&tid, &observer, |it| {
+                        it.status = ContentQueueStatus::Cancelled;
+                        it.error = None;
+                        it.updated_at_utc = Utc::now().to_rfc3339();
+                    });
+                }
+                Err(err) => {
+                    queue.update_item(&tid, &observer, |it| {
+                        it.status = ContentQueueStatus::Failed;
+                        it.error = Some(err.to_string());
+                        it.updated_at_utc = Utc::now().to_rfc3339();
+                    });
+                }
+            }
+        };
+
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(fut);
+        } else {
+            std::thread::spawn(move || {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    rt.block_on(fut);
+                }
+            });
+        }
+
+        Ok(item)
     }
 
     pub fn list(&self, instance_id: Option<&str>) -> CoreResult<Vec<ContentQueueItem>> {

@@ -121,6 +121,8 @@ Subtipos de erro:
   - `preLaunchCommand: Option<String>`
   - `postExitCommand: Option<String>`
   - `accountId: Option<String>`
+  - `globalDataPacksEnabled: Option<bool>`
+  - `globalDataPacksPath: Option<String>` (opcional: caminho customizado para a pasta global de data packs, ex: `config/paxi/datapacks`; padrão `<gameRoot>/datapacks/`)
 - `ManagedPackMetadata`: `{ provider: String, projectId: Option<String>, versionId: Option<String>, name: String, versionNumber: String, summary: Option<String> }` (presente quando a instância foi importada ou vinculada a um modpack gerenciado, ex: `"modrinth"`).
 - `InstanceManifest`:
   - `schemaVersion: u32` (`1`)
@@ -154,8 +156,8 @@ Subtipos de erro:
 - `LogFileKind`: `"log" | "crashReport"`
 - `InstanceLogFile`: `{ kind: LogFileKind, fileName: String, sizeBytes: u64, modifiedAtUtc: String, compressed: bool }`
 
-### 4.7 Conteúdo (Modrinth e Packs Locais)
-- `ContentKind`: `"mod" | "resourcepack" | "shader"` (padrão `"mod"`)
+### 4.7 Conteúdo (Modrinth, Packs Locais e Data Packs)
+- `ContentKind`: `"mod" | "resourcepack" | "shader" | "datapack"` (padrão `"mod"`)
 - `ModEnvironmentFilter`: `"client" | "server" | "universal"`
 - `ReleaseChannel`: `"release" | "beta" | "alpha"`
 - `ModSearchQuery`: `{ query: String, minecraftVersion: String, loader: LoaderKind, offset: u32, limit: u32, sort: "relevance" | "downloads" | "follows" | "newest" | "updated", categories?: Vec<String>, environment?: Option<ModEnvironmentFilter>, openSourceOnly?: bool, kind?: ContentKind }`
@@ -173,6 +175,10 @@ Subtipos de erro:
 - `ModUpdateCheckResponse`: `{ instanceId: String, channel: ReleaseChannel, checkedCount: u32, updatesAvailableCount: u32, unrecognizedCount: u32, items: Vec<ModUpdateItem> }`
 - `ModUpdateApplyInput`: `{ contentId: String, title: String, projectId: String, targetVersionId: String }`
 - `LocalPackItem`: `{ instanceId: String, kind: ContentKind, fileName: String, name: String, description: Option<String>, packFormat: Option<i32>, iconBase64: Option<String>, sizeBytes: u64, isDirectory: bool, enabled: bool, projectId: Option<String>, versionId: Option<String>, version: Option<String>, modifiedAtUtc: String }`
+- **Data Packs (por mundo ou pasta global da instância)**:
+  - `DataPackScope`: `{ kind: "global" }` ou `{ kind: "world", worldFolder: String }`
+  - `DataPackItem`: `{ instanceId: String, scope: DataPackScope, fileName: String, name: String, description: Option<String>, packFormat: Option<i32>, iconBase64: Option<String>, sizeBytes: u64, isDirectory: bool, enabled: bool, hasDataDir: bool, projectId: Option<String>, versionId: Option<String>, version: Option<String>, modifiedAtUtc: String }`
+  - `DataPackCopyResult`: `{ worldFolder: String, copiedCount: u32, skippedExisting: u32 }`
 - `InstallModResult`: `{ primary: InstalledMod, dependencies: Vec<InstalledMod>, skippedAlreadyInstalled: Vec<String> }`
 - `ContentInstallTarget`: `{ kind: "latest", projectId: String, preferredChannel?: Option<ReleaseChannel>, contentKind?: ContentKind, optionalVersionIds?: Vec<String> }` ou `{ kind: "exactVersion", versionId: String, projectId?: Option<String>, contentKind?: ContentKind, optionalVersionIds?: Vec<String> }`
 - **Resolução Avançada de Dependências e Conflitos**:
@@ -329,6 +335,16 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_open_folder(instance_id: String, kind: ContentKind) -> ()`
 - `content_analyze_mod_install(instance_id: String, project_id: Option<String>, version_id: Option<String>, preferred_channel: Option<ReleaseChannel>, include_disabled: Option<bool>) -> ModInstallAnalysis` (análise pré-instalação não bloqueante: resolve `required` recursivas, lista `optional` recomendadas com metadados para seleção do usuário e detecta conflitos `incompatible` bidirecionais contra mods ativos da instância, ou todos se `include_disabled == true`)
 - `content_check_instance_conflicts(instance_id: String, include_disabled: Option<bool>) -> InstanceDependencyReport` (auditoria pré-launch da instância: identifica pares `incompatible` bidirecionais e dependências `required` ausentes ou `.disabled` com `disabledContentId` ou `suggestedVersionId` para correção com 1 clique, resolvendo mods manuais via SHA-512)
+
+### Data Packs (Mundo e Pasta Global)
+- `datapack_list(instance_id: String, scope: DataPackScope) -> Vec<DataPackItem>` (lista `.zip`, `.zip.disabled` e pastas em `saves/<worldFolder>/datapacks/` ou na pasta global `<gameRoot>/datapacks/` / `overrides.globalDataPacksPath`, extraindo `pack.mcmeta`, `pack.png` e validando presença de `data/`)
+- `datapack_toggle(instance_id: String, scope: DataPackScope, file_name: String, enabled: bool) -> DataPackItem` (alterna sufixo `.disabled`; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `datapack_remove(instance_id: String, scope: DataPackScope, file_name: String, move_to_trash: bool) -> ()` (bloqueia com `CoreError::Conflict` se rodando)
+- `datapack_import(instance_id: String, scope: DataPackScope, source_path: String) -> DataPackItem` (importa `.zip` ou pasta local; bloqueia com `CoreError::Conflict` se rodando)
+- `datapack_open_folder(instance_id: String, scope: DataPackScope) -> ()`
+- `datapack_install_version(instance_id: String, scope: DataPackScope, version_id: String, task_id: String, on_progress: Channel<TaskProgressEvent>) -> DataPackItem` (baixa versão exata do Modrinth validando SHA-512 para o escopo alvo; bloqueia com `CoreError::Conflict` se rodando)
+- `datapack_enqueue_install(instance_id: String, scope: DataPackScope, title: String, project_id: Option<String>, version_id: Option<String>, preferred_channel: Option<ReleaseChannel>) -> ContentQueueItem` (enfileira download de data pack do Modrinth em segundo plano na fila global emitindo `content:queue-updated`; bloqueia com `CoreError::Conflict` se rodando)
+- `datapack_copy_global_to_world(instance_id: String, world_folder: String, file_names: Option<Vec<String>>) -> DataPackCopyResult` (copia os data packs globais habilitados selecionados, ou todos se `null`, para `saves/<worldFolder>/datapacks/`, pulando duplicatas; bloqueia com `CoreError::Conflict` se rodando)
 - `content_check_mod_dependents(instance_id: String, target_content_ids: Vec<String>, action: ModImpactAction) -> ModDependentsImpact` (calcula todos os mods dependentes `required` diretos e transitivos com proteção contra ciclos ao desativar ou remover 1 ou vários mods; ignora dependentes já contidos em `target_content_ids` ou satisfeitos por outra cópia/embedded; para `"disable"` considera apenas dependentes ativos, para `"remove"` inclui também dependentes desativados; opera em modo fail-open quando offline)
 
 ### Modpacks Modrinth (`.mrpack`)

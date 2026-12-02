@@ -50,6 +50,10 @@ pub struct InstanceOverrides {
     pub pre_launch_command: Option<String>,
     pub post_exit_command: Option<String>,
     pub account_id: Option<String>,
+    #[serde(default)]
+    pub global_data_packs_enabled: Option<bool>,
+    #[serde(default)]
+    pub global_data_packs_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
