@@ -329,11 +329,13 @@ export function InstanceDataPacksView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <DownloadQueuePopover
-            items={queueItems}
-            onCancelItem={onCancelQueueItem}
-            onClearFinished={() => onClearFinishedQueue(instance.id)}
-          />
+          {queueItems.some((q) => q.instanceId === instance.id) ? (
+            <DownloadQueuePopover
+              items={queueItems.filter((q) => q.instanceId === instance.id)}
+              onCancelItem={onCancelQueueItem}
+              onClearFinished={() => onClearFinishedQueue(instance.id)}
+            />
+          ) : null}
 
           {scope.kind === "world" ? (
             <button
