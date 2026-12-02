@@ -37,6 +37,7 @@ import {
   type LoaderKind,
   type LoaderVersionSummary,
   type LocalPackItem_Serialize,
+  type LocalPackVersionsResponse_Serialize,
   type LocalSkinEntry,
   type LogEntry_Deserialize,
   type LogEntry_Serialize,
@@ -65,13 +66,17 @@ import {
   type OnlineSkinDetail_Serialize,
   type OnlineSkinSearchQuery_Deserialize,
   type OnlineSkinSearchResponse_Serialize,
+  type PackUpdateApplyInput,
+  type PackUpdateCheckResponse_Serialize,
   type PlayerSkinLookupResult_Serialize,
   type ReleaseChannel,
   type SavedServer_Serialize,
   type SavedServerInput,
   type ScreenshotEntry_Serialize,
+  type ShaderLoaderFilter,
   type SkinPreview,
   type SkinVariant,
+  type SwitchPackVersionResult_Serialize,
   type TaskProgressEvent_Deserialize,
   type TaskProgressEvent_Serialize,
   type UpdateCheckResult_Serialize,
@@ -2673,6 +2678,216 @@ export const api = {
       return;
     }
     await delay(80);
+  },
+
+  async contentListLocalPackVersions(
+    instanceId: string,
+    kind: ContentKind,
+    fileName: string,
+  ): Promise<LocalPackVersionsResponse_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentListLocalPackVersions(instanceId, kind, fileName);
+    }
+    await delay(140);
+    const key = `${instanceId}:${kind}`;
+    const found = (mockPacksByInstance[key] ?? []).find((p) => p.fileName === fileName);
+    const packItem: LocalPackItem_Serialize = found ?? {
+      instanceId,
+      kind,
+      fileName,
+      name: fileName.replace(/\.zip(\.disabled)?$/i, ""),
+      description: null,
+      packFormat: 46,
+      iconBase64: null,
+      sizeBytes: 2_400_000,
+      isDirectory: false,
+      enabled: true,
+      projectId: "mock-pack-proj",
+      versionId: "mock-pack-v1",
+      version: "1.0.0",
+      modifiedAtUtc: new Date().toISOString(),
+    };
+    return {
+      recognized: true,
+      packItem,
+      versions: [
+        {
+          versionId: "mock-pack-v2",
+          projectId: packItem.projectId ?? "mock-pack-proj",
+          versionNumber: "1.2.0",
+          name: `${packItem.name} 1.2.0`,
+          releaseType: "release",
+          datePublishedUtc: new Date().toISOString(),
+          fileName: `${packItem.name.toLowerCase().replace(/\s+/g, "-")}-1.2.0.zip`,
+          fileSize: 2_650_000,
+          sha512: "mocksha512v2",
+          changelog: "- Melhorias de performance e compatibilidade com 1.21.4.",
+          dependencies: [],
+        },
+        {
+          versionId: packItem.versionId ?? "mock-pack-v1",
+          projectId: packItem.projectId ?? "mock-pack-proj",
+          versionNumber: packItem.version ?? "1.0.0",
+          name: `${packItem.name} ${packItem.version ?? "1.0.0"}`,
+          releaseType: "release",
+          datePublishedUtc: new Date(Date.now() - 86_400_000 * 14).toISOString(),
+          fileName: packItem.fileName,
+          fileSize: packItem.sizeBytes ?? 2_400_000,
+          sha512: "mocksha512v1",
+          changelog: "- Lancamento inicial.",
+          dependencies: [],
+        },
+      ],
+    };
+  },
+
+  async contentCheckPackUpdates(
+    instanceId: string,
+    kind: ContentKind,
+    fileNames: string[] | null = null,
+    channel: ReleaseChannel | null = "release",
+    shaderLoader: ShaderLoaderFilter | null = null,
+  ): Promise<PackUpdateCheckResponse_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.contentCheckPackUpdates(instanceId, kind, fileNames, channel, shaderLoader);
+    }
+    await delay(180);
+    const key = `${instanceId}:${kind}`;
+    const list = (mockPacksByInstance[key] ?? []).filter(
+      (p) => !fileNames || fileNames.includes(p.fileName),
+    );
+    const items = list.map((p, idx) => ({
+      fileName: p.fileName,
+      name: p.name,
+      enabled: p.enabled,
+      projectId: p.projectId ?? `mock-${kind}-${idx}`,
+      currentVersionId: p.versionId ?? `v1-${idx}`,
+      currentVersion: p.version ?? "1.0.0",
+      status: idx === 0 ? ("updateAvailable" as const) : ("upToDate" as const),
+      latestVersion:
+        idx === 0
+          ? {
+              versionId: `v2-${idx}`,
+              projectId: p.projectId ?? `mock-${kind}-${idx}`,
+              versionNumber: "1.2.0",
+              name: `${p.name} 1.2.0`,
+              releaseType: channel ?? "release",
+              datePublishedUtc: new Date().toISOString(),
+              fileName: `${p.name.toLowerCase().replace(/\s+/g, "-")}-1.2.0.zip`,
+              fileSize: (p.sizeBytes ?? 2_000_000) + 120_000,
+              sha512: `mocksha-${idx}`,
+              changelog: "- Correcoes de iluminacao e suporte atualizado.",
+              dependencies: [],
+            }
+          : null,
+    }));
+    return {
+      instanceId,
+      kind,
+      channel: channel ?? "release",
+      checkedCount: items.length,
+      updatesAvailableCount: items.filter((i) => i.status === "updateAvailable").length,
+      unrecognizedCount: 0,
+      items,
+    };
+  },
+
+  async contentSwitchPackVersion(
+    instanceId: string,
+    kind: ContentKind,
+    fileName: string,
+    targetVersionId: string,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<SwitchPackVersionResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.contentSwitchPackVersion(
+        instanceId,
+        kind,
+        fileName,
+        targetVersionId,
+        taskId,
+        ch,
+      );
+    }
+    onProgress({
+      taskId,
+      kind: "pack_switch",
+      step: "download",
+      state: "running",
+      current: 1,
+      total: 2,
+      bytesPerSec: null,
+      message: "Baixando nova versao...",
+    });
+    await delay(220);
+    const key = `${instanceId}:${kind}`;
+    const list = mockPacksByInstance[key] ?? [];
+    const existing = list.find((p) => p.fileName === fileName);
+    const nextPack: LocalPackItem_Serialize = {
+      ...(existing ?? {
+        instanceId,
+        kind,
+        fileName,
+        name: fileName.replace(/\.zip(\.disabled)?$/i, ""),
+        description: null,
+        packFormat: 46,
+        iconBase64: null,
+        sizeBytes: 2_650_000,
+        isDirectory: false,
+        enabled: true,
+        projectId: "mock-pack-proj",
+        modifiedAtUtc: new Date().toISOString(),
+      }),
+      versionId: targetVersionId,
+      version: targetVersionId.includes("v2") ? "1.2.0" : "1.0.0",
+    };
+    mockPacksByInstance[key] = list.map((p) => (p.fileName === fileName ? nextPack : p));
+    onProgress({
+      taskId,
+      kind: "pack_switch",
+      step: "done",
+      state: "succeeded",
+      current: 2,
+      total: 2,
+      bytesPerSec: null,
+      message: "Versao alterada",
+    });
+    return {
+      packItem: structuredClone(nextPack),
+      previousFileName: fileName,
+      shaderConfigPreserved: kind === "shader",
+    };
+  },
+
+  async contentEnqueuePackUpdates(
+    instanceId: string,
+    kind: ContentKind,
+    updates: PackUpdateApplyInput[],
+  ): Promise<ContentQueueItem_Serialize[]> {
+    if (isTauriRuntime()) {
+      return commands.contentEnqueuePackUpdates(instanceId, kind, updates);
+    }
+    await delay(120);
+    const now = new Date().toISOString();
+    const created: ContentQueueItem_Serialize[] = updates.map((u, idx) => ({
+      taskId: `pack-upd-${Date.now()}-${idx}`,
+      instanceId,
+      projectId: u.projectId,
+      versionId: u.targetVersionId,
+      title: u.title,
+      status: "installed",
+      current: 1,
+      total: 1,
+      dependenciesCount: 0,
+      error: null,
+      updatedAtUtc: now,
+    }));
+    mockQueue.unshift(...created);
+    emitMockQueue();
+    return created;
   },
 
   async pickDataPackFile(): Promise<string | null> {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUpCircle,
   Download,
   FolderOpen,
+  History,
   Loader2,
   Palette,
   RefreshCw,
@@ -17,8 +19,11 @@ import type {
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
+import { DownloadQueuePopover } from "../../components/DownloadQueuePopover";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
+import { PackUpdatesModal } from "../../components/PackUpdatesModal";
+import { PackVersionSwitchModal } from "../../components/PackVersionSwitchModal";
 
 interface InstancePacksViewProps {
   instance: InstanceSummary_Serialize;
@@ -54,7 +59,10 @@ export function InstancePacksView({
   const [search, setSearch] = useState("");
   const [busyFile, setBusyFile] = useState<string | null>(null);
   const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [versionSwitchPack, setVersionSwitchPack] = useState<LocalPackItem_Serialize | null>(null);
 
+  const isRunning = instance.runState === "running" || instance.runState === "preparing";
   const isShader = kind === "shader";
   const labelPlural = isShader ? "Shaders" : "Resourcepacks";
   const folderHint = isShader ? "shaderpacks/" : "resourcepacks/";
@@ -205,6 +213,20 @@ export function InstancePacksView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <DownloadQueuePopover
+            items={queueItems.filter((q) => q.instanceId === instance.id)}
+            onCancelItem={onCancelQueueItem}
+            onClearFinished={() => onClearFinishedQueue(instance.id)}
+          />
+          <button
+            type="button"
+            disabled={loading || packs.length === 0}
+            onClick={() => setUpdatesOpen(true)}
+            className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
+          >
+            <ArrowUpCircle size={14} />
+            <span>Verificar atualizacoes</span>
+          </button>
           <button
             type="button"
             onClick={loadPacks}
@@ -329,7 +351,19 @@ export function InstancePacksView({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-3">
+              <div className="flex shrink-0 items-center gap-2.5">
+                {!pack.isDirectory ? (
+                  <button
+                    type="button"
+                    disabled={busyFile === pack.fileName}
+                    onClick={() => setVersionSwitchPack(pack)}
+                    title="Trocar versao"
+                    className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
+                  >
+                    <History size={14} />
+                  </button>
+                ) : null}
+
                 <button
                   type="button"
                   role="switch"
@@ -367,6 +401,38 @@ export function InstancePacksView({
         </div>
       )}
       </div>
+
+      <PackUpdatesModal
+        open={updatesOpen}
+        instanceId={instance.id}
+        kind={kind}
+        isRunning={isRunning}
+        onClose={() => setUpdatesOpen(false)}
+        onEnqueued={(count) => {
+          onNotify(
+            "Atualizacoes na fila",
+            `${count} ${isShader ? "shader(s)" : "resourcepack(s)"} enfileirado(s) para atualizar.`,
+          );
+        }}
+      />
+
+      <PackVersionSwitchModal
+        open={Boolean(versionSwitchPack)}
+        instanceId={instance.id}
+        kind={kind}
+        pack={versionSwitchPack}
+        isRunning={isRunning}
+        onClose={() => setVersionSwitchPack(null)}
+        onSwitched={(res) => {
+          loadPacks();
+          onNotify(
+            "Versao alterada",
+            res.shaderConfigPreserved
+              ? `${res.packItem.name} · Configuracoes .txt preservadas`
+              : res.packItem.name,
+          );
+        }}
+      />
     </div>
   );
 }

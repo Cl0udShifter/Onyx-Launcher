@@ -37,6 +37,7 @@ import type {
   ModVersionSummary_Serialize,
   ReleaseChannel,
   ResolvedDependencyItem_Serialize,
+  ShaderLoaderFilter,
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { formatDownloads, formatRelativeUtc } from "../lib/format";
@@ -101,6 +102,7 @@ export function ModrinthBrowser({
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [environment, setEnvironment] = useState<ModEnvironmentFilter | "all">("all");
+  const [shaderLoader, setShaderLoader] = useState<ShaderLoaderFilter | "all">("all");
   const [openSourceOnly, setOpenSourceOnly] = useState(false);
   const [preferredChannel, setPreferredChannel] = useState<ReleaseChannel>("release");
 
@@ -180,6 +182,7 @@ export function ModrinthBrowser({
           environment: environment === "all" ? null : environment,
           openSourceOnly,
           kind,
+          shaderLoader: kind === "shader" && shaderLoader !== "all" ? shaderLoader : null,
         })
         .then((res) => {
           if (!active || searchEpochRef.current !== epoch) return;
@@ -208,6 +211,7 @@ export function ModrinthBrowser({
     sort,
     selectedCategories,
     environment,
+    shaderLoader,
     openSourceOnly,
     kind,
     instance.minecraftVersion,
@@ -237,6 +241,7 @@ export function ModrinthBrowser({
         environment: environment === "all" ? null : environment,
         openSourceOnly,
         kind,
+        shaderLoader: kind === "shader" && shaderLoader !== "all" ? shaderLoader : null,
       })
       .then((res) => {
         if (searchEpochRef.current !== epoch) return;
@@ -275,6 +280,7 @@ export function ModrinthBrowser({
     sort,
     selectedCategories,
     environment,
+    shaderLoader,
     openSourceOnly,
     kind,
   ]);
@@ -630,6 +636,35 @@ export function ModrinthBrowser({
                 </div>
               ) : null}
             </div>
+
+            {kind === "shader" ? (
+              <div
+                role="group"
+                aria-label="Filtro de shader loader"
+                className="inline-flex h-8 items-center rounded-lg border border-onyx-border bg-onyx-canvas p-0.5"
+              >
+                {(
+                  [
+                    { id: "all", label: "Todos" },
+                    { id: "iris", label: "Iris" },
+                    { id: "optifine", label: "OptiFine" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setShaderLoader(opt.id)}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      shaderLoader === opt.id
+                        ? "bg-onyx-accent/15 text-onyx-accent"
+                        : "text-onyx-secondary hover:text-onyx-ink"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
             {kind === "mod" ? (
               <select
