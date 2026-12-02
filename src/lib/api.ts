@@ -10,6 +10,9 @@ import {
   type ContentKind,
   type ContentQueueItem_Serialize,
   type CreateInstanceInput_Deserialize,
+  type DataPackCopyResult,
+  type DataPackItem_Serialize,
+  type DataPackScope,
   type DeviceCodeChallenge,
   type DownloadedUpdate,
   type GlobalSettings_Deserialize,
@@ -192,6 +195,70 @@ const mockPacksByInstance: Record<string, LocalPackItem_Serialize[]> = {
     },
   ],
 };
+
+const mockDataPacksByScope: Record<string, DataPackItem_Serialize[]> = {
+  "01JONYX001SURVIVAL1214:global": [
+    {
+      instanceId: "01JONYX001SURVIVAL1214",
+      scope: { kind: "global" },
+      fileName: "terralith-2.5.8.zip",
+      name: "Terralith",
+      description: "Mais de 95 novos biomas usando apenas blocos vanilla.",
+      packFormat: 61,
+      iconBase64: null,
+      sizeBytes: 3_420_000,
+      isDirectory: false,
+      enabled: true,
+      hasDataDir: true,
+      projectId: "8oi3bsk5",
+      versionId: "terralith-2.5.8",
+      version: "2.5.8",
+      modifiedAtUtc: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
+    },
+    {
+      instanceId: "01JONYX001SURVIVAL1214",
+      scope: { kind: "global" },
+      fileName: "incendium-5.4.4.zip",
+      name: "Incendium",
+      description: "Reformulacao completa do Nether com novas estruturas e biomas.",
+      packFormat: 61,
+      iconBase64: null,
+      sizeBytes: 2_890_000,
+      isDirectory: false,
+      enabled: true,
+      hasDataDir: true,
+      projectId: "ZVzW5oNS",
+      versionId: "incendium-5.4.4",
+      version: "5.4.4",
+      modifiedAtUtc: new Date(Date.now() - 86400 * 1000 * 1).toISOString(),
+    },
+  ],
+  "01JONYX001SURVIVAL1214:world:SurvivalBase": [
+    {
+      instanceId: "01JONYX001SURVIVAL1214",
+      scope: { kind: "world", worldFolder: "SurvivalBase" },
+      fileName: "vanillatweaks-graves.zip",
+      name: "Vanilla Tweaks: Graves",
+      description: "Cria uma lapide segura com seus itens ao morrer.",
+      packFormat: 61,
+      iconBase64: null,
+      sizeBytes: 48_000,
+      isDirectory: false,
+      enabled: true,
+      hasDataDir: true,
+      projectId: null,
+      versionId: null,
+      version: null,
+      modifiedAtUtc: new Date(Date.now() - 86400 * 1000 * 5).toISOString(),
+    },
+  ],
+};
+
+function dataPackScopeKey(instanceId: string, scope: DataPackScope): string {
+  return scope.kind === "global"
+    ? `${instanceId}:global`
+    : `${instanceId}:world:${scope.worldFolder}`;
+}
 
 const mockScreenshotsByInstance: Record<string, ScreenshotEntry_Serialize[]> = {
   "01JONYX001SURVIVAL1214": [
@@ -2600,6 +2667,187 @@ export const api = {
       return;
     }
     await delay(80);
+  },
+
+  async pickDataPackFile(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Importar Data Pack (.zip)",
+        filters: [{ name: "Minecraft Data Pack", extensions: ["zip"] }],
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    return "C:\\Downloads\\tectonic-2.4.1.zip";
+  },
+
+  async datapackList(instanceId: string, scope: DataPackScope): Promise<DataPackItem_Serialize[]> {
+    if (isTauriRuntime()) return commands.datapackList(instanceId, scope);
+    return structuredClone(mockDataPacksByScope[dataPackScopeKey(instanceId, scope)] ?? []);
+  },
+
+  async datapackToggle(
+    instanceId: string,
+    scope: DataPackScope,
+    fileName: string,
+    enabled: boolean,
+  ): Promise<DataPackItem_Serialize> {
+    if (isTauriRuntime()) return commands.datapackToggle(instanceId, scope, fileName, enabled);
+    const key = dataPackScopeKey(instanceId, scope);
+    const list = mockDataPacksByScope[key] ?? [];
+    const target = list.find((p) => p.fileName === fileName);
+    if (!target) throw { code: "NOT_FOUND", details: { entity: "datapack", id: fileName } };
+    target.enabled = enabled;
+    return structuredClone(target);
+  },
+
+  async datapackRemove(
+    instanceId: string,
+    scope: DataPackScope,
+    fileName: string,
+    moveToTrash: boolean,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.datapackRemove(instanceId, scope, fileName, moveToTrash);
+      return;
+    }
+    const key = dataPackScopeKey(instanceId, scope);
+    mockDataPacksByScope[key] = (mockDataPacksByScope[key] ?? []).filter(
+      (p) => p.fileName !== fileName,
+    );
+  },
+
+  async datapackImport(
+    instanceId: string,
+    scope: DataPackScope,
+    sourcePath: string,
+  ): Promise<DataPackItem_Serialize> {
+    if (isTauriRuntime()) return commands.datapackImport(instanceId, scope, sourcePath);
+    await delay(140);
+    const fileName = sourcePath.split(/[\\/]/).pop() ?? "datapack.zip";
+    const name = fileName.replace(/\.zip$/i, "");
+    const item: DataPackItem_Serialize = {
+      instanceId,
+      scope,
+      fileName,
+      name,
+      description: "Importado localmente.",
+      packFormat: 61,
+      iconBase64: null,
+      sizeBytes: 512_000,
+      isDirectory: false,
+      enabled: true,
+      hasDataDir: true,
+      projectId: null,
+      versionId: null,
+      version: null,
+      modifiedAtUtc: new Date().toISOString(),
+    };
+    const key = dataPackScopeKey(instanceId, scope);
+    mockDataPacksByScope[key] = [item, ...(mockDataPacksByScope[key] ?? [])];
+    return structuredClone(item);
+  },
+
+  async datapackOpenFolder(instanceId: string, scope: DataPackScope): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.datapackOpenFolder(instanceId, scope);
+      return;
+    }
+    await delay(80);
+  },
+
+  async datapackEnqueueInstall(
+    instanceId: string,
+    scope: DataPackScope,
+    title: string,
+    projectId: string | null,
+    versionId: string | null,
+    preferredChannel: ReleaseChannel | null,
+  ): Promise<ContentQueueItem_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.datapackEnqueueInstall(
+        instanceId,
+        scope,
+        title,
+        projectId,
+        versionId,
+        preferredChannel,
+      );
+    }
+    const taskId = `dp_${Date.now()}`;
+    const qItem: ContentQueueItem_Serialize = {
+      taskId,
+      instanceId,
+      projectId,
+      versionId,
+      title,
+      status: "installed",
+      current: 1,
+      total: 1,
+      dependenciesCount: 0,
+      error: null,
+      updatedAtUtc: new Date().toISOString(),
+    };
+    const key = dataPackScopeKey(instanceId, scope);
+    const existing = mockDataPacksByScope[key] ?? [];
+    if (!existing.some((p) => p.projectId && p.projectId === projectId)) {
+      mockDataPacksByScope[key] = [
+        {
+          instanceId,
+          scope,
+          fileName: `${title.toLowerCase().replace(/\s+/g, "-")}.zip`,
+          name: title,
+          description: "Instalado via Modrinth.",
+          packFormat: 61,
+          iconBase64: null,
+          sizeBytes: 1_240_000,
+          isDirectory: false,
+          enabled: true,
+          hasDataDir: true,
+          projectId,
+          versionId: versionId ?? "v1.0.0",
+          version: "1.0.0",
+          modifiedAtUtc: new Date().toISOString(),
+        },
+        ...existing,
+      ];
+    }
+    mockQueue = [qItem, ...mockQueue];
+    emitMockQueue();
+    return qItem;
+  },
+
+  async datapackCopyGlobalToWorld(
+    instanceId: string,
+    worldFolder: string,
+    fileNames: string[] | null,
+  ): Promise<DataPackCopyResult> {
+    if (isTauriRuntime()) {
+      return commands.datapackCopyGlobalToWorld(instanceId, worldFolder, fileNames);
+    }
+    await delay(140);
+    const globals = (mockDataPacksByScope[`${instanceId}:global`] ?? []).filter(
+      (p) => p.enabled && (!fileNames || fileNames.includes(p.fileName)),
+    );
+    const worldKey = `${instanceId}:world:${worldFolder}`;
+    const worldList = mockDataPacksByScope[worldKey] ?? [];
+    const existingNames = new Set(worldList.map((p) => p.fileName));
+    let copiedCount = 0;
+    let skippedExisting = 0;
+    for (const g of globals) {
+      if (existingNames.has(g.fileName)) {
+        skippedExisting += 1;
+      } else {
+        worldList.unshift({
+          ...structuredClone(g),
+          scope: { kind: "world", worldFolder },
+        });
+        copiedCount += 1;
+      }
+    }
+    mockDataPacksByScope[worldKey] = worldList;
+    return { worldFolder, copiedCount, skippedExisting };
   },
 
   async pickMrpackFile(): Promise<string | null> {

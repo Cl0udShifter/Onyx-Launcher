@@ -26,6 +26,7 @@ import type {
   ContentInstallTarget_Deserialize,
   ContentKind,
   ContentQueueItem_Serialize,
+  DataPackScope,
   InstanceSummary_Serialize,
   ModCategory,
   ModEnvironmentFilter,
@@ -47,6 +48,7 @@ import { ModInstallReviewModal } from "./ModInstallReviewModal";
 interface ModrinthBrowserProps {
   instance: InstanceSummary_Serialize;
   kind: ContentKind;
+  dataPackScope?: DataPackScope;
   installedVersionsByProject: Map<string, string | null>;
   queueItems: ContentQueueItem_Serialize[];
   onCancelQueueItem: (taskId: string) => void;
@@ -86,6 +88,7 @@ const KIND_LABELS: Record<ContentKind, { plural: string; backLabel: string }> = 
 export function ModrinthBrowser({
   instance,
   kind,
+  dataPackScope,
   installedVersionsByProject,
   queueItems,
   onCancelQueueItem,
@@ -378,6 +381,18 @@ export function ModrinthBrowser({
         return next;
       });
       try {
+        if (kind === "datapack") {
+          await api.datapackEnqueueInstall(
+            instance.id,
+            dataPackScope ?? { kind: "global" },
+            title,
+            projectId,
+            exactId,
+            preferredChannel,
+          );
+          onModsChanged?.();
+          return;
+        }
         if (kind === "mod") {
           const analysis = await getOrPrefetchAnalysis(projectId, exactId);
           const hasInstallableOptionals = analysis.optionalDependencies.some(
@@ -401,7 +416,7 @@ export function ModrinthBrowser({
         });
       }
     },
-    [instance.id, kind, preferredChannel, getOrPrefetchAnalysis],
+    [instance.id, kind, dataPackScope, preferredChannel, getOrPrefetchAnalysis, onModsChanged],
   );
 
   async function handleConfirmReview(selectedOptionals: ResolvedDependencyItem_Serialize[]) {

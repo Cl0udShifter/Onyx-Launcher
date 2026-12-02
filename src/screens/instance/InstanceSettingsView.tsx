@@ -88,6 +88,7 @@ export function InstanceSettingsView({
   const [jvmArgs, setJvmArgs] = useState("");
   const [preLaunch, setPreLaunch] = useState("");
   const [postExit, setPostExit] = useState("");
+  const [globalDataPacksPath, setGlobalDataPacksPath] = useState("");
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -133,6 +134,7 @@ export function InstanceSettingsView({
       setJvmArgs((ov.jvmArgs ?? []).join(" "));
       setPreLaunch(ov.preLaunchCommand ?? "");
       setPostExit(ov.postExitCommand ?? "");
+      setGlobalDataPacksPath(ov.globalDataPacksPath ?? "");
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -188,6 +190,8 @@ export function InstanceSettingsView({
       preLaunchCommand: preLaunch.trim() || null,
       postExitCommand: postExit.trim() || null,
       accountId: manifest.overrides.accountId,
+      globalDataPacksEnabled: manifest.overrides.globalDataPacksEnabled,
+      globalDataPacksPath: globalDataPacksPath.trim() || null,
     };
 
     const versionChanged =
@@ -610,6 +614,19 @@ export function InstanceSettingsView({
                 className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[11px] text-onyx-secondary">
+              Pasta Global de Data Packs (opcional, ex.: config/paxi/datapacks)
+            </label>
+            <input
+              type="text"
+              value={globalDataPacksPath}
+              onChange={(e) => setGlobalDataPacksPath(e.target.value)}
+              placeholder="datapacks/ (padrao)"
+              className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
+            />
           </div>
         </div>
       </section>

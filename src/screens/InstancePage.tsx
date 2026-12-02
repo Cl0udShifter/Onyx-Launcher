@@ -7,6 +7,7 @@ import type {
   TaskProgressEvent_Serialize,
 } from "../lib/bindings";
 import type { InstanceTab } from "../components/KineticDock";
+import { InstanceDataPacksView } from "./instance/InstanceDataPacksView";
 import { InstanceLogsView } from "./instance/InstanceLogsView";
 import { InstanceModsView } from "./instance/InstanceModsView";
 import { InstanceOverviewView } from "./instance/InstanceOverviewView";
@@ -19,8 +20,10 @@ import { InstanceWorldsView } from "./instance/InstanceWorldsView";
 interface InstancePageProps {
   instance: InstanceSummary_Serialize;
   tab: InstanceTab;
+  initialDataPackWorld: string | null;
   browsingModrinth: boolean;
   onSetBrowsingModrinth: (open: boolean) => void;
+  onOpenWorldDataPacks: (worldFolder: string) => void;
   globalSettings: GlobalSettings_Serialize | null;
   progress?: TaskProgressEvent_Serialize;
   logs: LogEntry_Serialize[];
@@ -48,8 +51,10 @@ interface InstancePageProps {
 export function InstancePage({
   instance,
   tab,
+  initialDataPackWorld,
   browsingModrinth,
   onSetBrowsingModrinth,
+  onOpenWorldDataPacks,
   globalSettings,
   progress,
   logs,
@@ -108,6 +113,7 @@ export function InstancePage({
         <InstanceWorldsView
           instance={instance}
           onQuickPlayWorld={(folderName) => onLaunch("normal", undefined, folderName)}
+          onOpenDataPacks={onOpenWorldDataPacks}
           onNotify={onNotify}
         />
       );
@@ -144,6 +150,20 @@ export function InstancePage({
           kind="shader"
           browsingModrinth={browsingModrinth}
           onSetBrowsingModrinth={onSetBrowsingModrinth}
+          queueItems={queueItems}
+          onCancelQueueItem={onCancelQueueItem}
+          onClearFinishedQueue={onClearFinishedQueue}
+          onNotify={onNotify}
+        />
+      );
+
+    case "datapacks":
+      return (
+        <InstanceDataPacksView
+          instance={instance}
+          initialWorldFolder={initialDataPackWorld}
+          browsing={browsingModrinth}
+          onSetBrowsing={onSetBrowsingModrinth}
           queueItems={queueItems}
           onCancelQueueItem={onCancelQueueItem}
           onClearFinishedQueue={onClearFinishedQueue}

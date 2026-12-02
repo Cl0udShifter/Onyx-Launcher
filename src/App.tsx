@@ -46,6 +46,7 @@ const INSTANCE_TAB_TITLES: Record<InstanceTab, string> = {
   servers: "Servidores Salvos",
   resourcepacks: "Resourcepacks",
   shaders: "Shaders",
+  datapacks: "Data Packs",
   screenshots: "Capturas de Tela",
   settings: "Configuracoes",
 };
@@ -55,6 +56,7 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
   const [instanceTab, setInstanceTab] = useState<InstanceTab>("overview");
+  const [dataPackWorldFolder, setDataPackWorldFolder] = useState<string | null>(null);
   const [browsingModrinth, setBrowsingModrinth] = useState(false);
   const [instances, setInstances] = useState<InstanceSummary_Serialize[]>([]);
   const [accounts, setAccounts] = useState<Account_Serialize[]>([]);
@@ -556,7 +558,8 @@ export function App() {
     (instanceTab === "console" ||
       instanceTab === "mods" ||
       instanceTab === "resourcepacks" ||
-      instanceTab === "shaders");
+      instanceTab === "shaders" ||
+      (instanceTab === "datapacks" && browsingModrinth));
 
   const dockBackLabel = browsingModrinth
     ? `Voltar para ${INSTANCE_TAB_TITLES[instanceTab]}`
@@ -701,8 +704,14 @@ export function App() {
             <InstancePage
               instance={activeInstance}
               tab={instanceTab}
+              initialDataPackWorld={dataPackWorldFolder}
               browsingModrinth={browsingModrinth}
               onSetBrowsingModrinth={setBrowsingModrinth}
+              onOpenWorldDataPacks={(worldFolder) => {
+                setBrowsingModrinth(false);
+                setDataPackWorldFolder(worldFolder);
+                setInstanceTab("datapacks");
+              }}
               globalSettings={settings}
               progress={progressByInstance[activeInstance.id]}
               logs={logsByInstance[activeInstance.id] ?? []}

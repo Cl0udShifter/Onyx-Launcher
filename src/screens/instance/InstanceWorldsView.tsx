@@ -4,6 +4,7 @@ import {
   Archive,
   Check,
   Copy,
+  Database,
   Files,
   FolderOpen,
   Globe,
@@ -21,6 +22,7 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 interface InstanceWorldsViewProps {
   instance: InstanceSummary_Serialize;
   onQuickPlayWorld: (folderName: string) => void;
+  onOpenDataPacks: (folderName: string) => void;
   onNotify: (
     title: string,
     msg?: string,
@@ -42,6 +44,7 @@ const GAME_MODE_LABELS: Record<WorldSummary_Serialize["gameMode"], string> = {
 export function InstanceWorldsView({
   instance,
   onQuickPlayWorld,
+  onOpenDataPacks,
   onNotify,
 }: InstanceWorldsViewProps) {
   const [worlds, setWorlds] = useState<WorldSummary_Serialize[]>([]);
@@ -248,6 +251,16 @@ export function InstanceWorldsView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenDataPacks(world.folderName)}
+                      title="Gerenciar Data Packs deste mundo"
+                      className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs font-medium text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent"
+                    >
+                      <Database size={13} />
+                      <span>Data Packs</span>
+                    </button>
+
                     <button
                       type="button"
                       disabled={!canQuickPlay || busy}
