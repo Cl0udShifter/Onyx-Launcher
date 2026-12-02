@@ -421,7 +421,7 @@ export function InstanceDataPacksView({
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-45"
           >
             <Download size={14} />
-            <span>Baixar no Modrinth</span>
+            <span>Baixar Data Packs</span>
           </button>
         </div>
       </div>

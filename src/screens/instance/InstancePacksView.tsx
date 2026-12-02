@@ -389,7 +389,7 @@ export function InstancePacksView({
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
           >
             <Download size={14} />
-            <span>Baixar no Modrinth</span>
+            <span>Baixar {labelPlural}</span>
           </button>
         </div>
       </div>
@@ -424,7 +424,7 @@ export function InstancePacksView({
               className="anim-btn mt-1 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
             >
               <Download size={14} />
-              <span>Explorar Modrinth</span>
+              <span>Baixar {labelPlural}</span>
             </button>
           ) : null}
         </div>

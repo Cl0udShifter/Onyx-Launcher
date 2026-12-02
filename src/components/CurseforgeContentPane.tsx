@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Download,
   ExternalLink,
+  Layers,
   Loader2,
   Package,
   Search,
+  Sparkles,
 } from "lucide-react";
 import { api } from "../lib/api";
 import type {
@@ -22,7 +24,6 @@ import type {
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import {
   createTaskId,
-  formatBytes,
   formatDownloads,
   formatRelativeUtc,
 } from "../lib/format";
@@ -90,6 +91,7 @@ export function CurseforgeContentPane({
   const loadingMoreRef = useRef(false);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const selectedHit = hits[selectedIndex] ?? null;
 
@@ -111,7 +113,7 @@ export function CurseforgeContentPane({
           minecraftVersion: instance.minecraftVersion,
           loader: kind === "mod" ? instance.loader : null,
           offset: 0,
-          limit: 25,
+          limit: 30,
           sort,
           categoryId: null,
         })
@@ -131,13 +133,15 @@ export function CurseforgeContentPane({
         .finally(() => {
           if (active && searchEpochRef.current === epoch) setLoadingList(false);
         });
-    }, 180);
+    }, 150);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
   }, [query, sort, kind, instance.minecraftVersion, instance.loader]);
+
+  const hasMore = !exhausted && hits.length > 0 && nextOffsetRef.current < totalCount;
 
   const loadMore = useCallback(() => {
     if (loadingList || loadingMoreRef.current || exhausted || nextOffsetRef.current >= totalCount) {
@@ -155,7 +159,7 @@ export function CurseforgeContentPane({
         minecraftVersion: instance.minecraftVersion,
         loader: kind === "mod" ? instance.loader : null,
         offset,
-        limit: 25,
+        limit: 30,
         sort,
         categoryId: null,
       })
@@ -184,21 +188,30 @@ export function CurseforgeContentPane({
           setLoadingMore(false);
         }
       });
-  }, [loadingList, exhausted, totalCount, query, kind, instance.minecraftVersion, instance.loader, sort]);
+  }, [
+    loadingList,
+    exhausted,
+    totalCount,
+    query,
+    kind,
+    instance.minecraftVersion,
+    instance.loader,
+    sort,
+  ]);
 
   useEffect(() => {
     const root = listScrollRef.current;
     const sentinel = sentinelRef.current;
-    if (!root || !sentinel || exhausted) return;
+    if (!root || !sentinel || !hasMore) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) loadMore();
       },
-      { root, rootMargin: "180px 0px" },
+      { root, rootMargin: "220px 0px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loadMore, exhausted, hits.length]);
+  }, [loadMore, hasMore, hits.length]);
 
   useEffect(() => {
     if (!selectedHit) {
@@ -234,84 +247,148 @@ export function CurseforgeContentPane({
     };
   }, [selectedHit?.modId, instance.minecraftVersion, instance.loader, kind]);
 
-  async function handleInstall(project: CurseforgeProjectSummary_Serialize, explicitFileId?: number) {
-    if (installingModId !== null) return;
-    setError(null);
-    setInstallingModId(project.modId);
+  const handleInstall = useCallback(
+    async (project: CurseforgeProjectSummary_Serialize, explicitFileId?: number) => {
+      if (installingModId !== null) return;
+      setError(null);
+      setInstallingModId(project.modId);
 
-    try {
-      let targetFileId = explicitFileId ?? null;
-      if (targetFileId === null) {
-        const list =
-          selectedHit?.modId === project.modId && files.length > 0
-            ? files
-            : await api.curseforgeListFiles(
-                project.modId,
-                instance.minecraftVersion,
-                kind === "mod" ? instance.loader : null,
-              );
-        if (list.length === 0) {
-          setError({
-            code: "NOT_FOUND",
-            title: "Nenhuma versao compativel",
-            message: `Nenhum arquivo compativel encontrado para ${project.name} (${instance.minecraftVersion}).`,
-          });
-          return;
+      try {
+        let targetFileId = explicitFileId ?? null;
+        if (targetFileId === null) {
+          const list =
+            selectedHit?.modId === project.modId && files.length > 0
+              ? files
+              : await api.curseforgeListFiles(
+                  project.modId,
+                  instance.minecraftVersion,
+                  kind === "mod" ? instance.loader : null,
+                );
+          if (list.length === 0) {
+            setError({
+              code: "NOT_FOUND",
+              title: "Nenhuma versao compativel",
+              message: `Nenhum arquivo compativel encontrado para ${project.name} (${instance.minecraftVersion}).`,
+            });
+            return;
+          }
+          targetFileId = list[0].fileId;
         }
-        targetFileId = list[0].fileId;
-      }
 
-      const taskId = createTaskId("cf-install");
-      setInstallProgress({
-        taskId,
-        kind: "curseforge_install",
-        step: "download",
-        state: "running",
-        current: 0,
-        total: 1,
-        bytesPerSec: null,
-        message: `Instalando ${project.name}...`,
-      });
+        const taskId = createTaskId("cf-install");
+        setInstallProgress({
+          taskId,
+          kind: "curseforge_install",
+          step: "download",
+          state: "running",
+          current: 0,
+          total: 1,
+          bytesPerSec: null,
+          message: `Instalando ${project.name}...`,
+        });
 
-      const res = await api.curseforgeInstallFile(
-        instance.id,
-        project.modId,
-        targetFileId,
-        toCfKind(kind),
-        taskId,
-        (ev) => setInstallProgress(ev),
-      );
+        const res = await api.curseforgeInstallFile(
+          instance.id,
+          project.modId,
+          targetFileId,
+          toCfKind(kind),
+          taskId,
+          (ev) => setInstallProgress(ev),
+        );
 
-      onModsChanged?.();
-      if (res.blockedFiles.length > 0) {
-        setBlockedModalFiles(res.blockedFiles);
-      } else {
-        setInstalledModIds((prev) => new Set(prev).add(project.modId));
-        const fallbackNote =
-          res.modrinthFallbacksUsed > 0
-            ? ` (${res.modrinthFallbacksUsed} via fallback Modrinth)`
-            : "";
-        onNotify("Instalado da CurseForge", `${project.name}${fallbackNote}`);
+        onModsChanged?.();
+        if (res.blockedFiles.length > 0) {
+          setBlockedModalFiles(res.blockedFiles);
+        } else {
+          setInstalledModIds((prev) => new Set(prev).add(project.modId));
+          const fallbackNote =
+            res.modrinthFallbacksUsed > 0
+              ? ` (${res.modrinthFallbacksUsed} via fallback Modrinth)`
+              : "";
+          onNotify("Instalado da CurseForge", `${project.name}${fallbackNote}`);
+        }
+      } catch (err) {
+        const parsed = normalizeCoreError(err);
+        if (parsed.code !== "CANCELLED") {
+          setError(parsed);
+        }
+      } finally {
+        setInstallingModId(null);
+        setInstallProgress(null);
       }
-    } catch (err) {
-      const parsed = normalizeCoreError(err);
-      if (parsed.code !== "CANCELLED") {
-        setError(parsed);
+    },
+    [
+      installingModId,
+      selectedHit?.modId,
+      files,
+      instance.id,
+      instance.minecraftVersion,
+      instance.loader,
+      kind,
+      onModsChanged,
+      onNotify,
+    ],
+  );
+
+  // Keyboard navigation matching ModrinthBrowser (ArrowUp / ArrowDown + Enter)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (blockedModalFiles.length > 0) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (hits.length === 0) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (tag === "BUTTON") (e.target as HTMLElement).blur();
+        setSelectedIndex((prev) => {
+          const next = Math.min(hits.length - 1, prev + 1);
+          rowRefs.current[next]?.scrollIntoView({ block: "nearest" });
+          if (next >= hits.length - 5) {
+            loadMore();
+          }
+          return next;
+        });
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (tag === "BUTTON") (e.target as HTMLElement).blur();
+        setSelectedIndex((prev) => {
+          const next = Math.max(0, prev - 1);
+          rowRefs.current[next]?.scrollIntoView({ block: "nearest" });
+          return next;
+        });
+      } else if (e.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
+        const mod = hits[selectedIndex];
+        if (mod && !installedModIds.has(mod.modId)) {
+          e.preventDefault();
+          handleInstall(mod);
+        }
       }
-    } finally {
-      setInstallingModId(null);
-      setInstallProgress(null);
     }
-  }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hits, selectedIndex, installedModIds, blockedModalFiles.length, loadMore, handleInstall]);
 
-  const chosenFileId =
-    selectedFileId === "auto"
-      ? files[0]?.fileId
-      : Number(selectedFileId) || files[0]?.fileId;
+  const activeFile = useMemo(() => {
+    if (selectedFileId === "auto") return files[0] ?? null;
+    return files.find((f) => String(f.fileId) === selectedFileId) ?? files[0] ?? null;
+  }, [files, selectedFileId]);
+
+  const requiredDepsCount = useMemo(
+    () => (activeFile ? activeFile.dependencies.filter((d) => d.relationType === 3).length : 0),
+    [activeFile],
+  );
+
+  const selectedInstalled = selectedHit ? installedModIds.has(selectedHit.modId) : false;
+
+  function openLink(e: React.MouseEvent, url: string) {
+    e.preventDefault();
+    api.openExternalUrl(url).catch(() => {});
+  }
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Top Toolbar */}
+      {/* Top Filter Toolbar (identical structure to ModrinthBrowser) */}
       <div className="shrink-0 space-y-2.5 border-b border-onyx-border bg-onyx-dock/80 px-5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -358,203 +435,290 @@ export function CurseforgeContentPane({
         ) : null}
       </div>
 
-      {/* Split Pane */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
-        {/* Left: Results List */}
-        <div
-          ref={listScrollRef}
-          className="min-h-0 overflow-y-auto border-r border-onyx-border bg-onyx-canvas/40 p-3 md:col-span-5"
+      {/* Prism-Style Split Pane (identical proportions and classes to ModrinthBrowser) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <section
+          aria-label="Lista da CurseForge"
+          className="flex w-[356px] shrink-0 flex-col border-r border-onyx-border bg-onyx-canvas"
         >
-          {loadingList ? (
-            <div className="flex h-48 items-center justify-center text-xs text-onyx-muted">
-              <Loader2 size={16} className="spin-fast mr-2 text-onyx-accent" />
-              Buscando na CurseForge...
-            </div>
-          ) : hits.length === 0 ? (
-            <div className="flex h-48 flex-col items-center justify-center gap-2 text-center text-xs text-onyx-muted">
-              <Package size={20} className="text-onyx-muted/60" />
-              <span>Nenhum resultado encontrado para {instance.minecraftVersion}.</span>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {hits.map((hit, idx) => {
-                const selected = idx === selectedIndex;
-                const isInstalling = installingModId === hit.modId;
-                const isInstalled = installedModIds.has(hit.modId);
+          <div className="flex items-center justify-between border-b border-onyx-border px-3.5 py-2 text-[11px] text-onyx-muted">
+            <span>{loadingList ? "Buscando..." : `${totalCount} resultados`}</span>
+            <span className="font-mono-tech">Setas + Enter</span>
+          </div>
+
+          <div
+            ref={listScrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
+                loadMore();
+              }
+            }}
+            className="flex-1 space-y-1.5 overflow-y-auto p-2.5"
+          >
+            {loadingList ? (
+              [0, 1, 2, 3, 4, 5].map((k) => (
+                <div
+                  key={k}
+                  className="h-16 rounded-xl border border-onyx-border bg-onyx-surface/70 opacity-60"
+                />
+              ))
+            ) : hits.length === 0 ? (
+              <div className="py-12 text-center">
+                <Sparkles size={22} className="mx-auto text-onyx-muted" />
+                <p className="mt-2 text-xs font-medium text-onyx-ink">
+                  Nenhum resultado encontrado
+                </p>
+                <p className="mt-1 text-[11px] text-onyx-muted">
+                  Tente ajustar os filtros ou a busca.
+                </p>
+              </div>
+            ) : (
+              hits.map((mod, idx) => {
+                const isSelected = idx === selectedIndex;
+                const isInstalling = installingModId === mod.modId;
+                const isInstalled = installedModIds.has(mod.modId);
+
                 return (
                   <div
-                    key={hit.modId}
-                    onClick={() => setSelectedIndex(idx)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelectedIndex(idx);
-                      }
+                    key={mod.modId}
+                    ref={(el) => {
+                      rowRefs.current[idx] = el;
                     }}
-                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors ${
-                      selected
-                        ? "border-onyx-accent/55 bg-onyx-surface"
-                        : "border-onyx-border/70 bg-onyx-surface/50 hover:border-onyx-border-strong hover:bg-onyx-surface"
+                    onClick={() => setSelectedIndex(idx)}
+                    className={`anim-card flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 ${
+                      isSelected
+                        ? "onyx-facet border-onyx-accent/55 bg-onyx-hover"
+                        : "border-onyx-border bg-onyx-surface hover:border-onyx-border-strong"
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      {hit.iconUrl ? (
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {mod.iconUrl ? (
                         <img
-                          src={hit.iconUrl}
-                          alt={hit.name}
-                          className="h-10 w-10 shrink-0 rounded-lg border border-onyx-border object-cover"
+                          src={mod.iconUrl}
+                          alt=""
+                          loading="lazy"
+                          className="h-9 w-9 shrink-0 rounded-lg border border-onyx-border object-cover"
                         />
                       ) : (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-muted">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-onyx-border bg-onyx-raised text-onyx-accent">
                           <Package size={16} />
                         </div>
                       )}
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-onyx-ink">{hit.name}</p>
-                        <p className="mt-0.5 truncate text-[11px] text-onyx-secondary">
-                          {hit.summary}
-                        </p>
-                        <p className="font-mono-tech mt-0.5 text-[10px] text-onyx-muted">
-                          {hit.author} · {formatDownloads(hit.downloadCount ?? 0)}
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-onyx-ink">
+                            {mod.name}
+                          </span>
+                          {isInstalled ? (
+                            <span className="font-mono-tech shrink-0 rounded bg-onyx-accent/15 px-1 py-0.5 text-[9px] font-semibold text-onyx-accent">
+                              INSTALADO
+                            </span>
+                          ) : isInstalling ? (
+                            <span className="font-mono-tech shrink-0 rounded bg-status-running/15 px-1 py-0.5 text-[9px] font-semibold text-status-running">
+                              BAIXANDO
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 line-clamp-1 text-[11px] text-onyx-muted">
+                          {mod.summary}
                         </p>
                       </div>
                     </div>
 
                     <button
                       type="button"
-                      disabled={installingModId !== null || isInstalled}
+                      disabled={installingModId !== null}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleInstall(hit);
+                        handleInstall(mod);
                       }}
-                      className={`anim-btn inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium disabled:opacity-50 ${
-                        isInstalled
-                          ? "border-onyx-accent/40 bg-onyx-accent/15 text-onyx-accent"
-                          : "border-onyx-border bg-onyx-canvas text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent"
+                      title={isInstalling ? "Instalando..." : `Baixar ${mod.name}`}
+                      aria-label={`Baixar ${mod.name}`}
+                      className={`anim-btn flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border disabled:cursor-default ${
+                        isInstalling
+                          ? "border-onyx-accent/40 bg-onyx-accent/14 text-onyx-accent"
+                          : isInstalled
+                            ? "border-onyx-border bg-onyx-canvas text-onyx-accent hover:border-onyx-accent/50"
+                            : "border-onyx-border-strong bg-onyx-raised text-onyx-ink hover:border-onyx-accent hover:bg-onyx-accent hover:text-onyx-on-accent"
                       }`}
                     >
                       {isInstalling ? (
-                        <Loader2 size={12} className="spin-fast text-onyx-accent" />
+                        <Loader2 size={14} className="spin-fast" />
                       ) : isInstalled ? (
-                        <Check size={12} />
+                        <Check size={14} />
                       ) : (
-                        <Download size={12} />
+                        <Download size={14} />
                       )}
-                      <span>{isInstalled ? "Instalado" : "Instalar"}</span>
                     </button>
                   </div>
                 );
-              })}
+              })
+            )}
 
-              <div ref={sentinelRef} className="flex h-8 items-center justify-center text-[11px] text-onyx-muted">
+            {!loadingList && hits.length > 0 ? (
+              <div ref={sentinelRef} className="py-3 text-center text-[11px] text-onyx-muted">
                 {loadingMore ? (
                   <span className="inline-flex items-center gap-1.5">
                     <Loader2 size={12} className="spin-fast text-onyx-accent" />
                     Carregando mais...
                   </span>
-                ) : null}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right: Detail Pane */}
-        <div className="min-h-0 overflow-y-auto p-5 md:col-span-7">
-          {!selectedHit ? (
-            <div className="flex h-full items-center justify-center text-xs text-onyx-muted">
-              Selecione um item para ver detalhes e versoes.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-3.5">
-                  {selectedHit.iconUrl ? (
-                    <img
-                      src={selectedHit.iconUrl}
-                      alt={selectedHit.name}
-                      className="h-14 w-14 shrink-0 rounded-xl border border-onyx-border object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-onyx-border bg-onyx-surface text-onyx-accent">
-                      <Package size={22} />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <h2 className="text-base font-semibold text-onyx-ink">{selectedHit.name}</h2>
-                    <p className="mt-0.5 text-xs text-onyx-secondary">{selectedHit.summary}</p>
-                    <div className="font-mono-tech mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-onyx-muted">
-                      <span>por {selectedHit.author}</span>
-                      <span>· {formatDownloads(selectedHit.downloadCount ?? 0)} downloads</span>
-                      {selectedHit.websiteUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => api.openExternalUrl(selectedHit.websiteUrl!).catch(() => {})}
-                          className="inline-flex cursor-pointer items-center gap-1 text-onyx-accent hover:underline"
-                        >
-                          <ExternalLink size={11} />
-                          CurseForge
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Version picker + Install */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-onyx-border bg-onyx-surface p-3">
-                <select
-                  value={selectedFileId}
-                  onChange={(e) => setSelectedFileId(e.target.value)}
-                  disabled={loadingDetail || files.length === 0}
-                  aria-label="Selecionar versao"
-                  className="font-mono-tech h-8 min-w-0 flex-1 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none disabled:opacity-50"
-                >
-                  <option value="auto" className="bg-onyx-dock">
-                    {files.length > 0
-                      ? `Auto (${files[0].displayName})`
-                      : loadingDetail
-                        ? "Carregando versoes..."
-                        : "Nenhuma versao compativel"}
-                  </option>
-                  {files.map((f) => (
-                    <option key={f.fileId} value={String(f.fileId)} className="bg-onyx-dock">
-                      {f.displayName} · {f.releaseType} · {formatBytes(f.fileLength)} ·{" "}
-                      {formatRelativeUtc(f.fileDateUtc)}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  disabled={installingModId !== null || !chosenFileId}
-                  onClick={() => handleInstall(selectedHit, chosenFileId)}
-                  className="anim-btn inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
-                >
-                  {installingModId === selectedHit.modId ? (
-                    <Loader2 size={13} className="spin-fast" />
-                  ) : (
-                    <Download size={13} />
-                  )}
-                  <span>Instalar</span>
-                </button>
-              </div>
-
-              {/* Description */}
-              <div className="rounded-xl border border-onyx-border bg-onyx-surface/60 p-4">
-                {loadingDetail ? (
-                  <div className="flex h-24 items-center justify-center text-xs text-onyx-muted">
-                    <Loader2 size={14} className="spin-fast mr-2 text-onyx-accent" />
-                    Carregando descricao...
-                  </div>
+                ) : hasMore ? (
+                  <span>
+                    Role para carregar mais ({hits.length} de {totalCount})
+                  </span>
                 ) : (
-                  <SanitizedHtmlBody html={detail?.descriptionHtml ?? ""} />
+                  <span>Fim dos resultados ({hits.length})</span>
                 )}
               </div>
+            ) : null}
+          </div>
+        </section>
+
+        {/* Right Pane (identical layout and sticky footer to ModrinthBrowser) */}
+        <section
+          aria-label="Pagina do projeto"
+          className="flex min-w-0 flex-1 flex-col bg-onyx-canvas"
+        >
+          {!selectedHit ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+              <Package size={28} className="text-onyx-muted" />
+              <p className="mt-2 text-xs font-medium text-onyx-secondary">
+                Selecione um item a esquerda para visualizar a pagina completa.
+              </p>
             </div>
+          ) : (
+            <>
+              <div className="flex-1 space-y-5 overflow-y-auto p-6">
+                <div className="flex items-start justify-between gap-4 border-b border-onyx-border pb-4">
+                  <div className="flex min-w-0 items-start gap-3.5">
+                    {selectedHit.iconUrl ? (
+                      <img
+                        src={selectedHit.iconUrl}
+                        alt=""
+                        className="h-14 w-14 shrink-0 rounded-2xl border border-onyx-border object-cover"
+                      />
+                    ) : (
+                      <div className="onyx-facet flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-onyx-border bg-onyx-surface text-onyx-accent">
+                        <Package size={26} />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <h2 className="text-lg font-bold tracking-tight text-onyx-ink">
+                        {detail?.summary.name ?? selectedHit.name}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-onyx-secondary">
+                        {detail?.summary.summary ?? selectedHit.summary}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono-tech text-[11px] text-onyx-muted">
+                          por {selectedHit.author}
+                        </span>
+                        {(detail?.summary.categories ?? selectedHit.categories)
+                          .slice(0, 5)
+                          .map((cat) => (
+                            <span
+                              key={cat}
+                              className="rounded-md border border-onyx-border bg-onyx-surface px-1.5 py-0.5 text-[10px] capitalize text-onyx-secondary"
+                            >
+                              {cat}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {activeFile ? (
+                    <span className="font-mono-tech shrink-0 text-[11px] text-onyx-muted">
+                      Atualizado {formatRelativeUtc(activeFile.fileDateUtc)}
+                    </span>
+                  ) : null}
+                </div>
+
+                {loadingDetail ? (
+                  <div className="space-y-3">
+                    <div className="h-32 rounded-xl border border-onyx-border bg-onyx-surface/70 opacity-60" />
+                    <div className="h-24 rounded-xl border border-onyx-border bg-onyx-surface/70 opacity-60" />
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-onyx-border bg-onyx-surface/40 p-5">
+                    <SanitizedHtmlBody html={detail?.descriptionHtml ?? ""} />
+                  </div>
+                )}
+              </div>
+
+              <footer className="onyx-facet shrink-0 border-t border-onyx-border bg-onyx-dock px-5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-onyx-secondary">
+                    <span className="font-mono-tech inline-flex items-center gap-1 text-onyx-ink">
+                      <Download size={12} className="text-onyx-accent" />
+                      {formatDownloads(
+                        detail?.summary.downloadCount ?? selectedHit.downloadCount ?? 0,
+                      )}
+                    </span>
+                    <span className="font-mono-tech inline-flex items-center gap-1">
+                      <Layers size={12} className="text-onyx-muted" />
+                      {requiredDepsCount} dep
+                    </span>
+
+                    {selectedHit.websiteUrl ? (
+                      <div className="flex items-center gap-2 border-l border-onyx-border pl-3">
+                        <a
+                          href={selectedHit.websiteUrl}
+                          onClick={(e) => openLink(e, selectedHit.websiteUrl!)}
+                          title="Abrir na CurseForge"
+                          className="inline-flex cursor-pointer items-center gap-1 hover:text-onyx-accent"
+                        >
+                          <span>CurseForge</span>
+                          <ExternalLink size={11} />
+                        </a>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedFileId}
+                      onChange={(e) => setSelectedFileId(e.target.value)}
+                      disabled={loadingDetail || files.length === 0}
+                      aria-label="Versao"
+                      className="font-mono-tech h-8 max-w-[220px] rounded-lg border border-onyx-border bg-onyx-surface px-2 text-[11px] text-onyx-ink focus:border-onyx-accent focus:outline-none disabled:opacity-50"
+                    >
+                      <option value="auto" className="bg-onyx-dock">
+                        {files.length > 0
+                          ? `Auto (${files[0].displayName})`
+                          : loadingDetail
+                            ? "Carregando..."
+                            : "Sem versoes"}
+                      </option>
+                      {files.map((f) => (
+                        <option key={f.fileId} value={String(f.fileId)} className="bg-onyx-dock">
+                          {f.displayName} ({f.releaseType})
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={installingModId !== null || !activeFile}
+                      onClick={() => handleInstall(selectedHit, activeFile?.fileId)}
+                      className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {installingModId === selectedHit.modId ? (
+                        <Loader2 size={13} className="spin-fast" />
+                      ) : selectedInstalled ? (
+                        <Check size={13} />
+                      ) : (
+                        <Download size={13} />
+                      )}
+                      <span>{selectedInstalled ? "Instalado" : "Baixar"}</span>
+                    </button>
+                  </div>
+                </div>
+              </footer>
+            </>
           )}
-        </div>
+        </section>
       </div>
 
       <CurseforgeBlockedFilesModal
