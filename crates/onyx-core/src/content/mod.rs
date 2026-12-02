@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod datapacks;
 pub mod deps;
 pub mod mrpack;
@@ -24,6 +25,10 @@ use crate::meta::LoaderKind;
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient, compute_file_hash};
 use crate::storage::{ContentIndexRecord, DataPaths, Database};
 
+pub use archive::{
+    InstanceArchiveFormat, InstanceArchiveInspectResult, InstanceExportZipInput,
+    InstanceExportZipResult, InstanceImportArchiveInput, InstanceImportArchiveResult,
+};
 pub use datapacks::{DataPackCopyResult, DataPackItem, DataPackScope};
 pub use deps::{
     DependentModItem, InstanceDependencyReport, MissingDependencyItem, ModConflictDirection,

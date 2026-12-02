@@ -146,6 +146,13 @@ Subtipos de erro:
 - `InstanceContentCounts`: `{ modsEnabled: u32, modsTotal: u32, worldsCount: u32, serversCount: u32, resourcepacksCount: u32, shaderpacksCount: u32, screenshotsCount: u32 }`.
 - `PlaytimeSessionDto`: `{ id: String, startedAtUtc: String, endedAtUtc: String, durationSecs: u64 }`.
 - `InstanceOverview`: `{ manifest: InstanceManifest, runState: InstanceRunState, counts: InstanceContentCounts, diskUsageBytes: u64, recentSessions: Vec<PlaytimeSessionDto>, effectiveMemory: MemoryOverride, memoryIsOverride: bool, effectiveJava: Option<JavaInstallation>, javaIsOverride: bool, supportsQuickPlay: bool }`.
+- **Importação e Exportação de Instâncias (`.zip` Onyx, Prism/MultiMC e `.mrpack`)**:
+  - `InstanceArchiveFormat`: `"onyx" | "prism" | "modrinth" | "curseforge"`
+  - `InstanceArchiveInspectResult`: `{ format: InstanceArchiveFormat, supported: bool, unsupportedReason: Option<String>, name: String, minecraftVersion: String, loader: LoaderKind, loaderVersion: Option<String>, summary: Option<String>, filesCount: u32, totalUncompressedBytes: u64, rootPrefix: Option<String> }`
+  - `InstanceImportArchiveInput`: `{ name?: Option<String>, groupId?: Option<String>, iconKey?: Option<String>, mrpackOptionalPolicy?: Option<MrpackOptionalPolicy>, mrpackSelectedOptionalPaths?: Option<Vec<String>> }`
+  - `InstanceImportArchiveResult`: `{ format: InstanceArchiveFormat, manifest: InstanceManifest, filesExtracted: u32 }`
+  - `InstanceExportZipInput`: `{ outputPath: String, includeMods?: bool, includeConfig?: bool, includeResourcepacks?: bool, includeShaderpacks?: bool, includeDatapacks?: bool, includeSaves?: bool, includeScreenshots?: bool, includeOptionsTxt?: bool, includeServersDat?: bool, includeLogs?: bool, excludePaths?: Option<Vec<String>> }`
+  - `InstanceExportZipResult`: `{ outputPath: String, filesPacked: u32, totalSizeBytes: u64 }`
 
 ### 4.6 Launch e Logs
 - `LaunchMode`: `"normal" | "offline" | "demo"`
@@ -277,6 +284,9 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `instance_update(id: String, patch: UpdateInstanceInput) -> InstanceManifest` (suporta alterar `minecraftVersion`/`loader`/`loaderVersion` quando a instância não estiver rodando)
 - `instance_delete(id: String, move_to_trash: bool) -> ()`
 - `instance_open_folder(id: String) -> ()`
+- `instance_inspect_archive(archive_path: String) -> InstanceArchiveInspectResult` (detecta automaticamente `.zip` Onyx `instance.json`, Prism/MultiMC `instance.cfg` + `mmc-pack.json`, Modrinth `modrinth.index.json` ou CurseForge `manifest.json`, inclusive em subpasta raiz, validando contra path traversal)
+- `instance_import_archive(archive_path: String, input: InstanceImportArchiveInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceImportArchiveResult` (importa `.zip` Onyx, Prism/MultiMC convertendo overrides portáveis e normalizando `.minecraft/` legado para `minecraft/`, ou delega `.mrpack` para o motor Modrinth; sempre gera novo ULID, zera playtime e sanitiza `javaPath`/`accountId`; rollback automático em falha/cancelamento)
+- `instance_export_zip(instance_id: String, input: InstanceExportZipInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceExportZipResult` (exporta `.zip` Onyx com filtros booleanos de pastas/arquivos + `excludePaths`, sanitizando playtime, `javaPath` e `accountId`, escrita atômica `.onyx.tmp`; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `group_list() -> Vec<InstanceGroup>`
 - `group_upsert(group: InstanceGroup) -> InstanceGroup`
 - `group_delete(id: String) -> ()`

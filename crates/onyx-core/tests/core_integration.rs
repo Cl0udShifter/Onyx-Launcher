@@ -5604,3 +5604,278 @@ async fn datapacks_world_and_global_crud_custom_path_modrinth_install_copy_and_r
     assert_eq!(inc.version.as_deref(), Some("5.4.4"));
     assert!(inc.has_data_dir);
 }
+
+#[tokio::test]
+async fn instance_archive_inspect_import_prism_onyx_curseforge_and_export_with_sanitization() {
+    use onyx_core::content::{
+        InstanceArchiveFormat, InstanceExportZipInput, InstanceImportArchiveInput,
+    };
+    use onyx_core::instance::{InstanceOverrides, InstanceRunState, UpdateInstanceInput};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let (dir, core) = setup_test_core();
+
+    // 1. Create an Onyx instance with playtime, local javaPath, accountId, and mixed folders
+    let orig = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "OnyxExportSource".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: Some("crystal".to_string()),
+            group_id: None,
+            notes: Some("Portable notes".to_string()),
+        })
+        .unwrap();
+    core.instances
+        .update(
+            &orig.id,
+            UpdateInstanceInput {
+                overrides: Some(InstanceOverrides {
+                    java_path: Some("C:\\Users\\Secret\\jdk-21\\bin\\javaw.exe".to_string()),
+                    account_id: Some("acct_secret_123".to_string()),
+                    jvm_args: Some(vec!["-XX:+UseG1GC".to_string()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    core.instances.mark_launched(&orig.id, 7200).unwrap();
+
+    let game_root = core.paths.instance_game_root(&orig.id);
+    std::fs::create_dir_all(game_root.join("mods")).unwrap();
+    std::fs::create_dir_all(game_root.join("config")).unwrap();
+    std::fs::create_dir_all(game_root.join("saves/World1")).unwrap();
+    std::fs::create_dir_all(game_root.join("screenshots")).unwrap();
+    std::fs::create_dir_all(game_root.join("logs")).unwrap();
+    std::fs::write(game_root.join("mods/sodium.jar"), b"sodium-bytes").unwrap();
+    std::fs::write(game_root.join("config/app.toml"), b"fps=true").unwrap();
+    std::fs::write(game_root.join("options.txt"), b"fov:90").unwrap();
+    std::fs::write(game_root.join("saves/World1/level.dat"), b"world").unwrap();
+    std::fs::write(game_root.join("screenshots/s1.png"), b"png").unwrap();
+    std::fs::write(game_root.join("logs/latest.log"), b"log").unwrap();
+
+    // Running guard blocks export
+    let export_path = dir.path().join("onyx-export.zip");
+    core.instances
+        .set_run_state(&orig.id, InstanceRunState::Running);
+    assert!(matches!(
+        core.content.export_instance_zip(
+            &orig.id,
+            InstanceExportZipInput {
+                output_path: export_path.to_string_lossy().to_string(),
+                include_mods: true,
+                include_config: true,
+                include_resourcepacks: true,
+                include_shaderpacks: true,
+                include_datapacks: true,
+                include_saves: false,
+                include_screenshots: false,
+                include_options_txt: true,
+                include_servers_dat: false,
+                include_logs: false,
+                exclude_paths: None,
+            },
+            "t-exp-conflict",
+            &CancellationToken::new(),
+            |_| {},
+        ),
+        Err(CoreError::Conflict { .. })
+    ));
+    core.instances
+        .set_run_state(&orig.id, InstanceRunState::Idle);
+
+    // Export cleanly
+    let exported = core
+        .content
+        .export_instance_zip(
+            &orig.id,
+            InstanceExportZipInput {
+                output_path: export_path.to_string_lossy().to_string(),
+                include_mods: true,
+                include_config: true,
+                include_resourcepacks: true,
+                include_shaderpacks: true,
+                include_datapacks: true,
+                include_saves: false,
+                include_screenshots: false,
+                include_options_txt: true,
+                include_servers_dat: false,
+                include_logs: false,
+                exclude_paths: None,
+            },
+            "t-exp-ok",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(exported.files_packed, 4); // instance.json + mods/sodium.jar + config/app.toml + options.txt
+    assert!(exported.total_size_bytes > 0);
+
+    // Inspect and re-import Onyx .zip
+    let onyx_inspect = core
+        .content
+        .inspect_instance_archive(&export_path.to_string_lossy())
+        .unwrap();
+    assert_eq!(onyx_inspect.format, InstanceArchiveFormat::Onyx);
+    assert!(onyx_inspect.supported);
+    assert_eq!(onyx_inspect.minecraft_version, "1.21.4");
+    assert_eq!(onyx_inspect.loader, LoaderKind::Fabric);
+
+    let reimported = core
+        .content
+        .import_instance_archive(
+            &export_path.to_string_lossy(),
+            InstanceImportArchiveInput {
+                name: Some("OnyxReimported".to_string()),
+                ..Default::default()
+            },
+            "t-imp-onyx",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(reimported.format, InstanceArchiveFormat::Onyx);
+    assert_ne!(reimported.manifest.id, orig.id);
+    assert_eq!(reimported.manifest.total_playtime_secs, 0);
+    assert!(reimported.manifest.last_launched_at_utc.is_none());
+    assert!(reimported.manifest.overrides.java_path.is_none());
+    assert!(reimported.manifest.overrides.account_id.is_none());
+    assert_eq!(
+        reimported.manifest.overrides.jvm_args.as_deref(),
+        Some(&["-XX:+UseG1GC".to_string()][..])
+    );
+    let re_root = core.paths.instance_game_root(&reimported.manifest.id);
+    assert!(re_root.join("mods/sodium.jar").is_file());
+    assert!(re_root.join("config/app.toml").is_file());
+    assert!(re_root.join("options.txt").is_file());
+    assert!(!re_root.join("saves/World1/level.dat").exists());
+    assert!(!re_root.join("screenshots/s1.png").exists());
+    assert!(!re_root.join("logs/latest.log").exists());
+
+    // 2. Build & import Prism/MultiMC .zip wrapped in subfolder with legacy `.minecraft/`
+    let prism_zip_path = dir.path().join("prism-pack.zip");
+    {
+        let f = std::fs::File::create(&prism_zip_path).unwrap();
+        let mut z = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let cfg = "\
+name=Prism NeoForge Pack
+notes=Line1\\nLine2
+OverrideMemory=true
+MinMemAlloc=1024
+MaxMemAlloc=6144
+OverrideJavaArgs=true
+JvmArgs=-XX:+UseZGC -XX:+ZGenerational
+JavaPath=C:/Users/OldUser/java/bin/javaw.exe
+";
+        let mmc_pack = serde_json::json!({
+            "formatVersion": 1,
+            "components": [
+                { "uid": "net.minecraft", "version": "1.21.1" },
+                { "uid": "net.neoforged", "version": "21.1.92" }
+            ]
+        })
+        .to_string();
+        z.start_file("MyPrismPack/instance.cfg", opts).unwrap();
+        z.write_all(cfg.as_bytes()).unwrap();
+        z.start_file("MyPrismPack/mmc-pack.json", opts).unwrap();
+        z.write_all(mmc_pack.as_bytes()).unwrap();
+        z.start_file("MyPrismPack/.minecraft/mods/create.jar", opts)
+            .unwrap();
+        z.write_all(b"create-mod-bytes").unwrap();
+        z.start_file("MyPrismPack/.minecraft/config/create.toml", opts)
+            .unwrap();
+        z.write_all(b"kinetic=true").unwrap();
+        z.finish().unwrap();
+    }
+
+    let prism_inspect = core
+        .content
+        .inspect_instance_archive(&prism_zip_path.to_string_lossy())
+        .unwrap();
+    assert_eq!(prism_inspect.format, InstanceArchiveFormat::Prism);
+    assert!(prism_inspect.supported);
+    assert_eq!(prism_inspect.root_prefix.as_deref(), Some("MyPrismPack"));
+    assert_eq!(prism_inspect.minecraft_version, "1.21.1");
+    assert_eq!(prism_inspect.loader, LoaderKind::NeoForge);
+    assert_eq!(prism_inspect.loader_version.as_deref(), Some("21.1.92"));
+
+    let prism_imported = core
+        .content
+        .import_instance_archive(
+            &prism_zip_path.to_string_lossy(),
+            InstanceImportArchiveInput::default(),
+            "t-imp-prism",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(prism_imported.format, InstanceArchiveFormat::Prism);
+    assert_eq!(prism_imported.manifest.name, "Prism NeoForge Pack");
+    assert_eq!(
+        prism_imported.manifest.overrides.memory.as_ref().unwrap().max_mb,
+        6144
+    );
+    assert!(prism_imported.manifest.overrides.java_path.is_none());
+    let p_root = core.paths.instance_game_root(&prism_imported.manifest.id);
+    assert!(p_root.join("mods/create.jar").is_file());
+    assert!(p_root.join("config/create.toml").is_file());
+    assert_eq!(
+        core.content
+            .list_installed_mods(&prism_imported.manifest.id)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 3. CurseForge manifest.json is detected clearly and rejected on import until CF API is enabled
+    let cf_zip_path = dir.path().join("cf-pack.zip");
+    {
+        let f = std::fs::File::create(&cf_zip_path).unwrap();
+        let mut z = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let cf_manifest = serde_json::json!({
+            "manifestType": "minecraftModpack",
+            "manifestVersion": 1,
+            "name": "All The Mods",
+            "version": "1.2.3",
+            "minecraft": {
+                "version": "1.21.1",
+                "modLoaders": [{ "id": "neoforge-21.1.92", "primary": true }]
+            },
+            "files": []
+        })
+        .to_string();
+        z.start_file("manifest.json", opts).unwrap();
+        z.write_all(cf_manifest.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+
+    let cf_inspect = core
+        .content
+        .inspect_instance_archive(&cf_zip_path.to_string_lossy())
+        .unwrap();
+    assert_eq!(cf_inspect.format, InstanceArchiveFormat::Curseforge);
+    assert!(!cf_inspect.supported);
+    assert!(cf_inspect.unsupported_reason.is_some());
+
+    assert!(matches!(
+        core.content
+            .import_instance_archive(
+                &cf_zip_path.to_string_lossy(),
+                InstanceImportArchiveInput::default(),
+                "t-imp-cf",
+                &CancellationToken::new(),
+                |_| {},
+            )
+            .await,
+        Err(CoreError::Validation { .. })
+    ));
+}

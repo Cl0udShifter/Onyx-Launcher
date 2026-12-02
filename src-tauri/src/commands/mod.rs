@@ -9,12 +9,14 @@ use onyx_core::auth::{
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
     ContentQueueUpdatedEvent, DataPackCopyResult, DataPackItem, DataPackScope, InstallModResult,
-    InstalledMod, InstalledModVersionsResponse, InstanceDependencyReport, LocalPackItem,
-    ModCategory, ModDependentsImpact, ModImpactAction, ModInstallAnalysis, ModProjectDetail,
-    ModSearchQuery, ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse,
-    ModVersionSummary, ModpackSearchQuery, MrpackExportInput, MrpackExportResult,
-    MrpackImportInput, MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult,
-    MrpackUpdateInput, MrpackUpdateResult, ReleaseChannel,
+    InstalledMod, InstalledModVersionsResponse, InstanceArchiveInspectResult,
+    InstanceDependencyReport, InstanceExportZipInput, InstanceExportZipResult,
+    InstanceImportArchiveInput, InstanceImportArchiveResult, LocalPackItem, ModCategory,
+    ModDependentsImpact, ModImpactAction, ModInstallAnalysis, ModProjectDetail, ModSearchQuery,
+    ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary,
+    ModpackSearchQuery, MrpackExportInput, MrpackExportResult, MrpackImportInput,
+    MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult, MrpackUpdateInput,
+    MrpackUpdateResult, ReleaseChannel,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
@@ -1158,6 +1160,54 @@ pub fn datapack_copy_global_to_world(
 ) -> CoreResult<DataPackCopyResult> {
     core.content
         .copy_global_datapacks_to_world(&instance_id, &world_folder, file_names.as_deref())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn instance_inspect_archive(
+    core: State<'_, OnyxCore>,
+    archive_path: String,
+) -> CoreResult<InstanceArchiveInspectResult> {
+    core.content.inspect_instance_archive(&archive_path)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_import_archive(
+    core: State<'_, OnyxCore>,
+    archive_path: String,
+    input: InstanceImportArchiveInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<InstanceImportArchiveResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .import_instance_archive(&archive_path, input, &task_id, &cancel, move |ev| {
+            let _ = on_progress.send(ev);
+        })
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_export_zip(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    input: InstanceExportZipInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<InstanceExportZipResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .export_instance_zip(&instance_id, input, &task_id, &cancel, move |ev| {
+            let _ = on_progress.send(ev);
+        });
+    core.tasks.finish(&task_id);
+    res
 }
 
 #[tauri::command]

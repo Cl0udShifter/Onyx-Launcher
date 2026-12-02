@@ -45,6 +45,9 @@ export const commands = {
 	instanceUpdate: (id: string, patch: UpdateInstanceInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<InstanceManifest_Serialize>("instance_update", { id, patch }, options),
 	instanceDelete: (id: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_delete", { id, moveToTrash }, options),
 	instanceOpenFolder: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_open_folder", { id }, options),
+	instanceInspectArchive: (archivePath: string, options?: InvokeOptions) => __TAURI_INVOKE<InstanceArchiveInspectResult_Serialize>("instance_inspect_archive", { archivePath }, options),
+	instanceImportArchive: (archivePath: string, input: InstanceImportArchiveInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceImportArchiveResult_Serialize>("instance_import_archive", { archivePath, input, taskId, onProgress }, options),
+	instanceExportZip: (instanceId: string, input: InstanceExportZipInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceExportZipResult>("instance_export_zip", { instanceId, input, taskId, onProgress }, options),
 	groupList: (options?: InvokeOptions) => __TAURI_INVOKE<InstanceGroup[]>("group_list", undefined, options),
 	groupUpsert: (group: InstanceGroup, options?: InvokeOptions) => __TAURI_INVOKE<InstanceGroup>("group_upsert", { group }, options),
 	groupDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("group_delete", { id }, options),
@@ -531,6 +534,38 @@ export type InstalledMod_Serialize = {
 	iconBase64: string | null,
 };
 
+export type InstanceArchiveFormat = "onyx" | "prism" | "modrinth" | "curseforge";
+
+export type InstanceArchiveInspectResult = InstanceArchiveInspectResult_Serialize | InstanceArchiveInspectResult_Deserialize;
+
+export type InstanceArchiveInspectResult_Deserialize = {
+	format: InstanceArchiveFormat,
+	supported: boolean,
+	unsupportedReason?: string | null,
+	name: string,
+	minecraftVersion: string,
+	loader: LoaderKind,
+	loaderVersion?: string | null,
+	summary?: string | null,
+	filesCount: number,
+	totalUncompressedBytes: number | null,
+	rootPrefix?: string | null,
+};
+
+export type InstanceArchiveInspectResult_Serialize = {
+	format: InstanceArchiveFormat,
+	supported: boolean,
+	unsupportedReason: string | null,
+	name: string,
+	minecraftVersion: string,
+	loader: LoaderKind,
+	loaderVersion: string | null,
+	summary: string | null,
+	filesCount: number,
+	totalUncompressedBytes: number | null,
+	rootPrefix: string | null,
+};
+
 export type InstanceContentCounts = {
 	modsEnabled: number,
 	modsTotal: number,
@@ -559,11 +594,81 @@ export type InstanceDependencyReport_Serialize = {
 	hasIssues: boolean,
 };
 
+export type InstanceExportZipInput = InstanceExportZipInput_Serialize | InstanceExportZipInput_Deserialize;
+
+export type InstanceExportZipInput_Deserialize = {
+	outputPath: string,
+	includeMods?: boolean,
+	includeConfig?: boolean,
+	includeResourcepacks?: boolean,
+	includeShaderpacks?: boolean,
+	includeDatapacks?: boolean,
+	includeSaves?: boolean,
+	includeScreenshots?: boolean,
+	includeOptionsTxt?: boolean,
+	includeServersDat?: boolean,
+	includeLogs?: boolean,
+	excludePaths?: string[] | null,
+};
+
+export type InstanceExportZipInput_Serialize = {
+	outputPath: string,
+	includeMods: boolean,
+	includeConfig: boolean,
+	includeResourcepacks: boolean,
+	includeShaderpacks: boolean,
+	includeDatapacks: boolean,
+	includeSaves: boolean,
+	includeScreenshots: boolean,
+	includeOptionsTxt: boolean,
+	includeServersDat: boolean,
+	includeLogs: boolean,
+	excludePaths: string[] | null,
+};
+
+export type InstanceExportZipResult = {
+	outputPath: string,
+	filesPacked: number,
+	totalSizeBytes: number | null,
+};
+
 export type InstanceGroup = {
 	id: string,
 	name: string,
 	collapsed: boolean,
 	order: number,
+};
+
+export type InstanceImportArchiveInput = InstanceImportArchiveInput_Serialize | InstanceImportArchiveInput_Deserialize;
+
+export type InstanceImportArchiveInput_Deserialize = {
+	name?: string | null,
+	groupId?: string | null,
+	iconKey?: string | null,
+	mrpackOptionalPolicy?: MrpackOptionalPolicy | null,
+	mrpackSelectedOptionalPaths?: string[] | null,
+};
+
+export type InstanceImportArchiveInput_Serialize = {
+	name: string | null,
+	groupId: string | null,
+	iconKey: string | null,
+	mrpackOptionalPolicy: MrpackOptionalPolicy | null,
+	mrpackSelectedOptionalPaths: string[] | null,
+};
+
+export type InstanceImportArchiveResult = InstanceImportArchiveResult_Serialize | InstanceImportArchiveResult_Deserialize;
+
+export type InstanceImportArchiveResult_Deserialize = {
+	format: InstanceArchiveFormat,
+	manifest: InstanceManifest_Deserialize,
+	filesExtracted: number,
+};
+
+export type InstanceImportArchiveResult_Serialize = {
+	format: InstanceArchiveFormat,
+	manifest: InstanceManifest_Serialize,
+	filesExtracted: number,
 };
 
 export type InstanceLogFile = {
