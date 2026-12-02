@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpCircle,
   Download,
   FolderOpen,
@@ -43,6 +45,42 @@ interface InstancePacksViewProps {
   ) => void;
 }
 
+type PackSortKey = "name" | "installedAt" | "status";
+type SortDir = "asc" | "desc";
+interface PackSortState {
+  key: PackSortKey;
+  dir: SortDir;
+}
+
+const PACK_SORT_STORAGE_KEY = "onyx.packs.sort";
+const DEFAULT_SORT_DIR: Record<PackSortKey, SortDir> = {
+  name: "asc",
+  installedAt: "desc",
+  status: "desc",
+};
+
+function loadPackSortState(): PackSortState {
+  try {
+    const raw = window.localStorage.getItem(PACK_SORT_STORAGE_KEY);
+    if (!raw) return { key: "name", dir: "asc" };
+    const parsed = JSON.parse(raw) as Partial<PackSortState>;
+    if (
+      (parsed.key === "name" || parsed.key === "installedAt" || parsed.key === "status") &&
+      (parsed.dir === "asc" || parsed.dir === "desc")
+    ) {
+      return { key: parsed.key, dir: parsed.dir };
+    }
+  } catch {
+    // ignore
+  }
+  return { key: "name", dir: "asc" };
+}
+
+function parseUtcMs(raw: string): number {
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 export function InstancePacksView({
   instance,
   kind,
@@ -59,8 +97,12 @@ export function InstancePacksView({
   const [search, setSearch] = useState("");
   const [busyFile, setBusyFile] = useState<string | null>(null);
   const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
+  const [projectIconUrls, setProjectIconUrls] = useState<Record<string, string | null>>({});
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [versionSwitchPack, setVersionSwitchPack] = useState<LocalPackItem_Serialize | null>(null);
+  const [sortState, setSortState] = useState<PackSortState>(loadPackSortState);
+  const hydratedPacksRef = useRef<string | null>(null);
+  const requestedIconProjectsRef = useRef<Set<string>>(new Set());
 
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
   const isShader = kind === "shader";
@@ -94,10 +136,13 @@ export function InstancePacksView({
   }, [browsingModrinth, loadPacks]);
 
   const prevInstalledCountRef = useRef(0);
-  const installedQueueCount = useMemo(
-    () =>
-      queueItems.filter((q) => q.instanceId === instance.id && q.status === "installed").length,
+  const instanceQueueItems = useMemo(
+    () => queueItems.filter((q) => q.instanceId === instance.id),
     [queueItems, instance.id],
+  );
+  const installedQueueCount = useMemo(
+    () => instanceQueueItems.filter((q) => q.status === "installed").length,
+    [instanceQueueItems],
   );
   useEffect(() => {
     if (installedQueueCount > prevInstalledCountRef.current) {
@@ -105,6 +150,82 @@ export function InstancePacksView({
     }
     prevInstalledCountRef.current = installedQueueCount;
   }, [installedQueueCount, loadPacks]);
+
+  // Hydrate unlinked local/imported .zip packs once per instance+kind so Modrinth projectId & icons load
+  useEffect(() => {
+    if (loading) return;
+    const scopeKey = `${instance.id}:${kind}`;
+    if (hydratedPacksRef.current === scopeKey) return;
+    if (!packs.some((p) => !p.iconBase64 && !p.projectId && !p.isDirectory)) return;
+    hydratedPacksRef.current = scopeKey;
+    let active = true;
+    api
+      .contentCheckPackUpdates(instance.id, kind, null, "release", null)
+      .then(() => {
+        if (active) loadPacks();
+      })
+      .catch(() => {
+        // Non-fatal if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [loading, instance.id, kind, packs, loadPacks]);
+
+  // Fetch Modrinth project iconUrl for shaders/packs that have no embedded pack.png
+  useEffect(() => {
+    const missingProjectIds = Array.from(
+      new Set(
+        packs
+          .filter(
+            (p) =>
+              !p.iconBase64 &&
+              p.projectId &&
+              !requestedIconProjectsRef.current.has(p.projectId),
+          )
+          .map((p) => p.projectId!),
+      ),
+    );
+    if (missingProjectIds.length === 0) return;
+    missingProjectIds.forEach((id) => requestedIconProjectsRef.current.add(id));
+
+    let active = true;
+    Promise.allSettled(
+      missingProjectIds.map(async (projectId) => {
+        const detail = await api.contentGetProject(projectId);
+        return { projectId, iconUrl: detail.iconUrl ?? null };
+      }),
+    ).then((results) => {
+      if (!active) return;
+      const updates: Record<string, string | null> = {};
+      for (const r of results) {
+        if (r.status === "fulfilled") {
+          updates[r.value.projectId] = r.value.iconUrl;
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        setProjectIconUrls((prev) => ({ ...prev, ...updates }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [packs]);
+
+  const handleSortClick = useCallback((key: PackSortKey) => {
+    setSortState((prev) => {
+      const next: PackSortState =
+        prev.key === key
+          ? { key, dir: prev.dir === "asc" ? "desc" : "asc" }
+          : { key, dir: DEFAULT_SORT_DIR[key] };
+      try {
+        window.localStorage.setItem(PACK_SORT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   async function handleToggle(pack: LocalPackItem_Serialize) {
     setBusyFile(pack.fileName);
@@ -154,14 +275,30 @@ export function InstancePacksView({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return packs;
-    return packs.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.fileName.toLowerCase().includes(q) ||
-        (p.description?.toLowerCase().includes(q) ?? false),
-    );
-  }, [packs, search]);
+    const list = !q
+      ? [...packs]
+      : packs.filter(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            p.fileName.toLowerCase().includes(q) ||
+            (p.description?.toLowerCase().includes(q) ?? false),
+        );
+
+    const factor = sortState.dir === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      const byName = () => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      if (sortState.key === "name") {
+        return byName() * factor;
+      }
+      if (sortState.key === "installedAt") {
+        const diff = parseUtcMs(a.modifiedAtUtc) - parseUtcMs(b.modifiedAtUtc);
+        return diff !== 0 ? diff * factor : byName();
+      }
+      const diff = Number(a.enabled) - Number(b.enabled);
+      return diff !== 0 ? diff * factor : byName();
+    });
+    return list;
+  }, [packs, search, sortState]);
 
   const installedVersionsByProject = useMemo(() => {
     const map = new Map<string, string | null>();
@@ -213,11 +350,13 @@ export function InstancePacksView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <DownloadQueuePopover
-            items={queueItems.filter((q) => q.instanceId === instance.id)}
-            onCancelItem={onCancelQueueItem}
-            onClearFinished={() => onClearFinishedQueue(instance.id)}
-          />
+          {instanceQueueItems.length > 0 ? (
+            <DownloadQueuePopover
+              items={instanceQueueItems}
+              onCancelItem={onCancelQueueItem}
+              onClearFinished={() => onClearFinishedQueue(instance.id)}
+            />
+          ) : null}
           <button
             type="button"
             disabled={loading || packs.length === 0}
@@ -290,7 +429,96 @@ export function InstancePacksView({
           ) : null}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 select-none">
+          <div
+            role="group"
+            aria-label={`Ordenar ${labelPlural.toLowerCase()}`}
+            className="flex items-center justify-between border-b border-onyx-border/50 px-4 pb-2 text-[11px] font-medium"
+          >
+            <div className="flex items-center gap-5">
+              <button
+                type="button"
+                onClick={() => handleSortClick("name")}
+                aria-pressed={sortState.key === "name"}
+                className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                  sortState.key === "name"
+                    ? "text-onyx-accent"
+                    : "text-onyx-muted hover:text-onyx-secondary"
+                }`}
+                title={
+                  sortState.key === "name"
+                    ? sortState.dir === "asc"
+                      ? "Ordenado A-Z (clique para Z-A)"
+                      : "Ordenado Z-A (clique para A-Z)"
+                    : "Ordenar por nome"
+                }
+              >
+                <span>Nome</span>
+                {sortState.key === "name" ? (
+                  sortState.dir === "asc" ? (
+                    <ArrowUp size={11} aria-hidden="true" />
+                  ) : (
+                    <ArrowDown size={11} aria-hidden="true" />
+                  )
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSortClick("installedAt")}
+                aria-pressed={sortState.key === "installedAt"}
+                className={`inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                  sortState.key === "installedAt"
+                    ? "text-onyx-accent"
+                    : "text-onyx-muted hover:text-onyx-secondary"
+                }`}
+                title={
+                  sortState.key === "installedAt"
+                    ? sortState.dir === "desc"
+                      ? "Mais recentes primeiro (clique para mais antigos)"
+                      : "Mais antigos primeiro (clique para mais recentes)"
+                    : "Ordenar por ultimo instalado"
+                }
+              >
+                <span>Ultimo instalado</span>
+                {sortState.key === "installedAt" ? (
+                  sortState.dir === "asc" ? (
+                    <ArrowUp size={11} aria-hidden="true" />
+                  ) : (
+                    <ArrowDown size={11} aria-hidden="true" />
+                  )
+                ) : null}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleSortClick("status")}
+              aria-pressed={sortState.key === "status"}
+              className={`mr-10 inline-flex cursor-pointer items-center gap-1 transition-colors ${
+                sortState.key === "status"
+                  ? "text-onyx-accent"
+                  : "text-onyx-muted hover:text-onyx-secondary"
+              }`}
+              title={
+                sortState.key === "status"
+                  ? sortState.dir === "desc"
+                    ? "Ativos primeiro (clique para desativados primeiro)"
+                    : "Desativados primeiro (clique para ativos primeiro)"
+                  : "Ordenar por ativados/desativados"
+              }
+            >
+              <span>Status</span>
+              {sortState.key === "status" ? (
+                sortState.dir === "asc" ? (
+                  <ArrowUp size={11} aria-hidden="true" />
+                ) : (
+                  <ArrowDown size={11} aria-hidden="true" />
+                )
+              ) : null}
+            </button>
+          </div>
+
           {filtered.map((pack, idx) => (
             <div
               key={pack.fileName}
@@ -302,7 +530,8 @@ export function InstancePacksView({
               <div className="flex min-w-0 items-center gap-3.5">
                 {(() => {
                   const iconSrc = !failedIcons.has(pack.fileName)
-                    ? toImageDataUri(pack.iconBase64)
+                    ? (toImageDataUri(pack.iconBase64) ??
+                      (pack.projectId ? (projectIconUrls[pack.projectId] ?? null) : null))
                     : null;
                   return iconSrc ? (
                     <img

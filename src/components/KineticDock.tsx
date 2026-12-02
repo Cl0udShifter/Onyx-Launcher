@@ -61,11 +61,11 @@ const INSTANCE_ITEMS: { id: InstanceTab; label: string; icon: typeof Terminal }[
   { id: "console", label: "Logs e Console", icon: Terminal },
   { id: "overview", label: "Resumo", icon: LayoutDashboard },
   { id: "mods", label: "Mods", icon: Package },
-  { id: "worlds", label: "Mundos Salvos", icon: Globe },
-  { id: "servers", label: "Servidores Salvos", icon: Server },
   { id: "resourcepacks", label: "Resourcepacks", icon: Palette },
   { id: "shaders", label: "Shaders", icon: Sparkles },
   { id: "datapacks", label: "Data Packs", icon: Database },
+  { id: "worlds", label: "Mundos Salvos", icon: Globe },
+  { id: "servers", label: "Servidores Salvos", icon: Server },
   { id: "screenshots", label: "Capturas de Tela", icon: Image },
   { id: "settings", label: "Configuracoes", icon: Settings2 },
 ];
