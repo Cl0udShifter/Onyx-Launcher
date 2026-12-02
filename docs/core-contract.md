@@ -167,7 +167,8 @@ Subtipos de erro:
 - `ContentKind`: `"mod" | "resourcepack" | "shader" | "datapack"` (padrão `"mod"`)
 - `ModEnvironmentFilter`: `"client" | "server" | "universal"`
 - `ReleaseChannel`: `"release" | "beta" | "alpha"`
-- `ModSearchQuery`: `{ query: String, minecraftVersion: String, loader: LoaderKind, offset: u32, limit: u32, sort: "relevance" | "downloads" | "follows" | "newest" | "updated", categories?: Vec<String>, environment?: Option<ModEnvironmentFilter>, openSourceOnly?: bool, kind?: ContentKind }`
+- `ShaderLoaderFilter`: `"iris" | "optifine"`
+- `ModSearchQuery`: `{ query: String, minecraftVersion: String, loader: LoaderKind, offset: u32, limit: u32, sort: "relevance" | "downloads" | "follows" | "newest" | "updated", categories?: Vec<String>, environment?: Option<ModEnvironmentFilter>, openSourceOnly?: bool, kind?: ContentKind, shaderLoader?: Option<ShaderLoaderFilter> }`
 - `ModCategory`: `{ name: String, iconSvg: String, header: String }`
 - `ModProjectSummary`: `{ projectId: String, slug: String, title: String, description: String, iconUrl: Option<String>, author: String, downloads: u64, categories: Vec<String> }`
 - `ModSearchResponse`: `{ hits: Vec<ModProjectSummary>, totalHits: u64, offset: u32, limit: u32 }`
@@ -182,6 +183,11 @@ Subtipos de erro:
 - `ModUpdateCheckResponse`: `{ instanceId: String, channel: ReleaseChannel, checkedCount: u32, updatesAvailableCount: u32, unrecognizedCount: u32, items: Vec<ModUpdateItem> }`
 - `ModUpdateApplyInput`: `{ contentId: String, title: String, projectId: String, targetVersionId: String }`
 - `LocalPackItem`: `{ instanceId: String, kind: ContentKind, fileName: String, name: String, description: Option<String>, packFormat: Option<i32>, iconBase64: Option<String>, sizeBytes: u64, isDirectory: bool, enabled: bool, projectId: Option<String>, versionId: Option<String>, version: Option<String>, modifiedAtUtc: String }`
+- `LocalPackVersionsResponse`: `{ recognized: bool, packItem: LocalPackItem, versions: Vec<ModVersionSummary> }`
+- `PackUpdateItem`: `{ fileName: String, name: String, enabled: bool, projectId: Option<String>, currentVersionId: Option<String>, currentVersion: Option<String>, status: ModUpdateStatus, latestVersion: Option<ModVersionSummary> }`
+- `PackUpdateCheckResponse`: `{ instanceId: String, kind: ContentKind, channel: ReleaseChannel, checkedCount: u32, updatesAvailableCount: u32, unrecognizedCount: u32, items: Vec<PackUpdateItem> }`
+- `PackUpdateApplyInput`: `{ fileName: String, title: String, projectId: String, targetVersionId: String }`
+- `SwitchPackVersionResult`: `{ packItem: LocalPackItem, previousFileName: String, shaderConfigPreserved: bool }`
 - **Data Packs (por mundo ou pasta global da instância)**:
   - `DataPackScope`: `{ kind: "global" }` ou `{ kind: "world", worldFolder: String }`
   - `DataPackItem`: `{ instanceId: String, scope: DataPackScope, fileName: String, name: String, description: Option<String>, packFormat: Option<i32>, iconBase64: Option<String>, sizeBytes: u64, isDirectory: bool, enabled: bool, hasDataDir: bool, projectId: Option<String>, versionId: Option<String>, version: Option<String>, modifiedAtUtc: String }`
@@ -343,6 +349,10 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `content_remove_local_pack(instance_id: String, kind: ContentKind, file_name: String, move_to_trash: bool) -> ()`
 - `content_import_local_pack(instance_id: String, kind: ContentKind, source_path: String) -> LocalPackItem`
 - `content_open_folder(instance_id: String, kind: ContentKind) -> ()`
+- `content_list_local_pack_versions(instance_id: String, kind: ContentKind, file_name: String) -> LocalPackVersionsResponse` (para `resourcepack` ou `shader`: resolve packs manuais via SHA-512 `POST /v2/version_files`, persiste vínculo no SQLite e retorna versões compatíveis com `changelog`)
+- `content_check_pack_updates(instance_id: String, kind: ContentKind, file_names: Option<Vec<String>>, channel: Option<ReleaseChannel>, shader_loader: Option<ShaderLoaderFilter>) -> PackUpdateCheckResponse` (verifica updates de `resourcepacks/` ou `shaderpacks/`, incluindo `.disabled`, via SHA-512 `POST /v2/version_files/update`, respeitando `channel` e filtro opcional `iris` / `optifine` para shaders)
+- `content_switch_pack_version(instance_id: String, kind: ContentKind, file_name: String, target_version_id: String, task_id: String, on_progress: Channel<TaskProgressEvent>) -> SwitchPackVersionResult` (upgrade/downgrade validando SHA-512 em staging antes de remover o `.zip` anterior, preserva estado `.disabled`, migra automaticamente `<oldShader>.txt` -> `<newShader>.txt` em shaderpacks e bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `content_enqueue_pack_updates(instance_id: String, kind: ContentKind, updates: Vec<PackUpdateApplyInput>) -> Vec<ContentQueueItem>` (enfileira updates de resourcepacks/shaderpacks em segundo plano preservando `.disabled` e `<shader>.txt`; bloqueia com `CoreError::Conflict` se rodando)
 - `content_analyze_mod_install(instance_id: String, project_id: Option<String>, version_id: Option<String>, preferred_channel: Option<ReleaseChannel>, include_disabled: Option<bool>) -> ModInstallAnalysis` (análise pré-instalação não bloqueante: resolve `required` recursivas, lista `optional` recomendadas com metadados para seleção do usuário e detecta conflitos `incompatible` bidirecionais contra mods ativos da instância, ou todos se `include_disabled == true`)
 - `content_check_instance_conflicts(instance_id: String, include_disabled: Option<bool>) -> InstanceDependencyReport` (auditoria pré-launch da instância: identifica pares `incompatible` bidirecionais e dependências `required` ausentes ou `.disabled` com `disabledContentId` ou `suggestedVersionId` para correção com 1 clique, resolvendo mods manuais via SHA-512)
 

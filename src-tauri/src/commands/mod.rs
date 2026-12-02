@@ -11,12 +11,13 @@ use onyx_core::content::{
     ContentQueueUpdatedEvent, DataPackCopyResult, DataPackItem, DataPackScope, InstallModResult,
     InstalledMod, InstalledModVersionsResponse, InstanceArchiveInspectResult,
     InstanceDependencyReport, InstanceExportZipInput, InstanceExportZipResult,
-    InstanceImportArchiveInput, InstanceImportArchiveResult, LocalPackItem, ModCategory,
-    ModDependentsImpact, ModImpactAction, ModInstallAnalysis, ModProjectDetail, ModSearchQuery,
-    ModSearchResponse, ModUpdateApplyInput, ModUpdateCheckResponse, ModVersionSummary,
-    ModpackSearchQuery, MrpackExportInput, MrpackExportResult, MrpackImportInput,
-    MrpackImportResult, MrpackInspectResult, MrpackUpdateCheckResult, MrpackUpdateInput,
-    MrpackUpdateResult, ReleaseChannel,
+    InstanceImportArchiveInput, InstanceImportArchiveResult, LocalPackItem,
+    LocalPackVersionsResponse, ModCategory, ModDependentsImpact, ModImpactAction,
+    ModInstallAnalysis, ModProjectDetail, ModSearchQuery, ModSearchResponse, ModUpdateApplyInput,
+    ModUpdateCheckResponse, ModVersionSummary, ModpackSearchQuery, MrpackExportInput,
+    MrpackExportResult, MrpackImportInput, MrpackImportResult, MrpackInspectResult,
+    MrpackUpdateCheckResult, MrpackUpdateInput, MrpackUpdateResult, PackUpdateApplyInput,
+    PackUpdateCheckResponse, ReleaseChannel, ShaderLoaderFilter, SwitchPackVersionResult,
 };
 use onyx_core::instance::{
     CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
@@ -1004,6 +1005,91 @@ pub fn content_open_folder(
     kind: ContentKind,
 ) -> CoreResult<()> {
     core.content.open_content_folder(&instance_id, kind)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_list_local_pack_versions(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+    file_name: String,
+) -> CoreResult<LocalPackVersionsResponse> {
+    core.content
+        .list_local_pack_versions(&instance_id, kind, &file_name, &CancellationToken::new())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_check_pack_updates(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+    file_names: Option<Vec<String>>,
+    channel: Option<ReleaseChannel>,
+    shader_loader: Option<ShaderLoaderFilter>,
+) -> CoreResult<PackUpdateCheckResponse> {
+    core.content
+        .check_pack_updates(
+            &instance_id,
+            kind,
+            file_names.as_deref(),
+            channel,
+            shader_loader,
+            &CancellationToken::new(),
+        )
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_switch_pack_version(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+    file_name: String,
+    target_version_id: String,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<SwitchPackVersionResult> {
+    let cancel = core.tasks.register(&task_id);
+    let res = core
+        .content
+        .switch_pack_version(
+            &instance_id,
+            kind,
+            &file_name,
+            &target_version_id,
+            &task_id,
+            move |ev| {
+                let _ = on_progress.send(ev);
+            },
+            &cancel,
+        )
+        .await;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn content_enqueue_pack_updates(
+    app: AppHandle,
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    kind: ContentKind,
+    updates: Vec<PackUpdateApplyInput>,
+) -> CoreResult<Vec<ContentQueueItem>> {
+    let observer = Arc::new(TauriContentQueueObserver { app });
+    core.content_queue.enqueue_pack_updates(
+        core.content.clone(),
+        core.tasks.clone(),
+        instance_id,
+        kind,
+        updates,
+        Some(observer),
+    )
 }
 
 #[tauri::command]

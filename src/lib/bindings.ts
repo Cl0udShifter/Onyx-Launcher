@@ -98,6 +98,10 @@ export const commands = {
 	contentRemoveLocalPack: (instanceId: string, kind: ContentKind, fileName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_remove_local_pack", { instanceId, kind, fileName, moveToTrash }, options),
 	contentImportLocalPack: (instanceId: string, kind: ContentKind, sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<LocalPackItem_Serialize>("content_import_local_pack", { instanceId, kind, sourcePath }, options),
 	contentOpenFolder: (instanceId: string, kind: ContentKind, options?: InvokeOptions) => __TAURI_INVOKE<null>("content_open_folder", { instanceId, kind }, options),
+	contentListLocalPackVersions: (instanceId: string, kind: ContentKind, fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<LocalPackVersionsResponse_Serialize>("content_list_local_pack_versions", { instanceId, kind, fileName }, options),
+	contentCheckPackUpdates: (instanceId: string, kind: ContentKind, fileNames: string[] | null, channel: ReleaseChannel | null, shaderLoader: ShaderLoaderFilter | null, options?: InvokeOptions) => __TAURI_INVOKE<PackUpdateCheckResponse_Serialize>("content_check_pack_updates", { instanceId, kind, fileNames, channel, shaderLoader }, options),
+	contentSwitchPackVersion: (instanceId: string, kind: ContentKind, fileName: string, targetVersionId: string, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<SwitchPackVersionResult_Serialize>("content_switch_pack_version", { instanceId, kind, fileName, targetVersionId, taskId, onProgress }, options),
+	contentEnqueuePackUpdates: (instanceId: string, kind: ContentKind, updates: PackUpdateApplyInput[], options?: InvokeOptions) => __TAURI_INVOKE<ContentQueueItem_Serialize[]>("content_enqueue_pack_updates", { instanceId, kind, updates }, options),
 	contentAnalyzeModInstall: (instanceId: string, projectId: string | null, versionId: string | null, preferredChannel: ReleaseChannel | null, includeDisabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<ModInstallAnalysis_Serialize>("content_analyze_mod_install", { instanceId, projectId, versionId, preferredChannel, includeDisabled }, options),
 	contentCheckInstanceConflicts: (instanceId: string, includeDisabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<InstanceDependencyReport_Serialize>("content_check_instance_conflicts", { instanceId, includeDisabled }, options),
 	contentCheckModDependents: (instanceId: string, targetContentIds: string[], action: ModImpactAction, options?: InvokeOptions) => __TAURI_INVOKE<ModDependentsImpact_Serialize>("content_check_mod_dependents", { instanceId, targetContentIds, action }, options),
@@ -909,6 +913,20 @@ export type LocalPackItem_Serialize = {
 	modifiedAtUtc: string,
 };
 
+export type LocalPackVersionsResponse = LocalPackVersionsResponse_Serialize | LocalPackVersionsResponse_Deserialize;
+
+export type LocalPackVersionsResponse_Deserialize = {
+	recognized: boolean,
+	packItem: LocalPackItem_Deserialize,
+	versions: ModVersionSummary_Deserialize[],
+};
+
+export type LocalPackVersionsResponse_Serialize = {
+	recognized: boolean,
+	packItem: LocalPackItem_Serialize,
+	versions: ModVersionSummary_Serialize[],
+};
+
 export type LocalSkinEntry = {
 	id: string,
 	name: string,
@@ -1192,6 +1210,7 @@ export type ModSearchQuery_Deserialize = {
 	environment?: ModEnvironmentFilter | null,
 	openSourceOnly?: boolean,
 	kind?: ContentKind,
+	shaderLoader?: ShaderLoaderFilter | null,
 };
 
 export type ModSearchQuery_Serialize = {
@@ -1205,6 +1224,7 @@ export type ModSearchQuery_Serialize = {
 	environment: ModEnvironmentFilter | null,
 	openSourceOnly: boolean,
 	kind: ContentKind,
+	shaderLoader: ShaderLoaderFilter | null,
 };
 
 export type ModSearchResponse = ModSearchResponse_Serialize | ModSearchResponse_Deserialize;
@@ -1596,6 +1616,59 @@ export type OnlineSkinSummary_Serialize = {
 	timestampMs: number | null,
 };
 
+export type PackUpdateApplyInput = {
+	fileName: string,
+	title: string,
+	projectId: string,
+	targetVersionId: string,
+};
+
+export type PackUpdateCheckResponse = PackUpdateCheckResponse_Serialize | PackUpdateCheckResponse_Deserialize;
+
+export type PackUpdateCheckResponse_Deserialize = {
+	instanceId: string,
+	kind: ContentKind,
+	channel: ReleaseChannel,
+	checkedCount: number,
+	updatesAvailableCount: number,
+	unrecognizedCount: number,
+	items: PackUpdateItem_Deserialize[],
+};
+
+export type PackUpdateCheckResponse_Serialize = {
+	instanceId: string,
+	kind: ContentKind,
+	channel: ReleaseChannel,
+	checkedCount: number,
+	updatesAvailableCount: number,
+	unrecognizedCount: number,
+	items: PackUpdateItem_Serialize[],
+};
+
+export type PackUpdateItem = PackUpdateItem_Serialize | PackUpdateItem_Deserialize;
+
+export type PackUpdateItem_Deserialize = {
+	fileName: string,
+	name: string,
+	enabled: boolean,
+	projectId?: string | null,
+	currentVersionId?: string | null,
+	currentVersion?: string | null,
+	status: ModUpdateStatus,
+	latestVersion?: ModVersionSummary_Deserialize | null,
+};
+
+export type PackUpdateItem_Serialize = {
+	fileName: string,
+	name: string,
+	enabled: boolean,
+	projectId: string | null,
+	currentVersionId: string | null,
+	currentVersion: string | null,
+	status: ModUpdateStatus,
+	latestVersion: ModVersionSummary_Serialize | null,
+};
+
 export type PlayerSkinLookupResult = PlayerSkinLookupResult_Serialize | PlayerSkinLookupResult_Deserialize;
 
 export type PlayerSkinLookupResult_Deserialize = {
@@ -1719,6 +1792,8 @@ export type ScreenshotEntry_Serialize = {
 
 export type ServerResourcePackPolicy = "prompt" | "enabled" | "disabled";
 
+export type ShaderLoaderFilter = "iris" | "optifine";
+
 export type SkinPreview = {
 	textureBase64: string,
 	avatarBase64: string,
@@ -1728,6 +1803,20 @@ export type SkinPreview = {
 };
 
 export type SkinVariant = "classic" | "slim";
+
+export type SwitchPackVersionResult = SwitchPackVersionResult_Serialize | SwitchPackVersionResult_Deserialize;
+
+export type SwitchPackVersionResult_Deserialize = {
+	packItem: LocalPackItem_Deserialize,
+	previousFileName: string,
+	shaderConfigPreserved: boolean,
+};
+
+export type SwitchPackVersionResult_Serialize = {
+	packItem: LocalPackItem_Serialize,
+	previousFileName: string,
+	shaderConfigPreserved: boolean,
+};
 
 export type TaskProgressEvent = TaskProgressEvent_Serialize | TaskProgressEvent_Deserialize;
 

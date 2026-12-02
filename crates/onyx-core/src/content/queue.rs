@@ -8,7 +8,8 @@ use ulid::Ulid;
 
 use crate::TaskRegistry;
 use crate::content::{
-    ContentKind, ContentService, DataPackScope, ModUpdateApplyInput, ReleaseChannel,
+    ContentKind, ContentService, DataPackScope, ModUpdateApplyInput, PackUpdateApplyInput,
+    ReleaseChannel,
 };
 use crate::error::{CoreError, CoreResult};
 use crate::launch::TaskState;
@@ -388,6 +389,157 @@ impl ContentInstallQueue {
                 },
                 observer.clone(),
             )?;
+            enqueued.push(item);
+        }
+        Ok(enqueued)
+    }
+
+    /// Enqueues 1 or more resource pack / shader pack updates in the background queue,
+    /// preserving `.disabled` state and migrating `<shader>.txt` settings automatically.
+    pub fn enqueue_pack_updates(
+        &self,
+        content: ContentService,
+        tasks: TaskRegistry,
+        instance_id: String,
+        kind: ContentKind,
+        updates: Vec<PackUpdateApplyInput>,
+        observer: Option<Arc<dyn ContentQueueObserver>>,
+    ) -> CoreResult<Vec<ContentQueueItem>> {
+        if !matches!(kind, ContentKind::Resourcepack | ContentKind::Shader) {
+            return Err(CoreError::validation(
+                Some("kind".to_string()),
+                "enqueue_pack_updates only supports resourcepack or shader",
+            ));
+        }
+        let _ = content.instances.get(&instance_id)?;
+        content.ensure_instance_not_running(&instance_id, "apply pack updates")?;
+
+        let mut enqueued = Vec::with_capacity(updates.len());
+        for upd in updates {
+            let task_id = format!("pkq_{}", Ulid::new());
+            let item = ContentQueueItem {
+                task_id: task_id.clone(),
+                instance_id: instance_id.clone(),
+                project_id: Some(upd.project_id.clone()),
+                version_id: Some(upd.target_version_id.clone()),
+                title: upd.title.clone(),
+                status: ContentQueueStatus::Queued,
+                current: 0,
+                total: 100,
+                dependencies_count: 0,
+                error: None,
+                updated_at_utc: Utc::now().to_rfc3339(),
+            };
+
+            {
+                let mut items = self
+                    .items
+                    .lock()
+                    .map_err(|_| CoreError::storage("content queue mutex poisoned"))?;
+                let mut order = self
+                    .order
+                    .lock()
+                    .map_err(|_| CoreError::storage("content queue order poisoned"))?;
+                items.insert(task_id.clone(), item.clone());
+                order.push(task_id.clone());
+            }
+            self.notify(&observer);
+
+            let queue = self.clone();
+            let cancel = tasks.register(&task_id);
+            let tid = task_id.clone();
+            let svc = content.clone();
+            let iid = instance_id.clone();
+            let obs = observer.clone();
+            let tasks_c = tasks.clone();
+
+            let fut = async move {
+                queue.update_item(&tid, &obs, |it| {
+                    it.status = ContentQueueStatus::Resolving;
+                    it.updated_at_utc = Utc::now().to_rfc3339();
+                });
+
+                let q_prog = queue.clone();
+                let tid_prog = tid.clone();
+                let obs_prog = obs.clone();
+                let progress_cb = move |evt: crate::launch::TaskProgressEvent| {
+                    q_prog.update_item(&tid_prog, &obs_prog, |it| {
+                        it.current = evt.current;
+                        it.total = evt.total.max(1);
+                        if evt.step == "download" {
+                            it.status = ContentQueueStatus::Downloading;
+                        } else if evt.step == "dependencies" {
+                            it.status = ContentQueueStatus::Resolving;
+                        } else if evt.state == TaskState::Succeeded {
+                            it.status = ContentQueueStatus::Installed;
+                        }
+                        it.updated_at_utc = Utc::now().to_rfc3339();
+                    });
+                };
+
+                let res = svc
+                    .switch_pack_version(
+                        &iid,
+                        kind,
+                        &upd.file_name,
+                        &upd.target_version_id,
+                        &tid,
+                        progress_cb,
+                        &cancel,
+                    )
+                    .await;
+
+                tasks_c.finish(&tid);
+
+                match res {
+                    Ok(switched) => {
+                        queue.update_item(&tid, &obs, |it| {
+                            it.status = ContentQueueStatus::Installed;
+                            it.project_id = switched
+                                .pack_item
+                                .project_id
+                                .clone()
+                                .or(it.project_id.clone());
+                            it.version_id = switched
+                                .pack_item
+                                .version_id
+                                .clone()
+                                .or(it.version_id.clone());
+                            it.current = it.total.max(1);
+                            it.error = None;
+                            it.updated_at_utc = Utc::now().to_rfc3339();
+                        });
+                    }
+                    Err(CoreError::Cancelled) => {
+                        queue.update_item(&tid, &obs, |it| {
+                            it.status = ContentQueueStatus::Cancelled;
+                            it.error = None;
+                            it.updated_at_utc = Utc::now().to_rfc3339();
+                        });
+                    }
+                    Err(err) => {
+                        queue.update_item(&tid, &obs, |it| {
+                            it.status = ContentQueueStatus::Failed;
+                            it.error = Some(err.to_string());
+                            it.updated_at_utc = Utc::now().to_rfc3339();
+                        });
+                    }
+                }
+            };
+
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(fut);
+            } else {
+                std::thread::spawn(move || {
+                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        rt.block_on(fut);
+                    }
+                });
+            }
+
             enqueued.push(item);
         }
         Ok(enqueued)

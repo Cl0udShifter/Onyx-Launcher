@@ -934,6 +934,7 @@ async fn modrinth_search_install_toggle_and_remove() {
                 environment: None,
                 open_source_only: false,
                 kind: Default::default(),
+                shader_loader: None,
             },
             &cancel,
         )
@@ -1823,6 +1824,7 @@ async fn modrinth_project_page_categories_cache_and_nonblocking_queue() {
                 environment: Some(ModEnvironmentFilter::Client),
                 open_source_only: true,
                 kind: Default::default(),
+                shader_loader: None,
             },
             &cancel,
         )
@@ -5558,6 +5560,7 @@ async fn datapacks_world_and_global_crud_custom_path_modrinth_install_copy_and_r
                 environment: None,
                 open_source_only: false,
                 kind: ContentKind::Datapack,
+                shader_loader: None,
             },
             &CancellationToken::new(),
         )
@@ -5878,6 +5881,397 @@ JavaPath=C:/Users/OldUser/java/bin/javaw.exe
             .await,
         Err(CoreError::Validation { .. })
     ));
+}
+
+#[tokio::test]
+async fn pack_updates_shader_txt_preservation_iris_filter_disabled_state_and_running_guard() {
+    use onyx_core::content::{
+        ContentKind, ContentQueueStatus, ContentService, ModSearchQuery, ModSearchSort,
+        ModUpdateStatus, PackUpdateApplyInput, ReleaseChannel, ShaderLoaderFilter,
+    };
+    use onyx_core::instance::InstanceRunState;
+    use sha2::{Digest, Sha512};
+
+    let (_dir, core) = setup_test_core();
+    let server = MockServer::start().await;
+    let base = server.uri();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "PackUpdatesTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let game_root = core.paths.instance_game_root(&inst.id);
+    let shaders_dir = game_root.join("shaderpacks");
+    let rp_dir = game_root.join("resourcepacks");
+    std::fs::create_dir_all(&shaders_dir).unwrap();
+    std::fs::create_dir_all(&rp_dir).unwrap();
+
+    let shader_v1 = b"complementary-r5.2-zip-bytes";
+    let shader_v2 = b"complementary-r5.3-zip-bytes";
+    let shader_v1_sha = hex::encode(Sha512::digest(shader_v1));
+    let shader_v2_sha = hex::encode(Sha512::digest(shader_v2));
+
+    let rp_v1 = b"faithful-v1-zip-bytes";
+    let rp_v2 = b"faithful-v2-zip-bytes";
+    let rp_v1_sha = hex::encode(Sha512::digest(rp_v1));
+    let rp_v2_sha = hex::encode(Sha512::digest(rp_v2));
+
+    // Manual disabled shader pack with custom .txt config + a stale destination .txt
+    std::fs::write(shaders_dir.join("Complementary_r5.2.zip.disabled"), shader_v1).unwrap();
+    std::fs::write(
+        shaders_dir.join("Complementary_r5.2.zip.txt"),
+        b"SHADOW_QUALITY=3\nBLOOM=true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        shaders_dir.join("Complementary_r5.3.zip.txt"),
+        b"SHADOW_QUALITY=1\n",
+    )
+    .unwrap();
+
+    // Active resourcepack + custom unrecognized resourcepack
+    std::fs::write(rp_dir.join("Faithful_1.0.zip"), rp_v1).unwrap();
+    std::fs::write(rp_dir.join("CustomPrivate.zip"), b"private-rp-bytes").unwrap();
+
+    // 1. Mock Iris shader search checking facets includes categories:iris
+    Mock::given(method("GET"))
+        .and(path("/v2/search"))
+        .and(wiremock::matchers::query_param("facets", r#"[["project_type:shader"],["versions:1.21.4"],["categories:iris"]]"#))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "hits": [{
+                "project_id": "proj_comp",
+                "slug": "complementary-reimagined",
+                "title": "Complementary Reimagined",
+                "description": "Iris shaderpack",
+                "icon_url": null,
+                "author": "EminGT",
+                "downloads": 12000000,
+                "categories": ["iris", "realistic"]
+            }],
+            "total_hits": 1,
+            "offset": 0,
+            "limit": 20
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            shader_v1_sha.clone(): {
+                "id": "ver_comp_52",
+                "project_id": "proj_comp",
+                "version_number": "r5.2",
+                "name": "Complementary r5.2",
+                "version_type": "release",
+                "date_published": "2026-01-01T00:00:00Z",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/Complementary_r5.2.zip"),
+                    "filename": "Complementary_r5.2.zip",
+                    "primary": true,
+                    "size": shader_v1.len(),
+                    "hashes": { "sha512": shader_v1_sha.clone() }
+                }]
+            },
+            rp_v1_sha.clone(): {
+                "id": "ver_rp_1",
+                "project_id": "proj_rp",
+                "version_number": "1.0",
+                "name": "Faithful 1.0",
+                "version_type": "release",
+                "date_published": "2026-01-01T00:00:00Z",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/Faithful_1.0.zip"),
+                    "filename": "Faithful_1.0.zip",
+                    "primary": true,
+                    "size": rp_v1.len(),
+                    "hashes": { "sha512": rp_v1_sha.clone() }
+                }]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            shader_v1_sha.clone(): {
+                "id": "ver_comp_53",
+                "project_id": "proj_comp",
+                "version_number": "r5.3",
+                "name": "Complementary r5.3",
+                "version_type": "release",
+                "date_published": "2026-02-01T00:00:00Z",
+                "changelog": "Improved water reflections.",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/Complementary_r5.3.zip"),
+                    "filename": "Complementary_r5.3.zip",
+                    "primary": true,
+                    "size": shader_v2.len(),
+                    "hashes": { "sha512": shader_v2_sha.clone() }
+                }]
+            },
+            rp_v1_sha.clone(): {
+                "id": "ver_rp_2",
+                "project_id": "proj_rp",
+                "version_number": "2.0",
+                "name": "Faithful 2.0",
+                "version_type": "release",
+                "date_published": "2026-02-01T00:00:00Z",
+                "changelog": "1.21.4 textures.",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/Faithful_2.0.zip"),
+                    "filename": "Faithful_2.0.zip",
+                    "primary": true,
+                    "size": rp_v2.len(),
+                    "hashes": { "sha512": rp_v2_sha.clone() }
+                }]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/project/proj_comp/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "id": "ver_comp_53",
+                "project_id": "proj_comp",
+                "version_number": "r5.3",
+                "name": "Complementary r5.3",
+                "version_type": "release",
+                "date_published": "2026-02-01T00:00:00Z",
+                "changelog": "Improved water reflections.",
+                "dependencies": [],
+                "files": [{
+                    "url": format!("{base}/cdn/Complementary_r5.3.zip"),
+                    "filename": "Complementary_r5.3.zip",
+                    "primary": true,
+                    "size": shader_v2.len(),
+                    "hashes": { "sha512": shader_v2_sha.clone() }
+                }]
+            }
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_comp_53"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_comp_53",
+            "project_id": "proj_comp",
+            "version_number": "r5.3",
+            "name": "Complementary r5.3",
+            "version_type": "release",
+            "date_published": "2026-02-01T00:00:00Z",
+            "dependencies": [],
+            "files": [{
+                "url": format!("{base}/cdn/Complementary_r5.3.zip"),
+                "filename": "Complementary_r5.3.zip",
+                "primary": true,
+                "size": shader_v2.len(),
+                "hashes": { "sha512": shader_v2_sha.clone() }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/version/ver_rp_2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "ver_rp_2",
+            "project_id": "proj_rp",
+            "version_number": "2.0",
+            "name": "Faithful 2.0",
+            "version_type": "release",
+            "date_published": "2026-02-01T00:00:00Z",
+            "dependencies": [],
+            "files": [{
+                "url": format!("{base}/cdn/Faithful_2.0.zip"),
+                "filename": "Faithful_2.0.zip",
+                "primary": true,
+                "size": rp_v2.len(),
+                "hashes": { "sha512": rp_v2_sha.clone() }
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/Complementary_r5.3.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(shader_v2.to_vec()))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/Faithful_2.0.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(rp_v2.to_vec()))
+        .mount(&server)
+        .await;
+
+    let content = ContentService::with_base_url(
+        core.paths.clone(),
+        core.db.clone(),
+        core.net.clone(),
+        core.instances.clone(),
+        format!("{base}/v2"),
+    );
+
+    // 1. Search shaders with Iris quick filter
+    let iris_search = content
+        .search_mods(
+            ModSearchQuery {
+                query: "complementary".to_string(),
+                minecraft_version: "1.21.4".to_string(),
+                loader: LoaderKind::Fabric,
+                offset: 0,
+                limit: 20,
+                sort: ModSearchSort::Downloads,
+                categories: Vec::new(),
+                environment: None,
+                open_source_only: false,
+                kind: ContentKind::Shader,
+                shader_loader: Some(ShaderLoaderFilter::Iris),
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(iris_search.hits.len(), 1);
+
+    // 2. List versions for manual disabled shader via SHA-512 recognition
+    let vers = content
+        .list_local_pack_versions(
+            &inst.id,
+            ContentKind::Shader,
+            "Complementary_r5.2.zip",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(vers.recognized);
+    assert_eq!(vers.versions.len(), 1);
+    assert_eq!(vers.versions[0].version_id, "ver_comp_53");
+
+    // 3. Check updates for shaders (Iris filter) and resourcepacks (1 update + 1 unrecognized)
+    let shader_check = content
+        .check_pack_updates(
+            &inst.id,
+            ContentKind::Shader,
+            None,
+            Some(ReleaseChannel::Release),
+            Some(ShaderLoaderFilter::Iris),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shader_check.updates_available_count, 1);
+
+    let rp_check = content
+        .check_pack_updates(
+            &inst.id,
+            ContentKind::Resourcepack,
+            None,
+            Some(ReleaseChannel::Release),
+            None,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rp_check.updates_available_count, 1);
+    assert_eq!(rp_check.unrecognized_count, 1);
+    assert!(rp_check
+        .items
+        .iter()
+        .any(|i| i.file_name == "CustomPrivate.zip" && i.status == ModUpdateStatus::Unrecognized));
+
+    // 4. Running guard blocks switch and enqueue
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Running);
+    assert!(matches!(
+        content
+            .switch_pack_version(
+                &inst.id,
+                ContentKind::Shader,
+                "Complementary_r5.2.zip",
+                "ver_comp_53",
+                "t-conflict",
+                |_| {},
+                &CancellationToken::new(),
+            )
+            .await,
+        Err(CoreError::Conflict { .. })
+    ));
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Idle);
+
+    // 5. Switch shader version preserves `.disabled` AND migrates `<old>.txt` -> `<new>.txt` overwriting stale
+    let switched = content
+        .switch_pack_version(
+            &inst.id,
+            ContentKind::Shader,
+            "Complementary_r5.2.zip",
+            "ver_comp_53",
+            "t-switch-shader",
+            |_| {},
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(switched.shader_config_preserved);
+    assert!(!switched.pack_item.enabled);
+    assert_eq!(switched.pack_item.file_name, "Complementary_r5.3.zip");
+    assert!(shaders_dir.join("Complementary_r5.3.zip.disabled").is_file());
+    assert!(!shaders_dir.join("Complementary_r5.2.zip.disabled").exists());
+    assert!(!shaders_dir.join("Complementary_r5.2.zip.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(shaders_dir.join("Complementary_r5.3.zip.txt")).unwrap(),
+        "SHADOW_QUALITY=3\nBLOOM=true\n"
+    );
+
+    // 6. Enqueue resourcepack update in background queue
+    let enqueued = core
+        .content_queue
+        .enqueue_pack_updates(
+            content.clone(),
+            core.tasks.clone(),
+            inst.id.clone(),
+            ContentKind::Resourcepack,
+            vec![PackUpdateApplyInput {
+                file_name: "Faithful_1.0.zip".to_string(),
+                title: "Faithful".to_string(),
+                project_id: "proj_rp".to_string(),
+                target_version_id: "ver_rp_2".to_string(),
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(enqueued.len(), 1);
+    for _ in 0..100 {
+        let items = core.content_queue.list(Some(&inst.id)).unwrap();
+        if let Some(it) = items.iter().find(|i| i.task_id == enqueued[0].task_id)
+            && !it.status.is_active()
+        {
+            assert_eq!(it.status, ContentQueueStatus::Installed);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(rp_dir.join("Faithful_2.0.zip").is_file());
+    assert!(!rp_dir.join("Faithful_1.0.zip").exists());
 }
 
 #[tokio::test]

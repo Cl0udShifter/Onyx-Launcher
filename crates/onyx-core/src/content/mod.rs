@@ -41,7 +41,10 @@ pub use mrpack::{
     MrpackOptionalPolicy, MrpackUpdateCheckResult, MrpackUpdateInput, MrpackUpdateResult,
     sanitize_mrpack_rel_path, validate_mrpack_download_url,
 };
-pub use packs::LocalPackItem;
+pub use packs::{
+    LocalPackItem, LocalPackVersionsResponse, PackUpdateApplyInput, PackUpdateCheckResponse,
+    PackUpdateItem, SwitchPackVersionResult,
+};
 pub use queue::{
     ContentInstallQueue, ContentInstallTarget, ContentQueueItem, ContentQueueObserver,
     ContentQueueStatus, ContentQueueUpdatedEvent,
@@ -136,6 +139,22 @@ pub enum ReleaseChannel {
     Alpha,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ShaderLoaderFilter {
+    Iris,
+    Optifine,
+}
+
+impl ShaderLoaderFilter {
+    pub fn as_api_str(self) -> &'static str {
+        match self {
+            Self::Iris => "iris",
+            Self::Optifine => "optifine",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModSearchQuery {
@@ -153,6 +172,8 @@ pub struct ModSearchQuery {
     pub open_source_only: bool,
     #[serde(default)]
     pub kind: ContentKind,
+    #[serde(default)]
+    pub shader_loader: Option<ShaderLoaderFilter>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -606,6 +627,10 @@ impl ContentService {
                         .collect(),
                 );
             }
+        } else if query.kind == ContentKind::Shader
+            && let Some(shader_loader) = query.shader_loader
+        {
+            facets.push(vec![format!("categories:{}", shader_loader.as_api_str())]);
         }
 
         for cat in &query.categories {
