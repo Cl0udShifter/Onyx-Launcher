@@ -5866,21 +5866,26 @@ JavaPath=C:/Users/OldUser/java/bin/javaw.exe
         .inspect_instance_archive(&cf_zip_path.to_string_lossy())
         .unwrap();
     assert_eq!(cf_inspect.format, InstanceArchiveFormat::Curseforge);
-    assert!(!cf_inspect.supported);
-    assert!(cf_inspect.unsupported_reason.is_some());
+    if core.content.curseforge_get_api_key_status().unwrap().configured {
+        assert!(cf_inspect.supported);
+        assert!(cf_inspect.unsupported_reason.is_none());
+    } else {
+        assert!(!cf_inspect.supported);
+        assert!(cf_inspect.unsupported_reason.is_some());
 
-    assert!(matches!(
-        core.content
-            .import_instance_archive(
-                &cf_zip_path.to_string_lossy(),
-                InstanceImportArchiveInput::default(),
-                "t-imp-cf",
-                &CancellationToken::new(),
-                |_| {},
-            )
-            .await,
-        Err(CoreError::Validation { .. })
-    ));
+        assert!(matches!(
+            core.content
+                .import_instance_archive(
+                    &cf_zip_path.to_string_lossy(),
+                    InstanceImportArchiveInput::default(),
+                    "t-imp-cf",
+                    &CancellationToken::new(),
+                    |_| {},
+                )
+                .await,
+            Err(CoreError::Validation { .. })
+        ));
+    }
 }
 
 #[tokio::test]

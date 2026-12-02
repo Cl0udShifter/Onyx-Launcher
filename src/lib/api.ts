@@ -10,6 +10,19 @@ import {
   type ContentKind,
   type ContentQueueItem_Serialize,
   type CreateInstanceInput_Deserialize,
+  type CurseforgeApiKeyStatus,
+  type CurseforgeBlockedFile_Deserialize,
+  type CurseforgeContentKind,
+  type CurseforgeExportModpackInput_Deserialize,
+  type CurseforgeExportModpackResult,
+  type CurseforgeFileSummary_Serialize,
+  type CurseforgeImportModpackInput_Deserialize,
+  type CurseforgeImportModpackResult_Serialize,
+  type CurseforgeInstallFileResult_Serialize,
+  type CurseforgeProjectDetail_Serialize,
+  type CurseforgeSearchQuery_Deserialize,
+  type CurseforgeSearchResponse_Serialize,
+  type CurseforgeWatchResult_Serialize,
   type DataPackCopyResult,
   type DataPackItem_Serialize,
   type DataPackScope,
@@ -4077,6 +4090,182 @@ export const api = {
       outputPath: input.outputPath,
       filesPacked: Math.max(1, enabledCount * 14),
       totalSizeBytes: Math.max(250_000, enabledCount * 4_200_000),
+    };
+  },
+
+  async curseforgeSetApiKey(apiKey: string | null): Promise<CurseforgeApiKeyStatus> {
+    if (isTauriRuntime()) return commands.curseforgeSetApiKey(apiKey);
+    return {
+      configured: Boolean(apiKey && apiKey.trim().length > 0),
+      source: apiKey && apiKey.trim().length > 0 ? "dpapi" : "bundled",
+    };
+  },
+
+  async curseforgeGetApiKeyStatus(): Promise<CurseforgeApiKeyStatus> {
+    if (isTauriRuntime()) return commands.curseforgeGetApiKeyStatus();
+    return { configured: true, source: "bundled" };
+  },
+
+  async curseforgeSearch(
+    query: CurseforgeSearchQuery_Deserialize,
+  ): Promise<CurseforgeSearchResponse_Serialize> {
+    if (isTauriRuntime()) return commands.curseforgeSearch(query);
+    return {
+      hits: [],
+      totalCount: 0,
+      offset: query.offset,
+      limit: query.limit,
+    };
+  },
+
+  async curseforgeGetProject(modId: number): Promise<CurseforgeProjectDetail_Serialize> {
+    if (isTauriRuntime()) return commands.curseforgeGetProject(modId);
+    return {
+      summary: {
+        modId,
+        slug: `mod-${modId}`,
+        name: `CurseForge Mod ${modId}`,
+        summary: "Preview mock project",
+        iconUrl: null,
+        websiteUrl: null,
+        author: "CurseForge",
+        downloadCount: 0,
+        classId: 6,
+        categories: [],
+      },
+      descriptionHtml: "<p>Preview mock description</p>",
+    };
+  },
+
+  async curseforgeListFiles(
+    modId: number,
+    minecraftVersion: string | null,
+    loader: LoaderKind | null,
+  ): Promise<CurseforgeFileSummary_Serialize[]> {
+    if (isTauriRuntime()) return commands.curseforgeListFiles(modId, minecraftVersion, loader);
+    return [];
+  },
+
+  async curseforgeInstallFile(
+    instanceId: string,
+    modId: number,
+    fileId: number,
+    kind: CurseforgeContentKind,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<CurseforgeInstallFileResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.curseforgeInstallFile(instanceId, modId, fileId, kind, taskId, ch);
+    }
+    onProgress({
+      taskId,
+      kind: "curseforge_install",
+      step: "done",
+      state: "succeeded",
+      current: 1,
+      total: 1,
+      bytesPerSec: null,
+      message: "Arquivo instalado",
+    });
+    return {
+      installedFiles: [`cf-${modId}-${fileId}.jar`],
+      modrinthFallbacksUsed: 0,
+      blockedFiles: [],
+    };
+  },
+
+  async curseforgeImportModpack(
+    zipPath: string,
+    input: CurseforgeImportModpackInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<CurseforgeImportModpackResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.curseforgeImportModpack(zipPath, input, taskId, ch);
+    }
+    const imported = await api.instanceImportArchive(
+      zipPath,
+      {
+        name: input.name ?? null,
+        groupId: input.groupId ?? null,
+        iconKey: input.iconKey ?? null,
+      },
+      taskId,
+      onProgress,
+    );
+    return {
+      manifest: imported.manifest,
+      filesDownloaded: imported.filesExtracted,
+      modrinthFallbacksUsed: 0,
+      overridesApplied: 0,
+      blockedFiles: imported.blockedFiles,
+    };
+  },
+
+  async curseforgeWatchManualDownloads(
+    instanceId: string,
+    blockedFiles: CurseforgeBlockedFile_Deserialize[],
+    downloadsDir: string | null,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<CurseforgeWatchResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.curseforgeWatchManualDownloads(
+        instanceId,
+        blockedFiles,
+        downloadsDir,
+        taskId,
+        ch,
+      );
+    }
+    onProgress({
+      taskId,
+      kind: "curseforge_watch",
+      step: "done",
+      state: "succeeded",
+      current: blockedFiles.length,
+      total: Math.max(1, blockedFiles.length),
+      bytesPerSec: null,
+      message: "Downloads manuais concluidos",
+    });
+    return {
+      resolvedFiles: blockedFiles.map((f) => f.fileName),
+      remainingBlocked: [],
+    };
+  },
+
+  async curseforgeExportModpack(
+    instanceId: string,
+    input: CurseforgeExportModpackInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<CurseforgeExportModpackResult> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.curseforgeExportModpack(instanceId, input, taskId, ch);
+    }
+    onProgress({
+      taskId,
+      kind: "curseforge_export",
+      step: "done",
+      state: "succeeded",
+      current: 1,
+      total: 1,
+      bytesPerSec: null,
+      message: "Modpack CurseForge exportado",
+    });
+    return {
+      outputPath: input.outputPath,
+      indexedFilesCount: 1,
+      overridesFilesCount: 0,
+      totalSizeBytes: 128_000,
     };
   },
 

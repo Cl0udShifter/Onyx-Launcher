@@ -21,3 +21,6 @@ Thumbs.db
 .idea/
 *.log
 *.onyx.tmp
+
+# Local secrets (e.g. ONYX_CURSEFORGE_API_KEY)
+.env.local
