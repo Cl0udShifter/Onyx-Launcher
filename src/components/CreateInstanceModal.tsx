@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { api, isTauriRuntime } from "../lib/api";
 import type {
+  CurseforgeBlockedFile_Serialize,
   InstanceArchiveFormat,
   InstanceArchiveInspectResult_Serialize,
   InstanceManifest_Serialize,
@@ -54,6 +55,8 @@ import {
   LoaderBadge,
   type InstanceIconKey,
 } from "./BrandIcons";
+import { CurseforgeBlockedFilesModal } from "./CurseforgeBlockedFilesModal";
+import { CurseforgeModpackPane } from "./CurseforgeModpackPane";
 import { ErrorBanner } from "./ErrorBanner";
 import { MarkdownBody } from "./MarkdownBody";
 
@@ -111,8 +114,8 @@ function getArchiveFormatBadge(format: InstanceArchiveFormat): {
       };
     case "curseforge":
       return {
-        label: "CurseForge",
-        className: "border-status-warn/40 bg-status-warn/10 text-status-warn",
+        label: "CurseForge .zip",
+        className: "border-onyx-border-strong bg-onyx-raised text-onyx-ink",
       };
   }
 }
@@ -141,7 +144,8 @@ export function CreateInstanceModal({
   const [notes, setNotes] = useState("");
   const [submittingCustom, setSubmittingCustom] = useState(false);
 
-  // Tab 2: Modrinth Modpack Browser state
+  // Tab 2: Modpack Browser state (Modrinth | CurseForge)
+  const [mpProvider, setMpProvider] = useState<"modrinth" | "curseforge">("modrinth");
   const [mpQuery, setMpQuery] = useState("");
   const [mpSort, setMpSort] = useState<ModSearchSort>("downloads");
   const [mpMcFilter, setMpMcFilter] = useState<string>("1.21.4");
@@ -185,6 +189,10 @@ export function CreateInstanceModal({
   const [activeTaskTitle, setActiveTaskTitle] = useState<string>("");
   const [taskProgress, setTaskProgress] = useState<TaskProgressEvent_Serialize | null>(null);
   const [cancellingTask, setCancellingTask] = useState(false);
+  const [pendingBlockedImport, setPendingBlockedImport] = useState<{
+    manifest: InstanceManifest_Serialize;
+    blockedFiles: CurseforgeBlockedFile_Serialize[];
+  } | null>(null);
 
   const isBusy = submittingCustom || activeTaskId !== null;
   const selectedHit = mpHits[mpSelectedIndex] ?? null;
@@ -593,8 +601,15 @@ export function CreateInstanceModal({
       setMrpackPath(null);
       setArchiveInfo(null);
       setInspected(null);
-      onCreated(res.manifest);
-      onClose();
+      if (res.blockedFiles && res.blockedFiles.length > 0) {
+        setPendingBlockedImport({
+          manifest: res.manifest,
+          blockedFiles: res.blockedFiles,
+        });
+      } else {
+        onCreated(res.manifest);
+        onClose();
+      }
     } catch (err) {
       const parsed = normalizeCoreError(err);
       if (parsed.code !== "CANCELLED") {
@@ -673,7 +688,7 @@ export function CreateInstanceModal({
                 Nova Instancia
               </h1>
               <p className="text-xs text-onyx-muted">
-                Crie do zero, instale do Modrinth ou importe .zip (Onyx, Prism/MultiMC) e .mrpack
+                Crie do zero, instale modpacks ou importe .zip e .mrpack
               </p>
             </div>
           </div>
@@ -693,7 +708,7 @@ export function CreateInstanceModal({
           {(
             [
               { id: "custom", label: "Personalizada", icon: SlidersHorizontal },
-              { id: "modrinth", label: "Modrinth", icon: Package },
+              { id: "modrinth", label: "Modpacks", icon: Package },
               { id: "import", label: "Importar Arquivo", icon: FileArchive },
             ] as const
           ).map((item) => {
@@ -967,11 +982,69 @@ export function CreateInstanceModal({
             </div>
           </form>
         ) : tab === "modrinth" ? (
-          /* TAB 2: MODRINTH MODPACK BROWSER */
-          <div className="flex h-[min(520px,66vh)] flex-col">
-            {/* Search & Filters Bar */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-onyx-border bg-onyx-canvas/40 px-4 py-2.5">
-              <div className="relative min-w-[200px] flex-1">
+          mpProvider === "curseforge" ? (
+            <CurseforgeModpackPane
+              releaseVersions={releaseVersions}
+              providerSwitcher={
+                <div
+                  role="group"
+                  aria-label="Provedor de modpacks"
+                  className="inline-flex h-8 items-center rounded-lg border border-onyx-border bg-onyx-surface p-0.5"
+                >
+                  {(
+                    [
+                      { id: "modrinth", label: "Modrinth" },
+                      { id: "curseforge", label: "CurseForge" },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setMpProvider(p.id)}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        mpProvider === p.id
+                          ? "bg-onyx-accent/15 text-onyx-accent"
+                          : "text-onyx-secondary hover:text-onyx-ink"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              }
+              onSwitchToImport={() => setTab("import")}
+            />
+          ) : (
+            /* TAB 2: MODRINTH MODPACK BROWSER */
+            <div className="flex h-[min(520px,66vh)] flex-col">
+              {/* Search & Filters Bar */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-onyx-border bg-onyx-canvas/40 px-4 py-2.5">
+                <div
+                  role="group"
+                  aria-label="Provedor de modpacks"
+                  className="inline-flex h-8 items-center rounded-lg border border-onyx-border bg-onyx-surface p-0.5"
+                >
+                  {(
+                    [
+                      { id: "modrinth", label: "Modrinth" },
+                      { id: "curseforge", label: "CurseForge" },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setMpProvider(p.id)}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        mpProvider === p.id
+                          ? "bg-onyx-accent/15 text-onyx-accent"
+                          : "text-onyx-secondary hover:text-onyx-ink"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative min-w-[200px] flex-1">
                 <Search
                   size={14}
                   className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-onyx-muted"
@@ -1333,6 +1406,7 @@ export function CreateInstanceModal({
               </div>
             </div>
           </div>
+          )
         ) : (
           /* TAB 3: UNIFIED IMPORT (.ZIP ONYX / PRISM / MULTIMC & .MRPACK) */
           <div className="flex h-[min(520px,66vh)] flex-col">
@@ -1391,6 +1465,10 @@ export function CreateInstanceModal({
                       <li className="flex items-center justify-between gap-2 rounded-lg border border-onyx-border/70 bg-onyx-canvas/50 px-3 py-2">
                         <span className="font-medium text-onyx-ink">Modrinth</span>
                         <span className="font-mono-tech text-[11px] text-onyx-muted">.mrpack</span>
+                      </li>
+                      <li className="flex items-center justify-between gap-2 rounded-lg border border-onyx-border/70 bg-onyx-canvas/50 px-3 py-2">
+                        <span className="font-medium text-onyx-ink">CurseForge</span>
+                        <span className="font-mono-tech text-[11px] text-onyx-muted">.zip</span>
                       </li>
                     </ul>
                   </div>
@@ -1722,6 +1800,21 @@ export function CreateInstanceModal({
           </div>
         )}
       </div>
+
+      {pendingBlockedImport ? (
+        <CurseforgeBlockedFilesModal
+          open={true}
+          instanceId={pendingBlockedImport.manifest.id}
+          blockedFiles={pendingBlockedImport.blockedFiles}
+          onClose={() => {
+            const manifest = pendingBlockedImport.manifest;
+            setPendingBlockedImport(null);
+            onCreated(manifest);
+            onClose();
+          }}
+          onResolved={() => {}}
+        />
+      ) : null}
     </dialog>
   );
 }

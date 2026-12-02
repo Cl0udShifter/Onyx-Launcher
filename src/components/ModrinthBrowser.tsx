@@ -41,6 +41,7 @@ import type {
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { formatDownloads, formatRelativeUtc } from "../lib/format";
+import { CurseforgeContentPane } from "./CurseforgeContentPane";
 import { DownloadQueuePopover } from "./DownloadQueuePopover";
 import { ErrorBanner } from "./ErrorBanner";
 import { MarkdownBody } from "./MarkdownBody";
@@ -95,7 +96,9 @@ export function ModrinthBrowser({
   onCancelQueueItem,
   onClearFinishedQueue,
   onModsChanged,
+  onNotify,
 }: ModrinthBrowserProps) {
+  const [provider, setProvider] = useState<"modrinth" | "curseforge">("modrinth");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ModSearchSort>("downloads");
   const [categories, setCategories] = useState<ModCategory[]>([]);
@@ -544,12 +547,53 @@ export function ModrinthBrowser({
     api.openExternalUrl(url).catch(() => {});
   }
 
+  const providerSwitcher = (
+    <div
+      role="group"
+      aria-label="Provedor de conteudo"
+      className="inline-flex h-8 items-center rounded-lg border border-onyx-border bg-onyx-canvas p-0.5"
+    >
+      {(
+        [
+          { id: "modrinth", label: "Modrinth" },
+          { id: "curseforge", label: "CurseForge" },
+        ] as const
+      ).map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          onClick={() => setProvider(p.id)}
+          className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+            provider === p.id
+              ? "bg-onyx-accent/15 text-onyx-accent"
+              : "text-onyx-secondary hover:text-onyx-ink"
+          }`}
+        >
+          {p.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (provider === "curseforge") {
+    return (
+      <CurseforgeContentPane
+        instance={instance}
+        kind={kind}
+        providerSwitcher={providerSwitcher}
+        onModsChanged={onModsChanged}
+        onNotify={onNotify}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Top Filter Toolbar (NO instance selector — locked to active instance!) */}
       <div className="shrink-0 space-y-2.5 border-b border-onyx-border bg-onyx-dock/80 px-5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
+            {providerSwitcher}
             <div className="relative">
               <Search
                 size={13}

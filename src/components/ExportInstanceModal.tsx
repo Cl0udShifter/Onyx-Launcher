@@ -3,12 +3,14 @@ import {
   Check,
   CheckCircle2,
   FileArchive,
+  Flame,
   Loader2,
   Package,
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
 import type {
+  CurseforgeExportModpackResult,
   InstanceExportZipResult,
   MrpackExportResult,
   TaskProgressEvent_Serialize,
@@ -26,7 +28,7 @@ interface ExportInstanceModalProps {
   onNotify: (title: string, msg?: string) => void;
 }
 
-type ExportFormat = "zip" | "mrpack";
+type ExportFormat = "zip" | "mrpack" | "curseforge";
 
 export function ExportInstanceModal({
   open,
@@ -53,9 +55,10 @@ export function ExportInstanceModal({
   const [includeScreenshots, setIncludeScreenshots] = useState(false);
   const [includeLogs, setIncludeLogs] = useState(false);
 
-  // Modrinth .mrpack metadata
+  // Modrinth .mrpack & CurseForge .zip metadata
   const [mrpackVersion, setMrpackVersion] = useState("1.0.0");
   const [mrpackSummary, setMrpackSummary] = useState("");
+  const [cfAuthor, setCfAuthor] = useState("");
 
   // Task progress & results
   const [taskId, setTaskId] = useState<string | null>(null);
@@ -63,9 +66,10 @@ export function ExportInstanceModal({
   const [cancelling, setCancelling] = useState(false);
   const [zipResult, setZipResult] = useState<InstanceExportZipResult | null>(null);
   const [mrpackResult, setMrpackResult] = useState<MrpackExportResult | null>(null);
+  const [cfResult, setCfResult] = useState<CurseforgeExportModpackResult | null>(null);
 
   const isBusy = taskId !== null;
-  const isDone = zipResult !== null || mrpackResult !== null;
+  const isDone = zipResult !== null || mrpackResult !== null || cfResult !== null;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -74,6 +78,7 @@ export function ExportInstanceModal({
       setError(null);
       setZipResult(null);
       setMrpackResult(null);
+      setCfResult(null);
       setTaskId(null);
       setProgress(null);
       setCancelling(false);
@@ -130,10 +135,11 @@ export function ExportInstanceModal({
 
   async function handleExport() {
     if (isBusy) return;
-    if (format === "zip" && isRunning) return;
+    if ((format === "zip" || format === "curseforge") && isRunning) return;
     setError(null);
     setZipResult(null);
     setMrpackResult(null);
+    setCfResult(null);
 
     if (format === "zip") {
       const outputPath = await api.pickSaveZipPath(`${instanceName.trim() || "instance"}-onyx`);
@@ -173,6 +179,55 @@ export function ExportInstanceModal({
         );
         setZipResult(res);
         onNotify("Instancia exportada", `${res.filesPacked} arquivo(s) empacotado(s).`);
+      } catch (err) {
+        const parsed = normalizeCoreError(err);
+        if (parsed.code !== "CANCELLED") {
+          setError(parsed);
+        }
+      } finally {
+        setTaskId(null);
+        setProgress(null);
+        setCancelling(false);
+      }
+      return;
+    }
+
+    if (format === "curseforge") {
+      const defaultName = `${instanceName.trim() || "modpack"}-${mrpackVersion.trim() || "1.0.0"}-curseforge`;
+      const outputPath = await api.pickSaveZipPath(defaultName);
+      if (!outputPath) return;
+
+      const id = createTaskId("cf-export");
+      setTaskId(id);
+      setProgress({
+        taskId: id,
+        kind: "curseforge_export",
+        step: "fingerprint",
+        state: "running",
+        current: 0,
+        total: 1,
+        bytesPerSec: null,
+        message: "Calculando fingerprints Murmur2 na CurseForge...",
+      });
+      try {
+        const res = await api.curseforgeExportModpack(
+          instanceId,
+          {
+            outputPath,
+            name: instanceName.trim() || "Modpack",
+            version: mrpackVersion.trim() || "1.0.0",
+            author: cfAuthor.trim() || null,
+            includePaths: null,
+            excludePaths: null,
+          },
+          id,
+          (ev) => setProgress(ev),
+        );
+        setCfResult(res);
+        onNotify(
+          "Modpack CurseForge exportado",
+          `${res.indexedFilesCount} indexado(s) no manifest.json.`,
+        );
       } catch (err) {
         const parsed = normalizeCoreError(err);
         if (parsed.code !== "CANCELLED") {
@@ -270,7 +325,7 @@ export function ExportInstanceModal({
       }}
       onClick={handleBackdropClick}
       aria-labelledby="export-instance-title"
-      className="m-0 mx-auto my-auto w-[min(620px,92vw)] overflow-visible"
+      className="m-0 mx-auto my-auto w-[min(680px,94vw)] overflow-visible"
     >
       <div className="modal-pop onyx-facet relative overflow-hidden rounded-2xl border border-onyx-border-strong bg-onyx-dock shadow-2xl">
         {/* Header */}
@@ -309,7 +364,11 @@ export function ExportInstanceModal({
             <div className="rounded-xl border border-onyx-border-strong bg-onyx-surface p-5">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-xs font-semibold text-onyx-ink">
-                  {format === "zip" ? "Exportando backup Onyx (.zip)" : "Exportando modpack (.mrpack)"}
+                  {format === "zip"
+                    ? "Exportando backup Onyx (.zip)"
+                    : format === "curseforge"
+                      ? "Exportando modpack CurseForge (.zip)"
+                      : "Exportando modpack (.mrpack)"}
                 </p>
                 <Loader2 size={16} className="spin-fast text-onyx-accent" />
               </div>
@@ -345,7 +404,7 @@ export function ExportInstanceModal({
                     Exportacao concluida
                   </h3>
                   <p className="font-mono-tech break-all rounded-lg border border-onyx-border bg-onyx-canvas px-3 py-2 text-[11px] text-onyx-ink">
-                    {zipResult?.outputPath ?? mrpackResult?.outputPath}
+                    {zipResult?.outputPath ?? mrpackResult?.outputPath ?? cfResult?.outputPath}
                   </p>
                   <div className="font-mono-tech flex flex-wrap items-center gap-2 text-[11px] text-onyx-secondary">
                     {zipResult ? (
@@ -363,6 +422,14 @@ export function ExportInstanceModal({
                           <span>· {formatBytes(mrpackResult.totalSizeBytes)}</span>
                         ) : null}
                       </>
+                    ) : cfResult ? (
+                      <>
+                        <span>{cfResult.indexedFilesCount} indexados</span>
+                        <span>· {cfResult.overridesFilesCount} overrides</span>
+                        {cfResult.totalSizeBytes ? (
+                          <span>· {formatBytes(cfResult.totalSizeBytes)}</span>
+                        ) : null}
+                      </>
                     ) : null}
                   </div>
                 </div>
@@ -374,11 +441,11 @@ export function ExportInstanceModal({
             {/* Format choice */}
             <div className="space-y-2">
               <p className="text-xs font-medium text-onyx-secondary">Formato de exportacao</p>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <button
                   type="button"
                   onClick={() => setFormat("zip")}
-                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-left transition-colors ${
                     format === "zip"
                       ? "border-onyx-accent bg-onyx-accent/10"
                       : "border-onyx-border bg-onyx-surface hover:border-onyx-border-strong"
@@ -393,7 +460,7 @@ export function ExportInstanceModal({
                   <div>
                     <p className="text-xs font-semibold text-onyx-ink">Onyx (.zip)</p>
                     <p className="mt-0.5 text-[11px] text-onyx-muted">
-                      Backup portavel com escolha das pastas incluidas.
+                      Backup portavel com filtro de pastas.
                     </p>
                   </div>
                 </button>
@@ -401,7 +468,7 @@ export function ExportInstanceModal({
                 <button
                   type="button"
                   onClick={() => setFormat("mrpack")}
-                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-left transition-colors ${
                     format === "mrpack"
                       ? "border-onyx-accent bg-onyx-accent/10"
                       : "border-onyx-border bg-onyx-surface hover:border-onyx-border-strong"
@@ -416,7 +483,30 @@ export function ExportInstanceModal({
                   <div>
                     <p className="text-xs font-semibold text-onyx-ink">Modrinth (.mrpack)</p>
                     <p className="mt-0.5 text-[11px] text-onyx-muted">
-                      Pacote leve indexado para compartilhar no Modrinth.
+                      Pacote indexado para o Modrinth.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFormat("curseforge")}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-left transition-colors ${
+                    format === "curseforge"
+                      ? "border-onyx-accent bg-onyx-accent/10"
+                      : "border-onyx-border bg-onyx-surface hover:border-onyx-border-strong"
+                  }`}
+                >
+                  <Flame
+                    size={16}
+                    className={`mt-0.5 shrink-0 ${
+                      format === "curseforge" ? "text-onyx-accent" : "text-onyx-muted"
+                    }`}
+                  />
+                  <div>
+                    <p className="text-xs font-semibold text-onyx-ink">CurseForge (.zip)</p>
+                    <p className="mt-0.5 text-[11px] text-onyx-muted">
+                      Modpack com manifest.json e modlist.
                     </p>
                   </div>
                 </button>
@@ -483,6 +573,38 @@ export function ExportInstanceModal({
                   ))}
                 </div>
               </div>
+            ) : format === "curseforge" ? (
+              <div className="space-y-3">
+                {isRunning ? (
+                  <p className="text-xs text-status-warn">
+                    Feche a instancia antes de exportar um modpack CurseForge.
+                  </p>
+                ) : null}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-onyx-secondary">
+                    Versao do modpack
+                  </label>
+                  <input
+                    type="text"
+                    value={mrpackVersion}
+                    onChange={(e) => setMrpackVersion(e.target.value)}
+                    placeholder="1.0.0"
+                    className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-onyx-secondary">
+                    Autor (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={cfAuthor}
+                    onChange={(e) => setCfAuthor(e.target.value)}
+                    placeholder="Nome do autor no manifest.json"
+                    className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
+                  />
+                </div>
+              </div>
             ) : (
               <div className="space-y-3">
                 <div className="space-y-1.5">
@@ -546,11 +668,17 @@ export function ExportInstanceModal({
               <button
                 type="button"
                 onClick={handleExport}
-                disabled={format === "zip" && isRunning}
+                disabled={(format === "zip" || format === "curseforge") && isRunning}
                 className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
               >
                 <FileArchive size={13} />
-                <span>{format === "zip" ? "Exportar .zip" : "Exportar .mrpack"}</span>
+                <span>
+                  {format === "zip"
+                    ? "Exportar .zip"
+                    : format === "curseforge"
+                      ? "Exportar CurseForge (.zip)"
+                      : "Exportar .mrpack"}
+                </span>
               </button>
             </>
           )}

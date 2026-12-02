@@ -660,7 +660,7 @@ export function InstanceSettingsView({
             <div>
               <h3 className="text-xs font-semibold text-onyx-ink">Exportar Instancia</h3>
               <p className="text-xs text-onyx-secondary">
-                Exporte esta instancia como backup Onyx (.zip) ou modpack Modrinth (.mrpack).
+                Exporte esta instancia como backup Onyx (.zip), Modrinth (.mrpack) ou CurseForge (.zip).
               </p>
             </div>
           </div>
