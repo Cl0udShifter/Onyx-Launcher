@@ -3,7 +3,7 @@ import type { RecoveryAction } from "../lib/errors";
 
 export interface ToastItem {
   id: string;
-  tone: "info" | "success" | "error";
+  tone: "info" | "success" | "warn" | "error";
   title: string;
   message?: string;
   recovery?: RecoveryAction;
@@ -32,14 +32,18 @@ export function ToastHost({ toasts, onDismiss, onUndo, onRecover }: ToastHostPro
           className={`stagger-in onyx-facet pointer-events-auto flex items-start justify-between gap-2.5 rounded-xl border p-3 shadow-2xl ${
             toast.tone === "error"
               ? "border-status-danger/45 bg-onyx-dock"
-              : toast.tone === "success"
-                ? "border-onyx-accent/45 bg-onyx-dock"
-                : "border-onyx-border-strong bg-onyx-dock"
+              : toast.tone === "warn"
+                ? "border-status-warn/45 bg-onyx-dock"
+                : toast.tone === "success"
+                  ? "border-onyx-accent/45 bg-onyx-dock"
+                  : "border-onyx-border-strong bg-onyx-dock"
           }`}
         >
           <div className="flex min-w-0 items-start gap-2.5">
             {toast.tone === "error" ? (
               <AlertTriangle size={16} className="mt-0.5 shrink-0 text-status-danger" />
+            ) : toast.tone === "warn" ? (
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-status-warn" />
             ) : toast.tone === "success" ? (
               <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-onyx-accent" />
             ) : (

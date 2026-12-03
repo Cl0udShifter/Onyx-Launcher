@@ -11,6 +11,7 @@ import {
   Globe,
   History,
   Loader2,
+  Pencil,
   Play,
   RefreshCw,
   Trash2,
@@ -21,6 +22,7 @@ import type { InstanceSummary_Serialize, WorldSummary_Serialize } from "../../li
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { RenameWorldModal } from "../../components/RenameWorldModal";
 import { WorldBackupsModal } from "../../components/WorldBackupsModal";
 
 interface InstanceWorldsViewProps {
@@ -62,6 +64,7 @@ export function InstanceWorldsView({
   const [importing, setImporting] = useState(false);
   const [backupsModalOpen, setBackupsModalOpen] = useState(false);
   const [backupsFilterFolder, setBackupsFilterFolder] = useState<string | null>(null);
+  const [renamingWorld, setRenamingWorld] = useState<WorldSummary_Serialize | null>(null);
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
   const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
 
@@ -378,6 +381,22 @@ export function InstanceWorldsView({
 
                     <button
                       type="button"
+                      disabled={busy || isRunning || world.corrupted}
+                      onClick={() => setRenamingWorld(world)}
+                      title={
+                        isRunning
+                          ? "Feche a instancia para renomear este mundo"
+                          : world.corrupted
+                            ? "Mundo com level.dat corrompido"
+                            : "Renomear mundo"
+                      }
+                      className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
+                    >
+                      <Pencil size={13} />
+                    </button>
+
+                    <button
+                      type="button"
                       disabled={busy || isRunning}
                       onClick={() => handleExportZip(world)}
                       title={
@@ -487,6 +506,18 @@ export function InstanceWorldsView({
           })}
         </div>
       )}
+
+      <RenameWorldModal
+        open={Boolean(renamingWorld)}
+        instanceId={instance.id}
+        world={renamingWorld}
+        isRunning={isRunning}
+        onClose={() => setRenamingWorld(null)}
+        onRenamed={async (updated) => {
+          await loadWorlds();
+          onNotify("Mundo renomeado", `${updated.name} (saves/${updated.folderName})`);
+        }}
+      />
 
       <WorldBackupsModal
         open={backupsModalOpen}

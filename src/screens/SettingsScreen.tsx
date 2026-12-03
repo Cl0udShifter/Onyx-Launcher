@@ -6,10 +6,13 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
   HardDrive,
   KeyRound,
   Loader2,
+  Lock,
   MemoryStick,
   RefreshCw,
   RotateCw,
@@ -102,6 +105,9 @@ export function SettingsScreen({
   const [storageReport, setStorageReport] = useState<StorageUsageReport | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
   const [cleaningTarget, setCleaningTarget] = useState<StorageCleanupTarget | null>(null);
+  const [proxyPassword, setProxyPassword] = useState("");
+  const [showProxyPassword, setShowProxyPassword] = useState(false);
+  const [clearingProxyPassword, setClearingProxyPassword] = useState(false);
 
   async function refreshStorageUsage() {
     setLoadingStorage(true);
@@ -166,7 +172,12 @@ export function SettingsScreen({
           extraJvmArgs: jvmArgsText.trim() ? jvmArgsText.trim().split(/\s+/) : [],
         },
       };
-      const updated = await api.settingsUpdate(payload);
+      let updated = await api.settingsUpdate(payload);
+      if (tab === "network" && proxyPassword.length > 0) {
+        updated = await api.settingsSetProxyPassword(proxyPassword);
+        setProxyPassword("");
+        setShowProxyPassword(false);
+      }
       onSettingsSaved(updated);
       onNotify("Configuracoes globais alteradas", undefined, {
         onUndo: previous
@@ -182,6 +193,30 @@ export function SettingsScreen({
       setError(normalizeCoreError(err));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleClearProxyPassword() {
+    setClearingProxyPassword(true);
+    setError(null);
+    try {
+      const updated = await api.settingsSetProxyPassword(null);
+      setProxyPassword("");
+      setShowProxyPassword(false);
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              proxy: { ...prev.proxy, passwordSecretKey: updated.proxy.passwordSecretKey },
+            }
+          : updated,
+      );
+      onSettingsSaved(updated);
+      onNotify("Senha do proxy removida", "Credencial cifrada limpa do armazenamento DPAPI.");
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    } finally {
+      setClearingProxyPassword(false);
     }
   }
 
@@ -755,6 +790,72 @@ export function SettingsScreen({
                 />
               </label>
             </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="text-[11px] text-onyx-muted">Usuario (opcional)</span>
+                <input
+                  type="text"
+                  disabled={draft.proxy.kind === "none" || draft.proxy.kind === "system"}
+                  value={draft.proxy.username ?? ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      proxy: { ...draft.proxy, username: e.target.value || null },
+                    })
+                  }
+                  placeholder="usuario"
+                  autoComplete="off"
+                  className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 py-1.5 text-xs text-onyx-ink disabled:opacity-40"
+                />
+              </label>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-onyx-muted">Senha (DPAPI)</span>
+                  {draft.proxy.passwordSecretKey != null ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded border border-onyx-accent/40 bg-onyx-accent/14 px-1.5 py-0.5 text-[10px] font-medium text-onyx-accent">
+                        <Lock size={9} />
+                        Senha salva
+                      </span>
+                      <button
+                        type="button"
+                        disabled={clearingProxyPassword || saving}
+                        onClick={handleClearProxyPassword}
+                        className="cursor-pointer text-[10px] font-medium text-onyx-secondary hover:text-status-danger disabled:opacity-45"
+                      >
+                        {clearingProxyPassword ? "Limpando..." : "Limpar"}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                <div className="relative">
+                  <input
+                    type={showProxyPassword ? "text" : "password"}
+                    disabled={draft.proxy.kind === "none" || draft.proxy.kind === "system"}
+                    value={proxyPassword}
+                    onChange={(e) => setProxyPassword(e.target.value)}
+                    placeholder={
+                      draft.proxy.passwordSecretKey != null
+                        ? "Digite para substituir a senha salva"
+                        : "Opcional"
+                    }
+                    autoComplete="new-password"
+                    className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-canvas py-1.5 pl-2.5 pr-8 text-xs text-onyx-ink disabled:opacity-40"
+                  />
+                  <button
+                    type="button"
+                    disabled={draft.proxy.kind === "none" || draft.proxy.kind === "system"}
+                    onClick={() => setShowProxyPassword((v) => !v)}
+                    aria-label={showProxyPassword ? "Ocultar senha" : "Mostrar senha"}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-onyx-muted hover:text-onyx-ink disabled:opacity-35"
+                  >
+                    {showProxyPassword ? <EyeOff size={13} /> : <Eye size={13} />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <label className="flex cursor-pointer items-center gap-2 text-xs text-onyx-secondary">
               <input
                 type="checkbox"

@@ -3,12 +3,14 @@ import { ArrowUpCircle, FolderOpen, Plus, Search } from "lucide-react";
 import { api } from "./lib/api";
 import type {
   Account_Serialize,
+  CliAction_Serialize,
   ContentQueueItem_Serialize,
   DownloadedUpdate,
   GlobalSettings_Serialize,
   InstanceSummary_Serialize,
   LaunchMode,
   LogEntry_Serialize,
+  SystemMemoryCheck_Serialize,
   TaskProgressEvent_Serialize,
   UpdateCheckResult_Serialize,
 } from "./lib/bindings";
@@ -21,6 +23,7 @@ import {
 } from "./components/BrandIcons";
 import { KineticDock, type AppRoute, type InstanceTab } from "./components/KineticDock";
 import { LaunchButton } from "./components/LaunchButton";
+import { LowMemoryConfirmModal } from "./components/LowMemoryConfirmModal";
 import { ToastHost, type ToastItem } from "./components/ToastHost";
 import { LibraryScreen } from "./screens/LibraryScreen";
 import type { SettingsTab } from "./screens/SettingsScreen";
@@ -98,7 +101,21 @@ export function App() {
   const [updateError, setUpdateError] = useState<ParsedCoreError | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [contentQueue, setContentQueue] = useState<ContentQueueItem_Serialize[]>([]);
+  const [pendingLowMemLaunch, setPendingLowMemLaunch] = useState<{
+    instanceId: string;
+    instanceName: string;
+    mode: LaunchMode;
+    quickPlayServer?: string;
+    quickPlayWorld?: string;
+    accountIdOverride?: string | null;
+    check: SystemMemoryCheck_Serialize;
+  } | null>(null);
   const launchTasksRef = useRef<Record<string, string>>({});
+  const instancesRef = useRef<InstanceSummary_Serialize[]>([]);
+  const accountsRef = useRef<Account_Serialize[]>([]);
+  const executeCliActionRef = useRef<
+    ((action: CliAction_Serialize, loadedInstances?: InstanceSummary_Serialize[], loadedAccounts?: Account_Serialize[]) => Promise<void>) | null
+  >(null);
   const updateTaskIdRef = useRef<string | null>(null);
   const toastTimersRef = useRef<Record<string, number>>({});
   const toastCommitsRef = useRef<Record<string, (() => void | Promise<void>) | undefined>>({});
@@ -240,9 +257,22 @@ export function App() {
       .then(([appInfo, instList, accList, globalSettings]) => {
         if (!active) return;
         setAppVersion(appInfo.coreVersion);
+        instancesRef.current = instList;
+        accountsRef.current = accList;
         setInstances(instList);
         setAccounts(accList);
         setSettings(globalSettings);
+        // Consume any CLI launch action received at cold start
+        api
+          .cliTakePendingAction()
+          .then((action) => {
+            if (active && action) {
+              executeCliActionRef.current?.(action, instList, accList);
+            }
+          })
+          .catch(() => {
+            // Ignore CLI pending action read errors
+          });
         // Background update check when autoCheck is enabled and interval elapsed
         if (globalSettings.updates.autoCheck) {
           const lastCheckedMs = globalSettings.updates.lastCheckedAtUtc
@@ -368,13 +398,46 @@ export function App() {
     [instances, activeInstanceId],
   );
 
+  useEffect(() => {
+    instancesRef.current = instances;
+  }, [instances]);
+
+  useEffect(() => {
+    accountsRef.current = accounts;
+  }, [accounts]);
+
   const handleLaunch = useCallback(
     async (
       instanceId: string,
       mode: LaunchMode = "normal",
       quickPlayServer?: string,
       quickPlayWorld?: string,
+      options?: {
+        ignoreLowMemWarning?: boolean;
+        accountIdOverride?: string | null;
+      },
     ) => {
+      if (!options?.ignoreLowMemWarning) {
+        try {
+          const check = await api.launchCheckMemory(instanceId);
+          if (check.warningEnabled && check.lowMemory) {
+            const target = instancesRef.current.find((i) => i.id === instanceId);
+            setPendingLowMemLaunch({
+              instanceId,
+              instanceName: target?.name ?? instanceId,
+              mode,
+              quickPlayServer,
+              quickPlayWorld,
+              accountIdOverride: options?.accountIdOverride,
+              check,
+            });
+            return;
+          }
+        } catch {
+          // If system memory check fails, continue launching normally
+        }
+      }
+
       const taskId = createTaskId("launch");
       launchTasksRef.current[instanceId] = taskId;
 
@@ -382,15 +445,25 @@ export function App() {
       setInstanceTab("console");
       setBrowsingModrinth(false);
 
+      const resolvedAccountId =
+        options?.accountIdOverride !== undefined
+          ? options.accountIdOverride
+          : activeAccount?.id ?? null;
+      const preLaunchAccount =
+        resolvedAccountId != null
+          ? accountsRef.current.find((a) => a.id === resolvedAccountId) ?? null
+          : null;
+
       const maxLines = settings?.console.maxLines ?? 5000;
       try {
         await api.launchInstance(
           {
             instanceId,
-            accountId: activeAccount?.id ?? null,
+            accountId: resolvedAccountId,
             mode,
             quickPlayServer: quickPlayServer ?? null,
             quickPlayWorld: quickPlayWorld ?? null,
+            ignoreLowMemWarning: options?.ignoreLowMemWarning ? true : undefined,
           },
           taskId,
           (ev) => {
@@ -406,6 +479,29 @@ export function App() {
             });
           },
         );
+
+        if (
+          mode === "normal" &&
+          preLaunchAccount?.kind === "msa" &&
+          preLaunchAccount.state !== "offline"
+        ) {
+          try {
+            const refreshedAccounts = await api.authListAccounts();
+            accountsRef.current = refreshedAccounts;
+            setAccounts(refreshedAccounts);
+            const updatedAcc = refreshedAccounts.find((a) => a.id === preLaunchAccount.id);
+            if (updatedAcc?.state === "offline") {
+              pushToast(
+                "warn",
+                "Conta iniciada em modo offline",
+                `${updatedAcc.username} entrou em fallback offline por falha temporaria de autenticacao.`,
+                { type: "open_accounts", label: "Abrir Contas" },
+              );
+            }
+          } catch {
+            // Ignore post-launch account refresh failure
+          }
+        }
       } catch (err) {
         const parsed = normalizeCoreError(err);
         if (parsed.code !== "CANCELLED") {
@@ -416,6 +512,93 @@ export function App() {
     },
     [activeAccount?.id, pushToast, settings?.console.maxLines],
   );
+
+  const executeCliAction = useCallback(
+    async (
+      action: CliAction_Serialize,
+      loadedInstances?: InstanceSummary_Serialize[],
+      loadedAccounts?: Account_Serialize[],
+    ) => {
+      const targetKey = action.launchInstance?.trim();
+      if (!targetKey) return;
+
+      const currentInstances = loadedInstances ?? instancesRef.current;
+      const target =
+        currentInstances.find((i) => i.id === targetKey) ??
+        currentInstances.find((i) => i.name.toLowerCase() === targetKey.toLowerCase());
+
+      if (!target) {
+        pushToast(
+          "warn",
+          "Instancia nao encontrada",
+          `Nenhuma instancia correspondente a "${targetKey}".`,
+        );
+        return;
+      }
+
+      let mode: LaunchMode = "normal";
+      let accountIdOverride: string | null | undefined = undefined;
+      const offlineUser = action.offlineUsername?.trim();
+      if (offlineUser) {
+        mode = "offline";
+        const currentAccounts = loadedAccounts ?? accountsRef.current;
+        const existingOffline = currentAccounts.find(
+          (a) => a.kind === "offline" && a.username.toLowerCase() === offlineUser.toLowerCase(),
+        );
+        if (existingOffline) {
+          accountIdOverride = existingOffline.id;
+        } else {
+          try {
+            const created = await api.authAddOfflineAccount(offlineUser);
+            accountIdOverride = created.id;
+            const refreshed = await api.authListAccounts();
+            accountsRef.current = refreshed;
+            setAccounts(refreshed);
+          } catch (err) {
+            const parsed = normalizeCoreError(err);
+            pushToast("error", parsed.title, parsed.message);
+            return;
+          }
+        }
+      }
+
+      setActiveInstanceId(target.id);
+      setInstanceTab("console");
+      setBrowsingModrinth(false);
+
+      await handleLaunch(
+        target.id,
+        mode,
+        action.server ?? undefined,
+        action.world ?? undefined,
+        { accountIdOverride },
+      );
+    },
+    [handleLaunch, pushToast],
+  );
+
+  useEffect(() => {
+    executeCliActionRef.current = executeCliAction;
+  }, [executeCliAction]);
+
+  // Listen for single-instance CLI actions forwarded via IPC
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    api
+      .listenCliAction((action) => {
+        if (active) {
+          executeCliActionRef.current?.(action);
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   const handleStop = useCallback(
     async (instanceId: string) => {
@@ -928,6 +1111,39 @@ export function App() {
           />
         ) : null}
       </Suspense>
+
+      <LowMemoryConfirmModal
+        open={Boolean(pendingLowMemLaunch)}
+        instanceName={pendingLowMemLaunch?.instanceName ?? ""}
+        check={pendingLowMemLaunch?.check ?? null}
+        onCancel={() => setPendingLowMemLaunch(null)}
+        onAdjustMemory={() => {
+          const targetId = pendingLowMemLaunch?.instanceId;
+          setPendingLowMemLaunch(null);
+          if (targetId) {
+            openInstance(targetId, "settings");
+          } else {
+            setSettingsTab("general");
+            setRoute("settings");
+          }
+        }}
+        onProceed={() => {
+          const pending = pendingLowMemLaunch;
+          setPendingLowMemLaunch(null);
+          if (pending) {
+            handleLaunch(
+              pending.instanceId,
+              pending.mode,
+              pending.quickPlayServer,
+              pending.quickPlayWorld,
+              {
+                ignoreLowMemWarning: true,
+                accountIdOverride: pending.accountIdOverride,
+              },
+            );
+          }
+        }}
+      />
 
       <ToastHost
         toasts={toasts}
