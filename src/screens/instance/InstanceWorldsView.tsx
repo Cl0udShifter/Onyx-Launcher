@@ -8,6 +8,7 @@ import {
   Files,
   FolderOpen,
   Globe,
+  History,
   Loader2,
   Play,
   RefreshCw,
@@ -18,6 +19,7 @@ import type { InstanceSummary_Serialize, WorldSummary_Serialize } from "../../li
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { WorldBackupsModal } from "../../components/WorldBackupsModal";
 
 interface InstanceWorldsViewProps {
   instance: InstanceSummary_Serialize;
@@ -55,6 +57,9 @@ export function InstanceWorldsView({
   const [duplicatingFolder, setDuplicatingFolder] = useState<string | null>(null);
   const [dupName, setDupName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [backupsModalOpen, setBackupsModalOpen] = useState(false);
+  const [backupsFilterFolder, setBackupsFilterFolder] = useState<string | null>(null);
+  const isRunning = instance.runState === "running" || instance.runState === "preparing";
   const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
 
   const loadWorlds = useCallback(async () => {
@@ -143,15 +148,28 @@ export function InstanceWorldsView({
             Metadados lidos de <span className="font-mono-tech">saves/*/level.dat</span>.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadWorlds}
-          disabled={loading}
-          className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
-        >
-          <RefreshCw size={14} className={loading ? "spin-fast" : ""} />
-          <span>Atualizar</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setBackupsFilterFolder(null);
+              setBackupsModalOpen(true);
+            }}
+            className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/50 hover:text-onyx-accent"
+          >
+            <History size={14} />
+            <span>Restaurar / Backups</span>
+          </button>
+          <button
+            type="button"
+            onClick={loadWorlds}
+            disabled={loading}
+            className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
+          >
+            <RefreshCw size={14} className={loading ? "spin-fast" : ""} />
+            <span>Atualizar</span>
+          </button>
+        </div>
       </div>
 
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
@@ -305,6 +323,18 @@ export function InstanceWorldsView({
 
                     <button
                       type="button"
+                      onClick={() => {
+                        setBackupsFilterFolder(world.folderName);
+                        setBackupsModalOpen(true);
+                      }}
+                      title="Ver e restaurar backups deste mundo"
+                      className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent"
+                    >
+                      <History size={13} />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => api.worldOpenFolder(instance.id, world.folderName).catch(() => {})}
                       title="Abrir pasta do mundo"
                       className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
@@ -388,6 +418,16 @@ export function InstanceWorldsView({
           })}
         </div>
       )}
+
+      <WorldBackupsModal
+        open={backupsModalOpen}
+        instanceId={instance.id}
+        initialFolderName={backupsFilterFolder}
+        isRunning={isRunning}
+        onClose={() => setBackupsModalOpen(false)}
+        onRestored={loadWorlds}
+        onNotify={(title, msg) => onNotify(title, msg)}
+      />
     </div>
   );
 }

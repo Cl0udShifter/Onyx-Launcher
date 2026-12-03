@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   Check,
   Copy,
   FileArchive,
@@ -23,6 +24,7 @@ import { INSTANCE_ICON_KEYS, InstanceCrestIcon } from "../../components/BrandIco
 import { CloneInstanceModal } from "../../components/CloneInstanceModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ExportInstanceModal } from "../../components/ExportInstanceModal";
+import { InstanceBackupsModal } from "../../components/InstanceBackupsModal";
 
 interface InstanceSettingsViewProps {
   instance: InstanceSummary_Serialize;
@@ -95,6 +97,7 @@ export function InstanceSettingsView({
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [backupsModalOpen, setBackupsModalOpen] = useState(false);
   const [cloneModalOpen, setCloneModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
@@ -656,6 +659,44 @@ export function InstanceSettingsView({
           </div>
         </div>
       </section>
+
+      {/* Instance Backups (Snapshots) */}
+      <section className="onyx-facet rounded-xl border border-onyx-border bg-onyx-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Archive size={16} className="mt-0.5 shrink-0 text-onyx-accent" />
+            <div>
+              <h3 className="text-xs font-semibold text-onyx-ink">Backups da Instancia</h3>
+              <p className="text-xs text-onyx-secondary">
+                Crie snapshots completos, restaure versoes anteriores ou limpe backups antigos.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setBackupsModalOpen(true)}
+            className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent"
+          >
+            <Archive size={13} />
+            <span>Gerenciar Backups</span>
+          </button>
+        </div>
+      </section>
+
+      <InstanceBackupsModal
+        open={backupsModalOpen}
+        instanceId={instance.id}
+        instanceName={name.trim() || instance.name}
+        isRunning={isRunning}
+        onClose={() => setBackupsModalOpen(false)}
+        onUpdated={() => {
+          loadManifest();
+          onUpdated();
+        }}
+        onOpenRestored={(m) => onOpenCloned?.(m)}
+        onNotify={(title, msg) => onNotify(title, msg)}
+      />
 
       {/* Clone Instance */}
       <section className="onyx-facet rounded-xl border border-onyx-border bg-onyx-surface p-5">

@@ -454,6 +454,132 @@ export function SettingsScreen({
             </div>
           </div>
 
+          <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
+            <div>
+              <div className="text-xs font-semibold text-onyx-ink">Backups e Retencao</div>
+              <p className="mt-0.5 text-[11px] text-onyx-muted">
+                Politica de snapshots automaticos e limites de armazenamento (0 = ilimitado).
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-5 text-xs text-onyx-secondary">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.backups.autoBackupBeforeModpackUpdate}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      backups: {
+                        ...draft.backups,
+                        autoBackupBeforeModpackUpdate: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                Auto-backup antes de atualizar modpack
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.backups.autoBackupBeforeVersionChange}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      backups: {
+                        ...draft.backups,
+                        autoBackupBeforeVersionChange: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                Auto-backup antes de mudar versao/loader
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.backups.includeSavesInAutoBackup}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      backups: {
+                        ...draft.backups,
+                        includeSavesInAutoBackup: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                Incluir mundos nos backups automaticos
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="space-y-1">
+                <span className="text-[11px] text-onyx-muted">Max. snapshots / instancia</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={draft.backups.maxSnapshotsPerInstance}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      backups: {
+                        ...draft.backups,
+                        maxSnapshotsPerInstance: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    })
+                  }
+                  className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 py-1.5 text-xs text-onyx-ink"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[11px] text-onyx-muted">Max. backups / mundo</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={draft.backups.maxWorldBackupsPerWorld}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      backups: {
+                        ...draft.backups,
+                        maxWorldBackupsPerWorld: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    })
+                  }
+                  className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 py-1.5 text-xs text-onyx-ink"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[11px] text-onyx-muted">Limite total (MB, opcional)</span>
+                <input
+                  type="number"
+                  min={128}
+                  step={128}
+                  placeholder="Ilimitado"
+                  value={draft.backups.maxTotalSizeMb ?? ""}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    setDraft({
+                      ...draft,
+                      backups: {
+                        ...draft.backups,
+                        maxTotalSizeMb: raw === "" ? null : Math.max(128, Number(raw) || 128),
+                      },
+                    });
+                  }}
+                  className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 py-1.5 text-xs text-onyx-ink placeholder:text-onyx-muted"
+                />
+              </label>
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={saving}
