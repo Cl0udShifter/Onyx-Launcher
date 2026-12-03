@@ -70,6 +70,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::world_list_backups,
         commands::world_delete_backup,
         commands::world_restore_backup,
+        commands::world_import_zip,
+        commands::world_export_zip,
         commands::world_duplicate,
         commands::world_delete,
         commands::server_list,

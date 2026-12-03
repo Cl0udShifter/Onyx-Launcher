@@ -104,6 +104,8 @@ import {
   type UpdateReleaseInfo_Deserialize,
   type WorldBackupEntry,
   type WorldBackupResult,
+  type WorldExportResult,
+  type WorldImportResult_Serialize,
   type WorldRestoreInput_Deserialize,
   type WorldRestoreResult_Serialize,
   type WorldSummary_Serialize,
@@ -4243,6 +4245,48 @@ export const api = {
       world: structuredClone(fallbackWorld),
       backupFileName: input.backupFileName,
       mode: input.mode,
+    };
+  },
+
+  async worldImportZip(
+    instanceId: string,
+    zipPath: string,
+    targetFolderName: string | null = null,
+  ): Promise<WorldImportResult_Serialize> {
+    if (isTauriRuntime()) return commands.worldImportZip(instanceId, zipPath, targetFolderName);
+    const stem =
+      targetFolderName?.trim() ||
+      zipPath.replace(/\\/g, "/").split("/").pop()?.replace(/\.zip$/i, "") ||
+      "ImportedWorld";
+    const world: WorldSummary_Serialize = {
+      folderName: stem,
+      name: stem,
+      gameMode: "survival",
+      hardcore: false,
+      allowCommands: false,
+      lastPlayedAtUtc: new Date().toISOString(),
+      minecraftVersion: "1.21.4",
+      seed: null,
+      sizeBytes: 8_400_000,
+      iconBase64: null,
+      corrupted: false,
+      supportsQuickPlay: true,
+    };
+    mockWorldsByInstance[instanceId] = [world, ...(mockWorldsByInstance[instanceId] ?? [])];
+    return { world: structuredClone(world), filesExtracted: 18 };
+  },
+
+  async worldExportZip(
+    instanceId: string,
+    folderName: string,
+    outputPath: string,
+  ): Promise<WorldExportResult> {
+    if (isTauriRuntime()) return commands.worldExportZip(instanceId, folderName, outputPath);
+    return {
+      folderName,
+      outputPath,
+      filesPacked: 18,
+      sizeBytes: 8_400_000,
     };
   },
 

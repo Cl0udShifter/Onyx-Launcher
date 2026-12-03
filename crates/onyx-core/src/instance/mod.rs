@@ -23,7 +23,8 @@ use crate::storage::{
 
 pub use assets::{
     InstanceLogFile, LogFileKind, SavedServer, SavedServerInput, ScreenshotEntry,
-    ServerResourcePackPolicy, WorldBackupResult, WorldGameMode, WorldSummary,
+    ServerResourcePackPolicy, WorldBackupResult, WorldExportResult, WorldGameMode,
+    WorldImportResult, WorldSummary,
 };
 pub use backups::{
     CreateInstanceBackupInput, InstanceBackupEntry, InstanceBackupReason, InstanceRestoreMode,

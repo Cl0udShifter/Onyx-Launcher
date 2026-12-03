@@ -28,8 +28,8 @@ use onyx_core::instance::{
     InstanceBackupEntry, InstanceBackupReason, InstanceGroup, InstanceLogFile, InstanceManifest,
     InstanceOverview, InstanceSummary, LogFileKind, PruneBackupsResult,
     RestoreInstanceBackupInput, RestoreInstanceBackupResult, SavedServer, SavedServerInput,
-    ScreenshotEntry, UpdateInstanceInput, WorldBackupEntry, WorldBackupResult, WorldRestoreInput,
-    WorldRestoreResult, WorldSummary,
+    ScreenshotEntry, UpdateInstanceInput, WorldBackupEntry, WorldBackupResult, WorldExportResult,
+    WorldImportResult, WorldRestoreInput, WorldRestoreResult, WorldSummary,
 };
 use onyx_core::java::{
     JavaInstallation, JavaSource, detect_all_java, install_managed_runtime, validate_java_path,
@@ -945,6 +945,38 @@ pub fn world_restore_backup(
     input: WorldRestoreInput,
 ) -> CoreResult<WorldRestoreResult> {
     core.instances.restore_world_backup(&instance_id, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn world_import_zip(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    zip_path: String,
+    target_folder_name: Option<String>,
+) -> CoreResult<WorldImportResult> {
+    let instances = core.instances.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        instances.import_world_zip(&instance_id, &zip_path, target_folder_name.as_deref())
+    })
+    .await
+    .map_err(|err| onyx_core::CoreError::storage(format!("world import task failed: {err}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn world_export_zip(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    folder_name: String,
+    output_path: String,
+) -> CoreResult<WorldExportResult> {
+    let instances = core.instances.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        instances.export_world_zip(&instance_id, &folder_name, &output_path)
+    })
+    .await
+    .map_err(|err| onyx_core::CoreError::storage(format!("world export task failed: {err}")))?
 }
 
 #[tauri::command]

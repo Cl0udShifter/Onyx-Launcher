@@ -7335,3 +7335,136 @@ async fn backups_world_restore_instance_snapshots_auto_triggers_and_retention() 
         1
     );
 }
+
+#[tokio::test]
+async fn worlds_import_and_export_zip_root_subfolder_collision_security_and_running_guard() {
+    use onyx_core::instance::InstanceRunState;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let (dir, core) = setup_test_core();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "WorldZipTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let saves_dir = core.paths.instance_game_root(&inst.id).join("saves");
+    let world_dir = saves_dir.join("Skyblock");
+    std::fs::create_dir_all(world_dir.join("region")).unwrap();
+    std::fs::write(world_dir.join("level.dat"), b"skyblock-level").unwrap();
+    std::fs::write(world_dir.join("region/r.0.0.mca"), b"region-bytes").unwrap();
+    std::fs::write(world_dir.join("session.lock"), b"locked").unwrap();
+
+    // 1. Export world to .zip (must contain Skyblock/level.dat and exclude session.lock)
+    let export_zip = dir.path().join("exported-skyblock.zip");
+    let exported = core
+        .instances
+        .export_world_zip(&inst.id, "Skyblock", &export_zip.to_string_lossy())
+        .unwrap();
+    assert_eq!(exported.folder_name, "Skyblock");
+    assert_eq!(exported.files_packed, 2);
+    assert!(exported.size_bytes > 0);
+    {
+        let f = std::fs::File::open(&export_zip).unwrap();
+        let mut z = zip::ZipArchive::new(f).unwrap();
+        assert!(z.by_name("Skyblock/level.dat").is_ok());
+        assert!(z.by_name("Skyblock/region/r.0.0.mca").is_ok());
+        assert!(z.by_name("Skyblock/session.lock").is_err());
+    }
+
+    // 2. Import exported .zip (subfolder level.dat) -> auto-deduplicates to "Skyblock (2)"
+    let imp_sub = core
+        .instances
+        .import_world_zip(&inst.id, &export_zip.to_string_lossy(), None)
+        .unwrap();
+    assert_eq!(imp_sub.world.folder_name, "Skyblock (2)");
+    assert_eq!(imp_sub.files_extracted, 2);
+    assert!(saves_dir.join("Skyblock (2)/level.dat").is_file());
+    assert!(saves_dir.join("Skyblock (2)/region/r.0.0.mca").is_file());
+
+    // Explicit existing targetFolderName -> CoreError::Conflict
+    assert!(matches!(
+        core.instances
+            .import_world_zip(&inst.id, &export_zip.to_string_lossy(), Some("Skyblock")),
+        Err(CoreError::Conflict { .. })
+    ));
+
+    // 3. Import .zip with level.dat at root (plus __MACOSX and session.lock ignored)
+    let root_zip = dir.path().join("AdventureMap.zip");
+    {
+        let f = std::fs::File::create(&root_zip).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+        z.start_file("level.dat", opts).unwrap();
+        z.write_all(b"adventure-level").unwrap();
+        z.start_file("session.lock", opts).unwrap();
+        z.write_all(b"ignore-me").unwrap();
+        z.start_file("__MACOSX/._level.dat", opts).unwrap();
+        z.write_all(b"mac-meta").unwrap();
+        z.finish().unwrap();
+    }
+    let imp_root = core
+        .instances
+        .import_world_zip(&inst.id, &root_zip.to_string_lossy(), None)
+        .unwrap();
+    assert_eq!(imp_root.world.folder_name, "AdventureMap");
+    assert_eq!(imp_root.files_extracted, 1);
+    assert!(saves_dir.join("AdventureMap/level.dat").is_file());
+    assert!(!saves_dir.join("AdventureMap/session.lock").exists());
+
+    // 4. Reject zip missing level.dat and zip with path traversal
+    let no_level_zip = dir.path().join("not-a-world.zip");
+    {
+        let f = std::fs::File::create(&no_level_zip).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        z.start_file("readme.txt", SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"hello").unwrap();
+        z.finish().unwrap();
+    }
+    assert!(matches!(
+        core.instances
+            .import_world_zip(&inst.id, &no_level_zip.to_string_lossy(), None),
+        Err(CoreError::Validation { .. })
+    ));
+
+    let evil_zip = dir.path().join("evil-world.zip");
+    {
+        let f = std::fs::File::create(&evil_zip).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+        z.start_file("level.dat", opts).unwrap();
+        z.write_all(b"ok").unwrap();
+        z.start_file("../escape.txt", opts).unwrap();
+        z.write_all(b"boom").unwrap();
+        z.finish().unwrap();
+    }
+    assert!(matches!(
+        core.instances
+            .import_world_zip(&inst.id, &evil_zip.to_string_lossy(), None),
+        Err(CoreError::Validation { .. })
+    ));
+
+    // 5. Running guard blocks both import and export
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Running);
+    assert!(matches!(
+        core.instances
+            .export_world_zip(&inst.id, "Skyblock", &export_zip.to_string_lossy()),
+        Err(CoreError::Conflict { .. })
+    ));
+    assert!(matches!(
+        core.instances
+            .import_world_zip(&inst.id, &root_zip.to_string_lossy(), Some("BlockedWorld")),
+        Err(CoreError::Conflict { .. })
+    ));
+}

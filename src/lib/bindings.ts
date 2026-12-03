@@ -70,6 +70,8 @@ export const commands = {
 	worldListBackups: (instanceId: string, folderName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldBackupEntry[]>("world_list_backups", { instanceId, folderName }, options),
 	worldDeleteBackup: (instanceId: string, backupFileName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_delete_backup", { instanceId, backupFileName, moveToTrash }, options),
 	worldRestoreBackup: (instanceId: string, input: WorldRestoreInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldRestoreResult_Serialize>("world_restore_backup", { instanceId, input }, options),
+	worldImportZip: (instanceId: string, zipPath: string, targetFolderName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldImportResult_Serialize>("world_import_zip", { instanceId, zipPath, targetFolderName }, options),
+	worldExportZip: (instanceId: string, folderName: string, outputPath: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldExportResult>("world_export_zip", { instanceId, folderName, outputPath }, options),
 	worldDuplicate: (instanceId: string, folderName: string, newFolderName: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldSummary_Serialize>("world_duplicate", { instanceId, folderName, newFolderName }, options),
 	worldDelete: (instanceId: string, folderName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_delete", { instanceId, folderName, moveToTrash }, options),
 	serverList: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<SavedServer_Serialize[]>("server_list", { instanceId }, options),
@@ -2391,7 +2393,26 @@ export type WorldBackupResult = {
 	createdAtUtc: string,
 };
 
+export type WorldExportResult = {
+	folderName: string,
+	outputPath: string,
+	filesPacked: number,
+	sizeBytes: number | null,
+};
+
 export type WorldGameMode = "survival" | "creative" | "adventure" | "spectator" | "unknown";
+
+export type WorldImportResult = WorldImportResult_Serialize | WorldImportResult_Deserialize;
+
+export type WorldImportResult_Deserialize = {
+	world: WorldSummary_Deserialize,
+	filesExtracted: number,
+};
+
+export type WorldImportResult_Serialize = {
+	world: WorldSummary_Serialize,
+	filesExtracted: number,
+};
 
 export type WorldRestoreInput = WorldRestoreInput_Serialize | WorldRestoreInput_Deserialize;
 

@@ -255,6 +255,8 @@ Subtipos de erro:
 - `WorldRestoreMode`: `"overwrite" | "newFolder"`
 - `WorldRestoreInput`: `{ backupFileName: String, mode: WorldRestoreMode, targetFolderName?: Option<String> }`
 - `WorldRestoreResult`: `{ world: WorldSummary, backupFileName: String, mode: WorldRestoreMode }`
+- `WorldImportResult`: `{ world: WorldSummary, filesExtracted: u32 }`
+- `WorldExportResult`: `{ folderName: String, outputPath: String, filesPacked: u32, sizeBytes: u64 }`
 - **Snapshots de Instância (`<dataDir>/backups/<instanceId>/`)**:
   - `InstanceBackupReason`: `"manual" | "beforeModpackUpdate" | "beforeVersionChange"`
   - `InstanceBackupEntry`: `{ id: String, instanceId: String, instanceName: String, fileName: String, backupPath: String, reason: InstanceBackupReason, note: Option<String>, minecraftVersion: String, loader: LoaderKind, loaderVersion: Option<String>, includesSaves: bool, includesScreenshots: bool, filesCount: u32, sizeBytes: u64, createdAtUtc: String }`
@@ -352,6 +354,8 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `world_list_backups(instance_id: String, folder_name: Option<String>) -> Vec<WorldBackupEntry>` (lista backups `.zip` em `<instanceDir>/backups/` ordenados do mais recente para o mais antigo, opcionalmente filtrados por mundo)
 - `world_delete_backup(instance_id: String, backup_file_name: String, move_to_trash: bool) -> ()`
 - `world_restore_backup(instance_id: String, input: WorldRestoreInput) -> WorldRestoreResult` (restaura backup `.zip` de mundo em modo `"overwrite"` com rollback automático em erro ou `"newFolder"` sem tocar no mundo atual; valida path traversal no `.zip` e bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `world_import_zip(instance_id: String, zip_path: String, target_folder_name: Option<String>) -> WorldImportResult` (importa mapa `.zip` detectando `level.dat` na raiz ou em subpasta, ignora `session.lock` e `__MACOSX/`, valida contra path traversal, resolve colisões automaticamente como `<nome> (2)` quando `target_folder_name` é `null` ou retorna `CoreError::Conflict` se o nome explícito já existir, e bloqueia se a instância estiver rodando)
+- `world_export_zip(instance_id: String, folder_name: String, output_path: String) -> WorldExportResult` (exporta mundo para `.zip` com `<folderName>/...` na raiz, exclui `session.lock`, grava atomicamente via `.onyx.tmp` e bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `world_duplicate(instance_id: String, folder_name: String, new_folder_name: String) -> WorldSummary` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `world_delete(instance_id: String, folder_name: String, move_to_trash: bool) -> ()` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `server_list(instance_id: String) -> Vec<SavedServer>` (lê `servers.dat` NBT)

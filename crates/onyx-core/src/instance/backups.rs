@@ -155,7 +155,7 @@ fn load_backup_settings(paths: &crate::storage::DataPaths) -> BackupSettings {
         .unwrap_or_default()
 }
 
-fn sanitize_zip_rel_path(raw: &str) -> CoreResult<PathBuf> {
+pub(super) fn sanitize_zip_rel_path(raw: &str) -> CoreResult<PathBuf> {
     let norm = raw.replace('\\', "/");
     let trimmed = norm.trim_start_matches('/');
     if trimmed.is_empty() {

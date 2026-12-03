@@ -54,6 +54,23 @@ pub struct WorldBackupResult {
     pub created_at_utc: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldImportResult {
+    pub world: WorldSummary,
+    pub files_extracted: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldExportResult {
+    pub folder_name: String,
+    pub output_path: String,
+    pub files_packed: u32,
+    #[specta(type = f64)]
+    pub size_bytes: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ServerResourcePackPolicy {
@@ -390,6 +407,239 @@ impl InstanceService {
             std::fs::remove_dir_all(&world_dir)?;
         }
         Ok(())
+    }
+
+    /// Imports a Minecraft world from a `.zip` file (detecting `level.dat` at root or in a subfolder).
+    pub fn import_world_zip(
+        &self,
+        instance_id: &str,
+        zip_path: &str,
+        target_folder_name: Option<&str>,
+    ) -> CoreResult<WorldImportResult> {
+        let manifest = self.get(instance_id)?;
+        self.ensure_not_running(instance_id, "import world")?;
+
+        let src_zip = PathBuf::from(zip_path.trim());
+        if !src_zip.is_file() {
+            return Err(CoreError::not_found("world_zip", zip_path));
+        }
+
+        // Pass 1: validate all entries against path traversal and locate `level.dat`
+        let world_prefix: String = {
+            let f = File::open(&src_zip)?;
+            let mut archive = zip::ZipArchive::new(f).map_err(|err| {
+                CoreError::validation(
+                    Some("zipPath".to_string()),
+                    format!("invalid world zip archive: {err}"),
+                )
+            })?;
+
+            let mut best_prefix: Option<(usize, String)> = None;
+            for i in 0..archive.len() {
+                let entry = archive.by_index(i).map_err(|err| {
+                    CoreError::storage(format!("failed reading zip entry {i}: {err}"))
+                })?;
+                if entry.is_dir() {
+                    continue;
+                }
+                let raw_name = entry.name().replace('\\', "/");
+                if raw_name.starts_with("__MACOSX/")
+                    || raw_name.contains("/__MACOSX/")
+                    || raw_name.ends_with("/.DS_Store")
+                    || raw_name == ".DS_Store"
+                {
+                    continue;
+                }
+                let clean = super::backups::sanitize_zip_rel_path(&raw_name)?;
+                let clean_slash = clean.to_string_lossy().replace('\\', "/");
+                if clean_slash.eq_ignore_ascii_case("level.dat") {
+                    best_prefix = Some((0, String::new()));
+                } else if clean_slash.to_ascii_lowercase().ends_with("/level.dat") {
+                    let prefix = clean_slash[..clean_slash.len() - "level.dat".len()].to_string();
+                    let depth = prefix.matches('/').count();
+                    if best_prefix.as_ref().is_none_or(|(d, _)| depth < *d) {
+                        best_prefix = Some((depth, prefix));
+                    }
+                }
+            }
+
+            best_prefix
+                .map(|(_, p)| p)
+                .ok_or_else(|| {
+                    CoreError::validation(
+                        Some("zipPath".to_string()),
+                        "zip archive does not contain a valid Minecraft world (missing level.dat)",
+                    )
+                })?
+        };
+
+        let saves_dir = self.paths.instance_game_root(instance_id).join("saves");
+        std::fs::create_dir_all(&saves_dir)?;
+
+        let final_folder = if let Some(explicit) = target_folder_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let safe = validate_single_segment(explicit, "targetFolderName")?;
+            if saves_dir.join(&safe).exists() {
+                return Err(CoreError::Conflict {
+                    message: format!("world folder '{safe}' already exists"),
+                });
+            }
+            safe
+        } else {
+            let inferred_raw = if !world_prefix.is_empty() {
+                world_prefix
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("ImportedWorld")
+                    .to_string()
+            } else {
+                src_zip
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("ImportedWorld")
+                    .to_string()
+            };
+            let base = sanitize_world_folder_fallback(&inferred_raw);
+            let mut candidate = base.clone();
+            let mut idx = 2u32;
+            while saves_dir.join(&candidate).exists() {
+                candidate = format!("{base} ({idx})");
+                idx += 1;
+            }
+            candidate
+        };
+
+        let target_dir = saves_dir.join(&final_folder);
+        let extract_res: CoreResult<u32> = (|| {
+            std::fs::create_dir_all(&target_dir)?;
+            let f = File::open(&src_zip)?;
+            let mut archive = zip::ZipArchive::new(f).map_err(|err| {
+                CoreError::storage(format!("failed opening world zip archive: {err}"))
+            })?;
+
+            let mut extracted = 0u32;
+            for i in 0..archive.len() {
+                let mut entry = archive.by_index(i).map_err(|err| {
+                    CoreError::storage(format!("failed reading zip entry {i}: {err}"))
+                })?;
+                if entry.is_dir() {
+                    continue;
+                }
+                let raw_name = entry.name().replace('\\', "/");
+                if raw_name.starts_with("__MACOSX/")
+                    || raw_name.contains("/__MACOSX/")
+                    || raw_name.ends_with("/.DS_Store")
+                    || raw_name == ".DS_Store"
+                {
+                    continue;
+                }
+                let clean = super::backups::sanitize_zip_rel_path(&raw_name)?;
+                let clean_slash = clean.to_string_lossy().replace('\\', "/");
+                let rel_str = if world_prefix.is_empty() {
+                    clean_slash.as_str()
+                } else {
+                    match clean_slash.strip_prefix(&world_prefix) {
+                        Some(rest) if !rest.is_empty() => rest,
+                        _ => continue,
+                    }
+                };
+                if rel_str.eq_ignore_ascii_case("session.lock")
+                    || rel_str.to_ascii_lowercase().ends_with("/session.lock")
+                {
+                    continue;
+                }
+                let clean_rel = super::backups::sanitize_zip_rel_path(rel_str)?;
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf)?;
+                write_bytes_atomic(&target_dir.join(&clean_rel), &buf)?;
+                extracted = extracted.saturating_add(1);
+            }
+            Ok(extracted)
+        })();
+
+        match extract_res {
+            Ok(files_extracted) => Ok(WorldImportResult {
+                world: parse_world_dir(
+                    &target_dir,
+                    final_folder,
+                    supports_quick_play(&manifest.minecraft_version),
+                ),
+                files_extracted,
+            }),
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&target_dir);
+                Err(err)
+            }
+        }
+    }
+
+    /// Exports an existing world to a `.zip` file with `<folderName>/...` as root, excluding `session.lock`.
+    pub fn export_world_zip(
+        &self,
+        instance_id: &str,
+        folder_name: &str,
+        output_path: &str,
+    ) -> CoreResult<WorldExportResult> {
+        let _ = self.get(instance_id)?;
+        self.ensure_not_running(instance_id, "export world")?;
+
+        let safe = validate_single_segment(folder_name, "folderName")?;
+        let trimmed_out = output_path.trim();
+        if trimmed_out.is_empty() {
+            return Err(CoreError::validation(
+                Some("outputPath".to_string()),
+                "outputPath cannot be empty",
+            ));
+        }
+
+        let world_dir = self
+            .paths
+            .instance_game_root(instance_id)
+            .join("saves")
+            .join(&safe);
+        if !world_dir.is_dir() {
+            return Err(CoreError::not_found("world", safe));
+        }
+
+        let out_path = PathBuf::from(trimmed_out);
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp_path = out_path.with_extension("zip.onyx.tmp");
+
+        let pack_res: CoreResult<u32> = (|| {
+            let file = File::create(&tmp_path)?;
+            let mut zip = zip::ZipWriter::new(file);
+            let files_packed = zip_world_with_root(&world_dir, &world_dir, &safe, &mut zip)?;
+            let mut finished = zip
+                .finish()
+                .map_err(|e| CoreError::storage(format!("failed to finalize world export zip: {e}")))?;
+            finished.flush()?;
+            Ok(files_packed)
+        })();
+
+        let files_packed = match pack_res {
+            Ok(n) => n,
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+        };
+
+        crate::storage::atomic::rename_with_retry(&tmp_path, &out_path)?;
+        let size_bytes = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+
+        Ok(WorldExportResult {
+            folder_name: safe,
+            output_path: out_path.to_string_lossy().into_owned(),
+            files_packed,
+            size_bytes,
+        })
     }
 
     /* ---------------- Servers (servers.dat) ---------------- */
@@ -924,4 +1174,58 @@ fn open_in_shell(path: &Path) -> CoreResult<()> {
         let _ = path;
     }
     Ok(())
+}
+
+fn sanitize_world_folder_fallback(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "ImportedWorld".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn zip_world_with_root<W: Write + std::io::Seek>(
+    base: &Path,
+    current: &Path,
+    root_folder: &str,
+    zip: &mut zip::ZipWriter<W>,
+) -> CoreResult<u32> {
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut count = 0u32;
+    for entry in std::fs::read_dir(current)?.flatten() {
+        let path = entry.path();
+        let Ok(rel) = path.strip_prefix(base) else {
+            continue;
+        };
+        let rel_slash = rel.to_string_lossy().replace('\\', "/");
+        if path.is_dir() {
+            count = count.saturating_add(zip_world_with_root(base, &path, root_folder, zip)?);
+        } else if path.is_file() {
+            if rel_slash.eq_ignore_ascii_case("session.lock")
+                || rel_slash.to_ascii_lowercase().ends_with("/session.lock")
+            {
+                continue;
+            }
+            let zip_name = format!("{root_folder}/{rel_slash}");
+            zip.start_file(&zip_name, opts).map_err(|e| {
+                CoreError::storage(format!("failed adding '{zip_name}' to world export zip: {e}"))
+            })?;
+            let mut f = File::open(&path)?;
+            std::io::copy(&mut f, zip)?;
+            count = count.saturating_add(1);
+        }
+    }
+    Ok(count)
 }
