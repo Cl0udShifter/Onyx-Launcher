@@ -33,6 +33,33 @@ pub use backups::{
 };
 
 pub const INSTANCE_SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_INSTANCE_ICON_KEY: &str = "blocks";
+pub const INSTANCE_ICON_KEYS: &[&str] = &[
+    "blocks",
+    "pickaxe",
+    "sword",
+    "compass",
+    "map",
+    "flame",
+    "wand",
+    "gear",
+    "cpu",
+    "trees",
+    "castle",
+    "tent",
+    "skull",
+    "crown",
+    "flask",
+    "book",
+    "hammer",
+    "rocket",
+    "gamepad",
+    "server",
+    "leaf",
+    "sparkles",
+    "anchor",
+    "mountain",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -592,7 +619,7 @@ impl InstanceService {
             icon_key: input
                 .icon_key
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "default".to_string()),
+                .unwrap_or_else(|| DEFAULT_INSTANCE_ICON_KEY.to_string()),
             notes: input.notes.unwrap_or_default(),
             group_id: input.group_id,
             minecraft_version: input.minecraft_version.trim().to_string(),

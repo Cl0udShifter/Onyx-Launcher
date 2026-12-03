@@ -16,6 +16,7 @@ import type {
 } from "./lib/bindings";
 import { normalizeCoreError, type ParsedCoreError, type RecoveryAction } from "./lib/errors";
 import { createTaskId } from "./lib/format";
+import { applyAppTheme } from "./lib/themes";
 import {
   InstanceCrestIcon,
   LoaderBadge,
@@ -453,6 +454,12 @@ export function App() {
   useEffect(() => {
     accountsRef.current = accounts;
   }, [accounts]);
+
+  useEffect(() => {
+    if (settings?.theme) {
+      applyAppTheme(settings.theme);
+    }
+  }, [settings?.theme]);
 
   const handleLaunch = useCallback(
     async (

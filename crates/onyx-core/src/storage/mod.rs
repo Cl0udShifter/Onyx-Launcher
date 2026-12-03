@@ -17,8 +17,9 @@ pub use maintenance::{
     StorageUsageReport, UnusedJavaRuntime,
 };
 pub use settings::{
-    BackupSettings, ConsoleSettings, GlobalSettings, JavaSettings, MemorySettings, NetworkSettings,
-    ProxyKind, ProxySettings, SETTINGS_SCHEMA_VERSION, UpdateSettings, WindowSettings,
+    AppTheme, BackupSettings, ConsoleSettings, GlobalSettings, JavaSettings, MemorySettings,
+    NetworkSettings, ProxyKind, ProxySettings, SETTINGS_SCHEMA_VERSION, UpdateSettings,
+    WindowSettings,
 };
 
 #[derive(Debug, Clone)]

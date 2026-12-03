@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   MemoryStick,
+  Palette,
   RefreshCw,
   RotateCw,
   Save,
@@ -27,6 +28,7 @@ import {
 import { api } from "../lib/api";
 import type {
   Account_Serialize,
+  AppTheme,
   DeviceCodeChallenge,
   DownloadedUpdate,
   GlobalSettings_Serialize,
@@ -38,6 +40,7 @@ import type {
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { createTaskId, formatBytes, formatRelativeUtc } from "../lib/format";
+import { applyAppTheme, CRYSTAL_THEMES } from "../lib/themes";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { OnyxCrystalLogo } from "../components/BrandIcons";
 
@@ -197,6 +200,20 @@ export function SettingsScreen({
     }
   }
 
+  async function handleSelectTheme(nextTheme: AppTheme) {
+    if (!draft || draft.theme === nextTheme) return;
+    const nextDraft: GlobalSettings_Serialize = { ...draft, theme: nextTheme };
+    setDraft(nextDraft);
+    applyAppTheme(nextTheme);
+    setError(null);
+    try {
+      const updated = await api.settingsUpdate(nextDraft);
+      onSettingsSaved(updated);
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    }
+  }
+
   async function handleClearProxyPassword() {
     setClearingProxyPassword(true);
     setError(null);
@@ -342,6 +359,63 @@ export function SettingsScreen({
 
       {tab === "general" && draft ? (
         <form onSubmit={handleSaveSettings} className="max-w-3xl space-y-4">
+          {/* Crystal Themes */}
+          <div className="onyx-facet space-y-3 rounded-xl border border-onyx-border bg-onyx-surface p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-onyx-ink">
+                <Palette size={15} className="text-onyx-accent" />
+                Tema do Aplicativo (Cristais)
+              </div>
+              <span className="text-[11px] text-onyx-muted">
+                Aplica imediatamente em toda a interface e no logo interno
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {CRYSTAL_THEMES.map((theme) => {
+                const selected = (draft.theme ?? "onyx") === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => handleSelectTheme(theme.id)}
+                    className={`anim-btn flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left ${
+                      selected
+                        ? "border-onyx-accent bg-onyx-accent/14"
+                        : "border-onyx-border bg-onyx-canvas/70 hover:border-onyx-border-strong"
+                    }`}
+                  >
+                    <div
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
+                      style={{
+                        backgroundColor: theme.canvas,
+                        borderColor: selected ? theme.accent : "#2c2c3a",
+                      }}
+                    >
+                      <OnyxCrystalLogo
+                        size={18}
+                        colors={{
+                          ink: "#f3f3f8",
+                          accent: theme.accent,
+                          mid: theme.mid,
+                          rim: theme.rim,
+                          deep: theme.deep,
+                        }}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-onyx-ink">
+                        {theme.name}
+                      </div>
+                      <div className="truncate text-[10px] text-onyx-muted">
+                        {theme.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Memory & Window */}
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div className="flex items-center gap-2 text-xs font-semibold text-onyx-ink">

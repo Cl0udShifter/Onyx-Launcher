@@ -20,7 +20,11 @@ import type {
   MinecraftVersionSummary,
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
-import { INSTANCE_ICON_KEYS, InstanceCrestIcon } from "../../components/BrandIcons";
+import {
+  INSTANCE_ICON_KEYS,
+  INSTANCE_ICON_LABELS,
+  InstanceCrestIcon,
+} from "../../components/BrandIcons";
 import { CloneInstanceModal } from "../../components/CloneInstanceModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ExportInstanceModal } from "../../components/ExportInstanceModal";
@@ -367,6 +371,8 @@ export function InstanceSettingsView({
                 key={key}
                 type="button"
                 onClick={() => setIconKey(key)}
+                title={INSTANCE_ICON_LABELS[key]}
+                aria-label={INSTANCE_ICON_LABELS[key]}
                 className={`anim-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border ${
                   iconKey === key
                     ? "border-onyx-accent bg-onyx-accent/18 text-onyx-accent"

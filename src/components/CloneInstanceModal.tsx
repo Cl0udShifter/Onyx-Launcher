@@ -16,7 +16,7 @@ import type {
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { createTaskId, formatBytes } from "../lib/format";
-import { INSTANCE_ICON_KEYS, InstanceCrestIcon } from "./BrandIcons";
+import { INSTANCE_ICON_KEYS, INSTANCE_ICON_LABELS, InstanceCrestIcon } from "./BrandIcons";
 import { ErrorBanner } from "./ErrorBanner";
 
 interface CloneInstanceModalProps {
@@ -352,7 +352,8 @@ export function CloneInstanceModal({
                       key={key}
                       type="button"
                       onClick={() => setIconKey(key)}
-                      aria-label={`Emblema ${key}`}
+                      title={INSTANCE_ICON_LABELS[key]}
+                      aria-label={INSTANCE_ICON_LABELS[key]}
                       className={`anim-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border ${
                         iconKey === key
                           ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"

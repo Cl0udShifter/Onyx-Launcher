@@ -51,6 +51,7 @@ import {
 } from "../lib/format";
 import {
   INSTANCE_ICON_KEYS,
+  INSTANCE_ICON_LABELS,
   InstanceCrestIcon,
   LoaderBadge,
   type InstanceIconKey,
@@ -136,7 +137,7 @@ export function CreateInstanceModal({
 
   // Tab 1: Custom instance state
   const [name, setName] = useState("");
-  const [iconKey, setIconKey] = useState<InstanceIconKey>("crystal");
+  const [iconKey, setIconKey] = useState<InstanceIconKey>("blocks");
   const [mcVersion, setMcVersion] = useState("1.21.4");
   const [loader, setLoader] = useState<LoaderKind>("fabric");
   const [loaderVersions, setLoaderVersions] = useState<LoaderVersionSummary[]>([]);
@@ -162,7 +163,7 @@ export function CreateInstanceModal({
   const [mpVersions, setMpVersions] = useState<ModVersionSummary_Serialize[]>([]);
   const [mpSelectedVersionId, setMpSelectedVersionId] = useState<string>("auto");
   const [mpInstanceName, setMpInstanceName] = useState("");
-  const [mpIconKey, setMpIconKey] = useState<InstanceIconKey>("spark");
+  const [mpIconKey, setMpIconKey] = useState<InstanceIconKey>("sparkles");
   const [mpOptionalPolicy, setMpOptionalPolicy] = useState<MrpackOptionalPolicy>("enable");
   const mpSearchEpochRef = useRef(0);
   const mpNextOffsetRef = useRef(0);
@@ -178,7 +179,7 @@ export function CreateInstanceModal({
   );
   const [inspected, setInspected] = useState<MrpackInspectResult_Serialize | null>(null);
   const [importName, setImportName] = useState("");
-  const [importIconKey, setImportIconKey] = useState<InstanceIconKey>("crystal");
+  const [importIconKey, setImportIconKey] = useState<InstanceIconKey>("blocks");
   const [importOptionalPolicy, setImportOptionalPolicy] = useState<MrpackOptionalPolicy>("enable");
   const [selectedOptionals, setSelectedOptionals] = useState<Set<string>>(new Set());
   const [optionalsExpanded, setOptionalsExpanded] = useState(false);
@@ -924,7 +925,7 @@ export function CreateInstanceModal({
               <div className="flex flex-col space-y-4 md:col-span-5">
                 <div className="space-y-1.5">
                   <span className="text-xs font-medium text-onyx-secondary">Emblema</span>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8">
                     {INSTANCE_ICON_KEYS.map((key) => {
                       const selected = iconKey === key;
                       return (
@@ -932,14 +933,15 @@ export function CreateInstanceModal({
                           key={key}
                           type="button"
                           onClick={() => setIconKey(key)}
-                          aria-label={`Emblema ${key}`}
-                          className={`anim-btn flex h-10 cursor-pointer items-center justify-center rounded-lg border ${
+                          title={INSTANCE_ICON_LABELS[key]}
+                          aria-label={INSTANCE_ICON_LABELS[key]}
+                          className={`anim-btn flex h-9 cursor-pointer items-center justify-center rounded-lg border ${
                             selected
                               ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"
                               : "border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
                           }`}
                         >
-                          <InstanceCrestIcon iconKey={key} size={17} />
+                          <InstanceCrestIcon iconKey={key} size={16} />
                         </button>
                       );
                     })}
@@ -1592,7 +1594,8 @@ export function CreateInstanceModal({
                                   key={key}
                                   type="button"
                                   onClick={() => setImportIconKey(key)}
-                                  aria-label={`Emblema ${key}`}
+                                  title={INSTANCE_ICON_LABELS[key]}
+                                  aria-label={INSTANCE_ICON_LABELS[key]}
                                   className={`anim-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border ${
                                     selected
                                       ? "border-onyx-accent bg-onyx-accent/15 text-onyx-accent"

@@ -185,10 +185,26 @@ impl Default for BackupSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AppTheme {
+    #[default]
+    Onyx,
+    Amethyst,
+    Emerald,
+    Sapphire,
+    Ruby,
+    Aquamarine,
+    Quartz,
+    Topaz,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalSettings {
     pub schema_version: u32,
+    #[serde(default)]
+    pub theme: AppTheme,
     pub memory: MemorySettings,
     pub window: WindowSettings,
     pub java: JavaSettings,
@@ -205,6 +221,7 @@ impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
             schema_version: SETTINGS_SCHEMA_VERSION,
+            theme: AppTheme::default(),
             memory: MemorySettings::default(),
             window: WindowSettings::default(),
             java: JavaSettings::default(),
@@ -294,5 +311,45 @@ impl GlobalSettings {
     pub fn save(&self, path: &Path) -> CoreResult<()> {
         self.validate()?;
         write_json_atomic(path, self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn theme_defaults_to_onyx_and_roundtrips_all_crystal_themes() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("settings.json");
+
+        // Legacy settings.json without "theme" field must deserialize to AppTheme::Onyx
+        let mut legacy = serde_json::to_value(GlobalSettings::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("theme");
+        std::fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+        let loaded = GlobalSettings::load_or_default(&path).expect("load legacy");
+        assert_eq!(loaded.theme, AppTheme::Onyx);
+
+        let all = [
+            AppTheme::Onyx,
+            AppTheme::Amethyst,
+            AppTheme::Emerald,
+            AppTheme::Sapphire,
+            AppTheme::Ruby,
+            AppTheme::Aquamarine,
+            AppTheme::Quartz,
+            AppTheme::Topaz,
+        ];
+        for theme in all {
+            let s = GlobalSettings {
+                theme,
+                ..Default::default()
+            };
+            s.save(&path).expect("save theme");
+            let reloaded = GlobalSettings::load_or_default(&path).expect("reload theme");
+            assert_eq!(reloaded.theme, theme);
+        }
     }
 }

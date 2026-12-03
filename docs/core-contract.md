@@ -62,6 +62,7 @@ Subtipos de erro:
 
 ### 4.1 Configurações Globais (`GlobalSettings`)
 - `schemaVersion: u32` (atual `1`)
+- `theme: AppTheme` (`"onyx" | "amethyst" | "emerald" | "sapphire" | "ruby" | "aquamarine" | "quartz" | "topaz"`, padrão `"onyx"`, opcional na desserialização de arquivos legados)
 - `memory`: `{ minMb: u32, maxMb: u32, lowMemWarning: bool }`
 - `window`: `{ width: u32, height: u32, maximized: bool }`
 - `java`: `{ defaultPath: Option<String>, autoSwitch: bool, autoDownload: bool, pinnedByMajor: HashMap<u32, String>, extraJvmArgs: Vec<String> }`
@@ -136,7 +137,7 @@ Subtipos de erro:
   - `schemaVersion: u32` (`1`)
   - `id: String` (ULID)
   - `name: String`
-  - `iconKey: String`
+  - `iconKey: String` (padrão `"blocks"`; catálogo curado de 24 ícones temáticos de Minecraft/modpacks: `"blocks"`, `"pickaxe"`, `"sword"`, `"compass"`, `"map"`, `"flame"`, `"wand"`, `"gear"`, `"cpu"`, `"trees"`, `"castle"`, `"tent"`, `"skull"`, `"crown"`, `"flask"`, `"book"`, `"hammer"`, `"rocket"`, `"gamepad"`, `"server"`, `"leaf"`, `"sparkles"`, `"anchor"`, `"mountain"`; chaves legadas mantêm fallback seguro na UI)
   - `notes: String`
   - `groupId: Option<String>`
   - `minecraftVersion: String`

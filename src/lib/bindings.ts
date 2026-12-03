@@ -247,6 +247,8 @@ export type AppInfo = {
 	coreVersion: string,
 };
 
+export type AppTheme = "onyx" | "amethyst" | "emerald" | "sapphire" | "ruby" | "aquamarine" | "quartz" | "topaz";
+
 export type AuthErrorKind = { type: "msaCancelled" } | { type: "deviceCodeExpired" } | { type: "invalidGrant" } | { type: "xErr"; data: {
 	code: number | null,
 } } | { type: "noEntitlement" } | { type: "profileNotFound" } | { type: "offlineFallback" };
@@ -826,6 +828,7 @@ export type GlobalSettings = GlobalSettings_Serialize | GlobalSettings_Deseriali
 
 export type GlobalSettings_Deserialize = {
 	schemaVersion: number,
+	theme?: AppTheme,
 	memory: MemorySettings,
 	window: WindowSettings,
 	java: JavaSettings_Deserialize,
@@ -838,6 +841,7 @@ export type GlobalSettings_Deserialize = {
 
 export type GlobalSettings_Serialize = {
 	schemaVersion: number,
+	theme: AppTheme,
 	memory: MemorySettings,
 	window: WindowSettings,
 	java: JavaSettings_Serialize,

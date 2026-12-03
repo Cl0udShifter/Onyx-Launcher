@@ -1,30 +1,107 @@
 import {
+  Anchor,
   Blocks,
+  BookOpen,
+  Castle,
   Cog,
   Compass,
+  Cpu,
+  Crown,
   Flame,
-  Gem,
-  Shield,
+  FlaskConical,
+  Gamepad2,
+  Hammer,
+  Leaf,
+  Map as MapIcon,
+  Mountain,
+  Pickaxe,
+  Rocket,
+  Server,
+  Skull,
   Sparkles,
   Swords,
+  Tent,
+  Trees,
+  Wand2,
 } from "lucide-react";
 import type { LoaderKind } from "../lib/bindings";
 import { getLoaderMeta } from "../lib/format";
 
 export const INSTANCE_ICON_KEYS = [
-  "crystal",
-  "gear",
-  "sword",
-  "spark",
   "blocks",
+  "pickaxe",
+  "sword",
   "compass",
+  "map",
   "flame",
-  "shield",
+  "wand",
+  "gear",
+  "cpu",
+  "trees",
+  "castle",
+  "tent",
+  "skull",
+  "crown",
+  "flask",
+  "book",
+  "hammer",
+  "rocket",
+  "gamepad",
+  "server",
+  "leaf",
+  "sparkles",
+  "anchor",
+  "mountain",
 ] as const;
 
 export type InstanceIconKey = (typeof INSTANCE_ICON_KEYS)[number];
 
-export function OnyxCrystalLogo({ size = 22 }: { size?: number }) {
+export const INSTANCE_ICON_LABELS: Record<InstanceIconKey, string> = {
+  blocks: "Blocos / Vanilla",
+  pickaxe: "Picareta / Sobrevivência",
+  sword: "Espada / PvP",
+  compass: "Bússola / Exploração",
+  map: "Mapa / Aventura",
+  flame: "Chama / Nether",
+  wand: "Varinha / Magia",
+  gear: "Engrenagem / Tech",
+  cpu: "Redstone / Performance",
+  trees: "Árvores / Biomas",
+  castle: "Castelo / Medieval",
+  tent: "Acampamento / Survival",
+  skull: "Caveira / Hardcore",
+  crown: "Coroa / SMP",
+  flask: "Poção / Alquimia",
+  book: "Livro / Quests",
+  hammer: "Martelo / Forja",
+  rocket: "Foguete / Sci-Fi",
+  gamepad: "Controle / Minigames",
+  server: "Servidor / Multiplayer",
+  leaf: "Folha / Cozy",
+  sparkles: "Brilho / Shaders",
+  anchor: "Âncora / Oceano",
+  mountain: "Montanha / Terreno",
+};
+
+export function OnyxCrystalLogo({
+  size = 22,
+  colors,
+}: {
+  size?: number;
+  colors?: {
+    ink?: string;
+    accent?: string;
+    mid?: string;
+    rim?: string;
+    deep?: string;
+  };
+}) {
+  const ink = colors?.ink ?? "var(--color-onyx-ink)";
+  const accent = colors?.accent ?? "var(--color-onyx-accent)";
+  const mid = colors?.mid ?? "var(--color-onyx-logo-mid)";
+  const rim = colors?.rim ?? "var(--color-onyx-logo-rim)";
+  const deep = colors?.deep ?? "var(--color-onyx-logo-deep)";
+
   return (
     <svg
       width={size}
@@ -34,11 +111,11 @@ export function OnyxCrystalLogo({ size = 22 }: { size?: number }) {
       aria-hidden="true"
       className="shrink-0"
     >
-      <polygon points="61,22 22,61 61,61" fill="#F3F3F8" />
-      <polygon points="67,22 106,61 67,61" fill="#E0A958" />
-      <polygon points="22,67 61,67 61,106" fill="#2A2A3A" />
-      <polygon points="67,67 106,67 67,106" fill="#6B512F" />
-      <polygon points="69,69 101.2,69 69,101.2" fill="#191924" />
+      <polygon points="61,22 22,61 61,61" fill={ink} />
+      <polygon points="67,22 106,61 67,61" fill={accent} />
+      <polygon points="22,67 61,67 61,106" fill={mid} />
+      <polygon points="67,67 106,67 67,106" fill={rim} />
+      <polygon points="69,69 101.2,69 69,101.2" fill={deep} />
     </svg>
   );
 }
@@ -65,23 +142,59 @@ export function InstanceCrestIcon({
 }) {
   const props = { size, strokeWidth: 1.75, className: `shrink-0 ${className}` };
   switch (iconKey) {
-    case "gear":
-      return <Cog {...props} />;
+    case "pickaxe":
+    case "crystal":
+      return <Pickaxe {...props} />;
     case "sword":
       return <Swords {...props} />;
-    case "spark":
-      return <Sparkles {...props} />;
-    case "blocks":
-      return <Blocks {...props} />;
     case "compass":
       return <Compass {...props} />;
+    case "map":
+      return <MapIcon {...props} />;
     case "flame":
       return <Flame {...props} />;
+    case "wand":
+      return <Wand2 {...props} />;
+    case "gear":
+      return <Cog {...props} />;
+    case "cpu":
+      return <Cpu {...props} />;
+    case "trees":
+      return <Trees {...props} />;
+    case "castle":
     case "shield":
-      return <Shield {...props} />;
-    case "crystal":
+      return <Castle {...props} />;
+    case "tent":
+      return <Tent {...props} />;
+    case "skull":
+      return <Skull {...props} />;
+    case "crown":
+      return <Crown {...props} />;
+    case "flask":
+      return <FlaskConical {...props} />;
+    case "book":
+      return <BookOpen {...props} />;
+    case "hammer":
+      return <Hammer {...props} />;
+    case "rocket":
+      return <Rocket {...props} />;
+    case "gamepad":
+      return <Gamepad2 {...props} />;
+    case "server":
+      return <Server {...props} />;
+    case "leaf":
+      return <Leaf {...props} />;
+    case "sparkles":
+    case "spark":
+      return <Sparkles {...props} />;
+    case "anchor":
+      return <Anchor {...props} />;
+    case "mountain":
+      return <Mountain {...props} />;
+    case "blocks":
+    case "default":
     default:
-      return <Gem {...props} />;
+      return <Blocks {...props} />;
   }
 }
 
@@ -101,18 +214,12 @@ export function LoaderBadge({
       style={{
         color: meta.color,
         backgroundColor: meta.bg,
-        borderColor: "rgba(255,255,255,0.08)",
+        borderColor: `${meta.color}33`,
       }}
     >
-      <span
-        className="h-1.5 w-1.5 shrink-0 rounded-[2px]"
-        style={{ backgroundColor: meta.color }}
-        aria-hidden="true"
-      />
+      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.color }} />
       <span>{meta.label}</span>
-      {!compact && version ? (
-        <span className="opacity-80">{version}</span>
-      ) : null}
+      {!compact && version ? <span className="opacity-75">{version}</span> : null}
     </span>
   );
 }

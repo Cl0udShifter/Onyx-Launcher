@@ -343,6 +343,7 @@ function emitMockQueue() {
 
 let mockSettings: GlobalSettings_Serialize = {
   schemaVersion: 1,
+  theme: "onyx",
   memory: { minMb: 1024, maxMb: 4096, lowMemWarning: true },
   window: { width: 1280, height: 720, maximized: false },
   java: {
@@ -938,6 +939,7 @@ export const api = {
     if (isTauriRuntime()) return commands.settingsUpdate(settings);
     mockSettings = {
       ...settings,
+      theme: settings.theme ?? mockSettings.theme,
       java: { ...settings.java, defaultPath: settings.java.defaultPath ?? null },
       proxy: {
         kind: settings.proxy.kind,
