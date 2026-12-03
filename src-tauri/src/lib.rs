@@ -188,6 +188,8 @@ pub fn run() {
 
     let ipc_pending = pending_cli.clone();
     let bg_auth = core.auth.clone();
+    let bg_launch = core.launch.clone();
+    let bg_settings = core.get_settings().unwrap_or_default();
     let bg_cancel_setup = bg_cancel.clone();
 
     tauri::Builder::default()
@@ -198,6 +200,28 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
+
+            // Reattach to any Minecraft instances still running from before a launcher restart.
+            let logs_handle = app.handle().clone();
+            let state_handle = app.handle().clone();
+            let rt_handle = tauri::async_runtime::handle();
+            let _rt_guard = rt_handle.inner().enter();
+            let _ = bg_launch.recover_running_sessions(
+                bg_settings.console.max_lines as usize,
+                std::sync::Arc::new(move |instance_id, entries| {
+                    let _ = logs_handle.emit(
+                        "instance:logs-batch",
+                        serde_json::json!({
+                            "instanceId": instance_id,
+                            "entries": entries,
+                        }),
+                    );
+                }),
+                std::sync::Arc::new(move |ev| {
+                    let _ = state_handle.emit("instance:state-changed", ev);
+                }),
+            );
+            drop(_rt_guard);
 
             // Listen for secondary processes on the same dataDir via Named Pipe IPC.
             let handle = app.handle().clone();

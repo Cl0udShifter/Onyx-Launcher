@@ -956,7 +956,6 @@ impl ContentService {
     where
         F: Fn(TaskProgressEvent) + Send + Sync + 'static,
     {
-        self.ensure_instance_not_running(instance_id, "install CurseForge file")?;
         let api_key = self.require_curseforge_api_key()?;
         let instance = self.instances.get(instance_id)?;
         let game_root = self.paths.instance_game_root(instance_id);
@@ -1444,7 +1443,6 @@ impl ContentService {
     where
         F: Fn(TaskProgressEvent) + Send + Sync + 'static,
     {
-        self.ensure_instance_not_running(instance_id, "watch manual downloads")?;
         let _ = self.instances.get(instance_id)?;
         let watch_dir = match downloads_dir {
             Some(p) => p.to_path_buf(),

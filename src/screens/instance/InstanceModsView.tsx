@@ -532,6 +532,15 @@ export function InstanceModsView({
     return mods.find((m) => m.id === onlyId) ?? null;
   }, [selectedIds, mods]);
 
+  const modsScrollRef = useRef<HTMLDivElement>(null);
+  const modsVirtualizer = useVirtualizer({
+    count: filtered.length,
+    getScrollElement: () => modsScrollRef.current,
+    estimateSize: () => 68,
+    gap: 8,
+    overscan: 10,
+  });
+
   if (browsingModrinth) {
     return (
       <ModrinthBrowser
@@ -557,14 +566,6 @@ export function InstanceModsView({
   }
 
   const enabledCount = mods.filter((m) => m.enabled).length;
-  const modsScrollRef = useRef<HTMLDivElement>(null);
-  const modsVirtualizer = useVirtualizer({
-    count: filtered.length,
-    getScrollElement: () => modsScrollRef.current,
-    estimateSize: () => 68,
-    gap: 8,
-    overscan: 10,
-  });
 
   return (
     <div ref={modsScrollRef} className="h-full overflow-y-auto">

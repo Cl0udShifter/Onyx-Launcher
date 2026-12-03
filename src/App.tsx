@@ -290,13 +290,25 @@ export function App() {
               });
           }
         }
-        // Preload recent logs for crashed or running instances
+        // Preload recent logs for crashed or running instances (including sessions recovered on boot)
+        const maxPreload = globalSettings.console.maxLines || 5000;
         instList
           .filter((i) => i.runState === "running" || i.runState === "crashed")
           .forEach((i) => {
-            api.launchGetRecentLogs(i.id, 300).then((logs) => {
+            api.launchGetRecentLogs(i.id, maxPreload).then((logs) => {
               if (active && logs.length > 0) {
-                setLogsByInstance((prev) => ({ ...prev, [i.id]: logs }));
+                setLogsByInstance((prev) => {
+                  const existing = prev[i.id] ?? [];
+                  if (existing.length === 0) {
+                    return { ...prev, [i.id]: logs };
+                  }
+                  const seen = new Set(logs.map((l) => l.seq));
+                  const merged = [...logs, ...existing.filter((l) => !seen.has(l.seq))];
+                  return {
+                    ...prev,
+                    [i.id]: merged.length > maxPreload ? merged.slice(-maxPreload) : merged,
+                  };
+                });
               }
             });
           });
@@ -342,6 +354,35 @@ export function App() {
       unlisten?.();
     };
   }, [settings?.console.showOnError]);
+
+  // Listen for live logs from recovered running instances after app restart
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const maxLines = settings?.console.maxLines ?? 5000;
+    api
+      .listenInstanceLogs((ev) => {
+        if (!active || ev.entries.length === 0) return;
+        setLogsByInstance((prev) => {
+          const existing = prev[ev.instanceId] ?? [];
+          const seen = new Set(existing.map((l) => l.seq));
+          const fresh = ev.entries.filter((l) => !seen.has(l.seq));
+          if (fresh.length === 0) return prev;
+          const merged = [...existing, ...fresh];
+          return {
+            ...prev,
+            [ev.instanceId]: merged.length > maxLines ? merged.slice(-maxLines) : merged,
+          };
+        });
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [settings?.console.maxLines]);
 
   // Listen for Core content:queue-updated events and load initial queue
   useEffect(() => {

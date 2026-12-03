@@ -132,6 +132,11 @@ export interface InstanceStateChangedEvent {
   crash: CrashReportSummary | null;
 }
 
+export interface InstanceLogsBatchEvent {
+  instanceId: string;
+  entries: LogEntry_Serialize[];
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -4688,5 +4693,14 @@ export const api = {
     return () => {
       mockListeners.delete(handler);
     };
+  },
+
+  async listenInstanceLogs(handler: (ev: InstanceLogsBatchEvent) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<InstanceLogsBatchEvent>("instance:logs-batch", (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
   },
 };

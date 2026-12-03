@@ -1,7 +1,7 @@
 pub mod logs;
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
@@ -28,7 +26,7 @@ use crate::meta::{
 };
 use crate::net::{ExpectedChecksum, HashAlgorithm, NetClient};
 use crate::storage::{
-    DataPaths, Database, GlobalSettings, PlaytimeSessionRecord, ProxyKind,
+    DataPaths, Database, GlobalSettings, PlaytimeSessionRecord, ProxyKind, write_json_atomic,
 };
 
 pub use logs::{LogEntry, LogLevel, LogRingBuffer, LogSanitizer, StreamLogParser, anonymize_log_text};
@@ -514,6 +512,195 @@ pub fn extract_natives_jar(
     Ok(())
 }
 
+const RUNNING_SESSION_FILE: &str = "running-session.json";
+const SESSION_CONSOLE_LOG_FILE: &str = "session-console.log";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedRunningSession {
+    pub instance_id: String,
+    pub pid: u32,
+    pub process_creation_time: Option<u64>,
+    pub started_at: i64,
+    pub natives_dir: String,
+    pub argfile_path: String,
+    pub log_file_path: String,
+}
+
+#[cfg(windows)]
+fn query_process_creation_time(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut creation = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let mut exit = creation;
+        let mut kernel = creation;
+        let mut user = creation;
+        let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
+        CloseHandle(handle);
+        if ok != 0 {
+            Some(((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn query_process_creation_time(_pid: u32) -> Option<u64> {
+    None
+}
+
+#[cfg(windows)]
+fn is_process_alive(pid: u32, expected_creation_time: Option<u64>) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    const STILL_ACTIVE: u32 = 259;
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = GetExitCodeProcess(handle, &mut exit_code);
+        if ok == 0 || exit_code != STILL_ACTIVE {
+            CloseHandle(handle);
+            return false;
+        }
+        if let Some(expected) = expected_creation_time {
+            let mut creation = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let mut exit = creation;
+            let mut kernel = creation;
+            let mut user = creation;
+            let times_ok =
+                GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
+            CloseHandle(handle);
+            if times_ok == 0 {
+                return false;
+            }
+            let actual =
+                ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
+            return actual == expected;
+        }
+        CloseHandle(handle);
+        true
+    }
+}
+
+#[cfg(not(windows))]
+fn is_process_alive(_pid: u32, _expected_creation_time: Option<u64>) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn terminate_process_by_pid(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_TERMINATE, TerminateProcess,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let ok = TerminateProcess(handle, 1) != 0;
+        CloseHandle(handle);
+        ok
+    }
+}
+
+#[cfg(not(windows))]
+fn terminate_process_by_pid(_pid: u32) -> bool {
+    false
+}
+
+fn open_shared_log_file_for_write(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        opts.share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004);
+    }
+    opts.open(path)
+}
+
+fn open_shared_log_file_for_read(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004);
+    }
+    opts.open(path)
+}
+
+fn read_new_log_lines(
+    path: &Path,
+    offset: &mut u64,
+    partial: &mut String,
+) -> Vec<String> {
+    let Ok(mut file) = open_shared_log_file_for_read(path) else {
+        return Vec::new();
+    };
+    let Ok(meta) = file.metadata() else {
+        return Vec::new();
+    };
+    if meta.len() < *offset {
+        *offset = 0;
+        partial.clear();
+    }
+    if meta.len() == *offset {
+        return Vec::new();
+    }
+    if file.seek(SeekFrom::Start(*offset)).is_err() {
+        return Vec::new();
+    }
+    let mut reader = std::io::BufReader::new(file);
+    let mut lines = Vec::new();
+    loop {
+        let mut buf = Vec::new();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                *offset += n as u64;
+                let ends_with_nl = buf.ends_with(b"\n");
+                let text = String::from_utf8_lossy(&buf);
+                partial.push_str(&text);
+                if ends_with_nl {
+                    let line = partial.trim_end_matches(&['\r', '\n'][..]).to_string();
+                    partial.clear();
+                    lines.push(line);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    lines
+}
+
 struct RunningInstanceHandle {
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -588,6 +775,180 @@ impl LaunchService {
             let _ = tx.send(());
         }
         Ok(())
+    }
+
+    /// Scans `instances/*/running-session.json` on startup, reattaching to any Minecraft
+    /// processes that survived a launcher restart (restoring `Running` state, console logs,
+    /// kill support, and live log streaming) and cleaning up stale session files.
+    pub fn recover_running_sessions(
+        &self,
+        max_log_lines: usize,
+        on_logs: Arc<dyn Fn(String, Vec<LogEntry>) + Send + Sync>,
+        on_state_changed: Arc<dyn Fn(InstanceStateChangedEvent) + Send + Sync>,
+    ) -> Vec<String> {
+        let mut recovered = Vec::new();
+        let Ok(instances) = self.instances.list() else {
+            return recovered;
+        };
+
+        for summary in instances {
+            let session_path = self
+                .paths
+                .instance_dir(&summary.id)
+                .join(RUNNING_SESSION_FILE);
+            if !session_path.is_file() {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&session_path) else {
+                let _ = std::fs::remove_file(&session_path);
+                continue;
+            };
+            let Ok(session) = serde_json::from_str::<PersistedRunningSession>(&raw) else {
+                let _ = std::fs::remove_file(&session_path);
+                continue;
+            };
+
+            if !is_process_alive(session.pid, session.process_creation_time) {
+                let _ = std::fs::remove_file(&session_path);
+                let _ = std::fs::remove_file(&session.argfile_path);
+                let _ = std::fs::remove_dir_all(&session.natives_dir);
+                continue;
+            }
+
+            let instance_id = session.instance_id.clone();
+            self.instances
+                .set_run_state(&instance_id, InstanceRunState::Running);
+            self.init_log_buffer(&instance_id, max_log_lines.max(200));
+
+            let primary_log = PathBuf::from(&session.log_file_path);
+            let fallback_log = self
+                .paths
+                .instance_game_root(&instance_id)
+                .join("logs")
+                .join("latest.log");
+            let active_log_path = if primary_log.is_file() {
+                primary_log
+            } else {
+                fallback_log
+            };
+
+            let mut offset = 0u64;
+            let mut partial = String::new();
+            let mut parser = StreamLogParser::new(LogLevel::Info);
+            let initial_lines = read_new_log_lines(&active_log_path, &mut offset, &mut partial);
+            if !initial_lines.is_empty()
+                && let Ok(mut guard) = self.logs.lock()
+                && let Some(buf) = guard.get_mut(&instance_id)
+            {
+                for line in initial_lines {
+                    let clean = anonymize_log_text(&line);
+                    if let Some((lvl, thread, logger, msg)) = parser.feed_line(&clean) {
+                        buf.push(lvl, thread, logger, msg);
+                    }
+                }
+            }
+
+            let (kill_tx, mut kill_rx) = tokio::sync::oneshot::channel();
+            if let Ok(mut guard) = self.running.lock() {
+                guard.insert(
+                    instance_id.clone(),
+                    RunningInstanceHandle {
+                        kill_tx: Some(kill_tx),
+                    },
+                );
+            }
+
+            recovered.push(instance_id.clone());
+
+            let this = self.clone();
+            let on_logs_cb = on_logs.clone();
+            let on_state_cb = on_state_changed.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(100));
+                let mut killed = false;
+                loop {
+                    tick.tick().await;
+                    if !killed && kill_rx.try_recv().is_ok() {
+                        killed = true;
+                        let _ = terminate_process_by_pid(session.pid);
+                    }
+
+                    let new_lines = read_new_log_lines(&active_log_path, &mut offset, &mut partial);
+                    if !new_lines.is_empty() {
+                        let mut batch = Vec::with_capacity(new_lines.len());
+                        if let Ok(mut guard) = this.logs.lock()
+                            && let Some(buf) = guard.get_mut(&instance_id)
+                        {
+                            for line in new_lines {
+                                let clean = anonymize_log_text(&line);
+                                if let Some((lvl, thread, logger, msg)) = parser.feed_line(&clean) {
+                                    batch.push(buf.push(lvl, thread, logger, msg));
+                                }
+                            }
+                        }
+                        if !batch.is_empty() {
+                            on_logs_cb(instance_id.clone(), batch);
+                        }
+                    }
+
+                    if !is_process_alive(session.pid, session.process_creation_time) {
+                        // Drain any final lines written just before exit
+                        let tail_lines =
+                            read_new_log_lines(&active_log_path, &mut offset, &mut partial);
+                        if !tail_lines.is_empty() {
+                            let mut batch = Vec::with_capacity(tail_lines.len());
+                            if let Ok(mut guard) = this.logs.lock()
+                                && let Some(buf) = guard.get_mut(&instance_id)
+                            {
+                                for line in tail_lines {
+                                    let clean = anonymize_log_text(&line);
+                                    if let Some((lvl, thread, logger, msg)) =
+                                        parser.feed_line(&clean)
+                                    {
+                                        batch.push(buf.push(lvl, thread, logger, msg));
+                                    }
+                                }
+                            }
+                            if !batch.is_empty() {
+                                on_logs_cb(instance_id.clone(), batch);
+                            }
+                        }
+                        break;
+                    }
+                }
+
+                if let Ok(mut guard) = this.running.lock() {
+                    guard.remove(&instance_id);
+                }
+
+                let ended_at = Utc::now().timestamp();
+                let duration_secs = (ended_at - session.started_at).max(0);
+                let _ = this.db.record_playtime(&PlaytimeSessionRecord {
+                    id: Ulid::new().to_string(),
+                    instance_id: instance_id.clone(),
+                    started_at: session.started_at,
+                    ended_at,
+                    duration_secs,
+                });
+                let _ = this
+                    .instances
+                    .mark_launched(&instance_id, duration_secs as u64);
+
+                let _ = std::fs::remove_file(&session_path);
+                let _ = std::fs::remove_file(&session.argfile_path);
+                let _ = std::fs::remove_dir_all(&session.natives_dir);
+
+                this.instances
+                    .set_run_state(&instance_id, InstanceRunState::Idle);
+                on_state_cb(InstanceStateChangedEvent {
+                    instance_id,
+                    state: InstanceRunState::Idle,
+                    crash: None,
+                });
+            });
+        }
+
+        recovered
     }
 
     pub fn check_system_memory(
@@ -744,10 +1105,10 @@ impl LaunchService {
         // Guaranteed reverse cleanup state
         let session_pid = std::process::id();
         let natives_dir = self.paths.instance_natives_dir(&instance.id, session_pid);
-        let argfile_path = self
-            .paths
-            .instance_dir(&instance.id)
-            .join(format!("launch-args-{session_pid}.txt"));
+        let instance_dir = self.paths.instance_dir(&instance.id);
+        let argfile_path = instance_dir.join(format!("launch-args-{session_pid}.txt"));
+        let session_file_path = instance_dir.join(RUNNING_SESSION_FILE);
+        let console_log_path = instance_dir.join(SESSION_CONSOLE_LOG_FILE);
 
         let run_result: CoreResult<()> = async {
             // Step 2: Create game folders
@@ -924,12 +1285,39 @@ impl LaunchService {
             );
             self.set_state(&instance.id, InstanceRunState::Running, None, observer);
 
+            // Prepare shared session console log so stdout/stderr survive launcher restarts
+            let mut log_file_out = open_shared_log_file_for_write(&console_log_path).map_err(
+                |err| CoreError::Launch {
+                    step: "spawn".to_string(),
+                    exit_code: None,
+                    message: format!("failed to create session console log: {err}"),
+                },
+            )?;
+            if let Ok(guard) = self.logs.lock()
+                && let Some(buf) = guard.get(&instance.id)
+            {
+                let header = buf.format_all();
+                if !header.is_empty() {
+                    let _ = writeln!(log_file_out, "{header}");
+                    let _ = log_file_out.flush();
+                }
+            }
+            let initial_log_offset = log_file_out
+                .metadata()
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let log_file_err = log_file_out.try_clone().map_err(|err| CoreError::Launch {
+                step: "spawn".to_string(),
+                exit_code: None,
+                message: format!("failed to clone console log handle: {err}"),
+            })?;
+
             // Spawn javaw.exe with clean environment + Onyx env vars
             let mut cmd = tokio::process::Command::new(&java.path);
             cmd.current_dir(&game_root)
                 .args(&final_args)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+                .stdout(Stdio::from(log_file_out))
+                .stderr(Stdio::from(log_file_err));
             for var in [
                 "JAVA_ARGS",
                 "CLASSPATH",
@@ -961,8 +1349,19 @@ impl LaunchService {
                 message: format!("failed to spawn {}: {err}", java.path),
             })?;
 
-            let stdout = child.stdout.take();
-            let stderr = child.stderr.take();
+            if let Some(child_pid) = child.id() {
+                let persisted = PersistedRunningSession {
+                    instance_id: instance.id.clone(),
+                    pid: child_pid,
+                    process_creation_time: query_process_creation_time(child_pid),
+                    started_at,
+                    natives_dir: natives_dir.to_string_lossy().to_string(),
+                    argfile_path: argfile_path.to_string_lossy().to_string(),
+                    log_file_path: console_log_path.to_string_lossy().to_string(),
+                };
+                let _ = write_json_atomic(&session_file_path, &persisted);
+            }
+
             let (kill_tx, mut kill_rx) = tokio::sync::oneshot::channel();
             {
                 let mut guard = self
@@ -977,76 +1376,60 @@ impl LaunchService {
                 );
             }
 
-            // Stream stdout & stderr with independent parsers and 50ms/50-line batching
-            let (log_tx, mut log_rx) = mpsc::unbounded_channel::<LogEntry>();
-            let inst_id_out = instance.id.clone();
-            let logs_out = self.logs.clone();
-            let san_out = sanitizer.clone();
-            let tx_out = log_tx.clone();
-            let stdout_task = tokio::spawn(async move {
-                if let Some(out) = stdout {
-                    let mut reader = BufReader::new(out).lines();
-                    let mut parser = StreamLogParser::new(LogLevel::Info);
-                    while let Ok(Some(line)) = reader.next_line().await {
-                        let clean = san_out.redact(&line);
-                        if let Some((lvl, thread, logger, msg)) = parser.feed_line(&clean)
-                            && let Ok(mut guard) = logs_out.lock()
-                            && let Some(buf) = guard.get_mut(&inst_id_out)
-                        {
-                            let entry = buf.push(lvl, thread, logger, msg);
-                            let _ = tx_out.send(entry);
-                        }
-                    }
-                }
-            });
-
-            let inst_id_err = instance.id.clone();
-            let logs_err = self.logs.clone();
-            let san_err = sanitizer.clone();
-            let tx_err = log_tx.clone();
-            let stderr_task = tokio::spawn(async move {
-                if let Some(err_stream) = stderr {
-                    let mut reader = BufReader::new(err_stream).lines();
-                    let mut parser = StreamLogParser::new(LogLevel::Error);
-                    while let Ok(Some(line)) = reader.next_line().await {
-                        let clean = san_err.redact(&line);
-                        if let Some((lvl, thread, logger, msg)) = parser.feed_line(&clean)
-                            && let Ok(mut guard) = logs_err.lock()
-                            && let Some(buf) = guard.get_mut(&inst_id_err)
-                        {
-                            let entry = buf.push(lvl, thread, logger, msg);
-                            let _ = tx_err.send(entry);
-                        }
-                    }
-                }
-            });
-            drop(log_tx);
-
+            // Tail session-console.log with 50ms/50-line batching
+            let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
+            let inst_id_tail = instance.id.clone();
+            let logs_tail = self.logs.clone();
+            let san_tail = sanitizer.clone();
             let obs_logs = observer.clone();
-            let batch_task = tokio::spawn(async move {
-                let mut batch = Vec::with_capacity(50);
+            let tail_path = console_log_path.clone();
+            let tail_task = tokio::spawn(async move {
+                let mut offset = initial_log_offset;
+                let mut partial = String::new();
+                let mut parser = StreamLogParser::new(LogLevel::Info);
                 let mut tick = tokio::time::interval(Duration::from_millis(50));
                 loop {
                     tokio::select! {
-                        maybe = log_rx.recv() => {
-                            match maybe {
-                                Some(entry) => {
-                                    batch.push(entry);
-                                    if batch.len() >= 50 {
-                                        obs_logs.on_logs(std::mem::take(&mut batch));
+                        _ = &mut done_rx => {
+                            let final_lines = read_new_log_lines(&tail_path, &mut offset, &mut partial);
+                            if !final_lines.is_empty() {
+                                let mut batch = Vec::with_capacity(final_lines.len());
+                                if let Ok(mut guard) = logs_tail.lock()
+                                    && let Some(buf) = guard.get_mut(&inst_id_tail)
+                                {
+                                    for line in final_lines {
+                                        let clean = san_tail.redact(&line);
+                                        if let Some((lvl, thread, logger, msg)) = parser.feed_line(&clean) {
+                                            batch.push(buf.push(lvl, thread, logger, msg));
+                                        }
                                     }
                                 }
-                                None => {
-                                    if !batch.is_empty() {
-                                        obs_logs.on_logs(std::mem::take(&mut batch));
-                                    }
-                                    break;
+                                if !batch.is_empty() {
+                                    obs_logs.on_logs(batch);
                                 }
                             }
+                            break;
                         }
                         _ = tick.tick() => {
-                            if !batch.is_empty() {
-                                obs_logs.on_logs(std::mem::take(&mut batch));
+                            let new_lines = read_new_log_lines(&tail_path, &mut offset, &mut partial);
+                            if !new_lines.is_empty() {
+                                let mut batch = Vec::with_capacity(50);
+                                if let Ok(mut guard) = logs_tail.lock()
+                                    && let Some(buf) = guard.get_mut(&inst_id_tail)
+                                {
+                                    for line in new_lines {
+                                        let clean = san_tail.redact(&line);
+                                        if let Some((lvl, thread, logger, msg)) = parser.feed_line(&clean) {
+                                            batch.push(buf.push(lvl, thread, logger, msg));
+                                            if batch.len() >= 50 {
+                                                obs_logs.on_logs(std::mem::take(&mut batch));
+                                            }
+                                        }
+                                    }
+                                }
+                                if !batch.is_empty() {
+                                    obs_logs.on_logs(batch);
+                                }
                             }
                         }
                     }
@@ -1065,9 +1448,8 @@ impl LaunchService {
                 status = child.wait() => status,
             };
 
-            let _ = stdout_task.await;
-            let _ = stderr_task.await;
-            let _ = batch_task.await;
+            let _ = done_tx.send(());
+            let _ = tail_task.await;
 
             if let Ok(mut guard) = self.running.lock() {
                 guard.remove(&instance.id);
@@ -1112,6 +1494,7 @@ impl LaunchService {
         .await;
 
         // Guaranteed reverse finalize() cleanup
+        let _ = std::fs::remove_file(&session_file_path);
         let _ = std::fs::remove_file(&argfile_path);
         let _ = std::fs::remove_dir_all(&natives_dir);
         self.auth.release_account_lock(&locked_account_id);
@@ -1923,4 +2306,132 @@ fn wide_ptr_to_string(ptr: *const u16) -> String {
 #[cfg(not(windows))]
 fn query_windows_srv_record(_query_name: &str) -> Option<(String, u16)> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::OnyxCore;
+    use crate::instance::CreateInstanceInput;
+    use crate::meta::LoaderKind;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn recover_running_sessions_cleans_up_stale_dead_session() {
+        let tmp = TempDir::new().expect("tempdir");
+        let core = OnyxCore::from_paths(
+            DataPaths::from_root(tmp.path().to_path_buf()).expect("paths"),
+        )
+        .expect("core init");
+        let inst = core
+            .instances
+            .create(CreateInstanceInput {
+                name: "StaleTest".to_string(),
+                minecraft_version: "1.21.4".to_string(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+                icon_key: None,
+                group_id: None,
+                notes: None,
+            })
+            .expect("create instance");
+
+        let inst_dir = core.paths.instance_dir(&inst.id);
+        let session_path = inst_dir.join(RUNNING_SESSION_FILE);
+        let session = PersistedRunningSession {
+            instance_id: inst.id.clone(),
+            pid: 999_999,
+            process_creation_time: Some(12345),
+            started_at: Utc::now().timestamp() - 60,
+            natives_dir: inst_dir.join("natives").join("999999").to_string_lossy().to_string(),
+            argfile_path: inst_dir.join("launch-args-999999.txt").to_string_lossy().to_string(),
+            log_file_path: inst_dir.join(SESSION_CONSOLE_LOG_FILE).to_string_lossy().to_string(),
+        };
+        write_json_atomic(&session_path, &session).expect("write session");
+
+        let recovered = core.launch.recover_running_sessions(
+            500,
+            Arc::new(|_, _| {}),
+            Arc::new(|_| {}),
+        );
+        assert!(recovered.is_empty());
+        assert_eq!(core.instances.get_run_state(&inst.id), InstanceRunState::Idle);
+        assert!(!session_path.exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn recover_running_sessions_restores_state_logs_and_kill_for_live_process() {
+        let tmp = TempDir::new().expect("tempdir");
+        let core = OnyxCore::from_paths(
+            DataPaths::from_root(tmp.path().to_path_buf()).expect("paths"),
+        )
+        .expect("core init");
+        let inst = core
+            .instances
+            .create(CreateInstanceInput {
+                name: "LiveRecover".to_string(),
+                minecraft_version: "1.21.4".to_string(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+                icon_key: None,
+                group_id: None,
+                notes: None,
+            })
+            .expect("create instance");
+
+        // Spawn a real short-lived Windows child process to simulate a surviving Minecraft JVM
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 >nul"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn dummy process");
+        let pid = child.id();
+        let creation_time = query_process_creation_time(pid);
+
+        let inst_dir = core.paths.instance_dir(&inst.id);
+        let log_path = inst_dir.join(SESSION_CONSOLE_LOG_FILE);
+        std::fs::write(
+            &log_path,
+            "[12:00:00] [Render thread/INFO]: Setting user: Player1\n[12:00:01] [Render thread/INFO]: LWJGL Version: 3.3.3\n",
+        )
+        .expect("write console log");
+
+        let session_path = inst_dir.join(RUNNING_SESSION_FILE);
+        let session = PersistedRunningSession {
+            instance_id: inst.id.clone(),
+            pid,
+            process_creation_time: creation_time,
+            started_at: Utc::now().timestamp() - 10,
+            natives_dir: inst_dir.join("natives").join(pid.to_string()).to_string_lossy().to_string(),
+            argfile_path: inst_dir.join(format!("launch-args-{pid}.txt")).to_string_lossy().to_string(),
+            log_file_path: log_path.to_string_lossy().to_string(),
+        };
+        write_json_atomic(&session_path, &session).expect("write session");
+
+        let recovered = core.launch.recover_running_sessions(
+            500,
+            Arc::new(|_, _| {}),
+            Arc::new(|_| {}),
+        );
+        assert_eq!(recovered, vec![inst.id.clone()]);
+        assert_eq!(core.instances.get_run_state(&inst.id), InstanceRunState::Running);
+
+        let recent = core.launch.get_recent_logs(&inst.id, 100).expect("recent logs");
+        assert!(recent.len() >= 2);
+        assert!(recent.iter().any(|l| l.message.contains("LWJGL Version")));
+
+        // Killing the recovered instance should terminate the process and return to Idle
+        core.launch.kill_instance(&inst.id).expect("kill recovered instance");
+        let _ = child.wait();
+        for _ in 0..30 {
+            if core.instances.get_run_state(&inst.id) == InstanceRunState::Idle {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(core.instances.get_run_state(&inst.id), InstanceRunState::Idle);
+        assert!(!session_path.exists());
+    }
 }

@@ -965,7 +965,6 @@ impl ContentService {
         F: FnMut(TaskProgressEvent) + Send,
     {
         if kind == ContentKind::Mod {
-            self.ensure_instance_not_running(instance_id, "modify mods")?;
             self.sync_local_mods(instance_id)?;
         }
         let existing = self.db.list_content(instance_id, kind.as_db_str())?;

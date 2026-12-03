@@ -372,7 +372,6 @@ impl ContentService {
     where
         F: FnMut(TaskProgressEvent) + Send,
     {
-        self.ensure_instance_not_running(instance_id, "install datapack")?;
         let target_dir = self.resolve_datapack_dir(instance_id, scope)?;
         std::fs::create_dir_all(&target_dir)?;
 
@@ -416,7 +415,6 @@ impl ContentService {
     where
         F: FnMut(TaskProgressEvent) + Send,
     {
-        self.ensure_instance_not_running(instance_id, "install datapack")?;
         let instance = self.instances.get(instance_id)?;
         let target_dir = self.resolve_datapack_dir(instance_id, scope)?;
         std::fs::create_dir_all(&target_dir)?;

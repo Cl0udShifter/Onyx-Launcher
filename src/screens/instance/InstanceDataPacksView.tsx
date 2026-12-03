@@ -424,7 +424,6 @@ export function InstanceDataPacksView({
 
           <button
             type="button"
-            disabled={isRunning}
             onClick={() => onSetBrowsing(true)}
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-45"
           >

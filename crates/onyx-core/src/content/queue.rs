@@ -123,27 +123,25 @@ impl ContentInstallQueue {
         target: ContentInstallTarget,
         observer: Option<Arc<dyn ContentQueueObserver>>,
     ) -> CoreResult<ContentQueueItem> {
-        let (project_id, version_id, target_kind) = match &target {
+        let (project_id, version_id) = match &target {
             ContentInstallTarget::Latest {
                 project_id,
-                content_kind,
                 ..
-            } => (Some(project_id.clone()), None, *content_kind),
+            } => (Some(project_id.clone()), None),
             ContentInstallTarget::ExactVersion {
                 version_id,
                 project_id,
-                content_kind,
                 ..
-            } => (project_id.clone(), Some(version_id.clone()), *content_kind),
+            } => (project_id.clone(), Some(version_id.clone())),
             ContentInstallTarget::SwitchVersion {
                 version_id,
                 project_id,
                 ..
-            } => (project_id.clone(), Some(version_id.clone()), ContentKind::Mod),
+            } => (project_id.clone(), Some(version_id.clone())),
         };
 
-        if target_kind == ContentKind::Mod {
-            content.ensure_instance_not_running(&instance_id, "enqueue mod install")?;
+        if matches!(target, ContentInstallTarget::SwitchVersion { .. }) {
+            content.ensure_instance_not_running(&instance_id, "switch mod version")?;
         }
 
         // Deduplicate active queue items for the same mod on the same instance.
@@ -560,7 +558,6 @@ impl ContentInstallQueue {
         preferred_channel: Option<ReleaseChannel>,
         observer: Option<Arc<dyn ContentQueueObserver>>,
     ) -> CoreResult<ContentQueueItem> {
-        content.ensure_instance_not_running(&instance_id, "enqueue datapack install")?;
         let _ = content.resolve_datapack_dir(&instance_id, &scope)?;
         if project_id
             .as_deref()
@@ -764,5 +761,93 @@ impl ContentInstallQueue {
         {
             obs.on_queue_updated(ContentQueueUpdatedEvent { items });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::OnyxCore;
+    use crate::instance::{CreateInstanceInput, InstanceRunState};
+    use crate::meta::LoaderKind;
+    use crate::storage::DataPaths;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn enqueue_allows_mod_and_datapack_downloads_while_instance_running() {
+        let tmp = TempDir::new().expect("tempdir");
+        let core = OnyxCore::from_paths(
+            DataPaths::from_root(tmp.path().to_path_buf()).expect("paths"),
+        )
+        .expect("core init");
+        let inst = core
+            .instances
+            .create(CreateInstanceInput {
+                name: "RunningDownloadTest".to_string(),
+                minecraft_version: "1.21.4".to_string(),
+                loader: LoaderKind::Fabric,
+                loader_version: Some("0.16.10".to_string()),
+                icon_key: None,
+                group_id: None,
+                notes: None,
+            })
+            .expect("create instance");
+
+        core.instances
+            .set_run_state(&inst.id, InstanceRunState::Running);
+
+        // New mod download should enqueue without Conflict
+        let mod_item = core
+            .content_queue
+            .enqueue(
+                core.content.clone(),
+                core.tasks.clone(),
+                inst.id.clone(),
+                "Sodium".to_string(),
+                ContentInstallTarget::Latest {
+                    project_id: "AANobbMI".to_string(),
+                    preferred_channel: None,
+                    content_kind: ContentKind::Mod,
+                    optional_version_ids: Vec::new(),
+                },
+                None,
+            )
+            .expect("enqueue mod while running");
+        let _ = core.tasks.cancel(&mod_item.task_id);
+
+        // New datapack download should enqueue without Conflict
+        let dp_item = core
+            .content_queue
+            .enqueue_datapack(
+                core.content.clone(),
+                core.tasks.clone(),
+                inst.id.clone(),
+                DataPackScope::Global,
+                "Terralith".to_string(),
+                Some("8oi3bsk5".to_string()),
+                None,
+                None,
+                None,
+            )
+            .expect("enqueue datapack while running");
+        let _ = core.tasks.cancel(&dp_item.task_id);
+
+        // Destructive version switch must still be rejected while running
+        let switch_err = core
+            .content_queue
+            .enqueue(
+                core.content.clone(),
+                core.tasks.clone(),
+                inst.id.clone(),
+                "Sodium".to_string(),
+                ContentInstallTarget::SwitchVersion {
+                    content_id: "existing-id".to_string(),
+                    version_id: "ver-1".to_string(),
+                    project_id: Some("AANobbMI".to_string()),
+                },
+                None,
+            )
+            .expect_err("switch version must still conflict while running");
+        assert!(matches!(switch_err, CoreError::Conflict { .. }));
     }
 }
