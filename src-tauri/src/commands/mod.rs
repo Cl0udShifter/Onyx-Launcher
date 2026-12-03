@@ -6,6 +6,7 @@ use onyx_core::auth::{
     OnlineSkinDetail, OnlineSkinSearchQuery, OnlineSkinSearchResponse, PlayerSkinLookupResult,
     SkinPreview, SkinVariant,
 };
+use onyx_core::cli::CliAction;
 use onyx_core::content::{
     ContentInstallTarget, ContentKind, ContentQueueItem, ContentQueueObserver,
     ContentQueueUpdatedEvent, CurseforgeApiKeyStatus, CurseforgeBlockedFile,
@@ -35,8 +36,8 @@ use onyx_core::java::{
     JavaInstallation, JavaSource, detect_all_java, install_managed_runtime, validate_java_path,
 };
 use onyx_core::launch::{
-    InstanceStateChangedEvent, LaunchObserver, LaunchRequest, LogEntry, TaskProgressEvent,
-    TaskState,
+    InstanceStateChangedEvent, LaunchObserver, LaunchRequest, LogEntry, SystemMemoryCheck,
+    TaskProgressEvent, TaskState,
 };
 use onyx_core::meta::{LoaderKind, LoaderVersionSummary, MinecraftVersionSummary};
 use onyx_core::storage::{
@@ -132,6 +133,14 @@ pub fn open_external_url(url: String) -> CoreResult<()> {
 
 #[tauri::command]
 #[specta::specta]
+pub fn cli_take_pending_action(
+    pending: State<'_, crate::single_instance::PendingCliAction>,
+) -> CoreResult<Option<CliAction>> {
+    Ok(pending.take())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn settings_get(core: State<'_, OnyxCore>) -> CoreResult<GlobalSettings> {
     core.get_settings()
 }
@@ -143,6 +152,15 @@ pub fn settings_update(
     settings: GlobalSettings,
 ) -> CoreResult<GlobalSettings> {
     core.update_settings(settings)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn settings_set_proxy_password(
+    core: State<'_, OnyxCore>,
+    password: Option<String>,
+) -> CoreResult<GlobalSettings> {
+    core.set_proxy_password(password)
 }
 
 #[tauri::command]
@@ -487,6 +505,29 @@ pub fn group_upsert(
 #[specta::specta]
 pub fn group_delete(core: State<'_, OnyxCore>, id: String) -> CoreResult<()> {
     core.instances.delete_group(&id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn launch_check_memory(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+) -> CoreResult<SystemMemoryCheck> {
+    let settings = core.get_settings()?;
+    core.launch.check_system_memory(&instance_id, &settings)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_rename(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    folder_name: String,
+    new_name: String,
+    rename_folder: bool,
+) -> CoreResult<WorldSummary> {
+    core.instances
+        .rename_world(&instance_id, &folder_name, &new_name, rename_folder)
 }
 
 #[tauri::command]

@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
+use flate2::Compression;
 use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 
 use crate::error::{CoreError, CoreResult};
 
@@ -27,6 +29,13 @@ pub enum NbtValue {
 
 impl NbtValue {
     pub fn as_compound(&self) -> Option<&BTreeMap<String, NbtValue>> {
+        match self {
+            Self::Compound(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    pub fn as_compound_mut(&mut self) -> Option<&mut BTreeMap<String, NbtValue>> {
         match self {
             Self::Compound(map) => Some(map),
             _ => None,
@@ -123,6 +132,18 @@ pub fn write_nbt_raw(root: &BTreeMap<String, NbtValue>) -> CoreResult<Vec<u8>> {
     write_string(&mut out, "")?;
     write_compound(&mut out, root)?;
     Ok(out)
+}
+
+/// Serializes a root compound to gzip-compressed big-endian NBT bytes (e.g., `level.dat`).
+pub fn write_nbt_gzip(root: &BTreeMap<String, NbtValue>) -> CoreResult<Vec<u8>> {
+    let raw = write_nbt_raw(root)?;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(&raw)
+        .map_err(|err| CoreError::storage(format!("failed to gzip-compress NBT: {err}")))?;
+    encoder
+        .finish()
+        .map_err(|err| CoreError::storage(format!("failed to finalize gzipped NBT: {err}")))
 }
 
 fn read_u8<R: Read>(r: &mut R) -> CoreResult<u8> {

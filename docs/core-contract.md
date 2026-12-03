@@ -289,6 +289,16 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `storage_get_usage() -> StorageUsageReport` (calcula uso de disco por categoria em `<dataDir>`, conta entradas totais e expiradas do `http_cache` SQLite e detecta runtimes Java gerenciados em `<dataDir>/java/` que não são usados por nenhuma instância nem pelas configurações globais)
 - `storage_cleanup(target: StorageCleanupTarget) -> StorageCleanupResult` (executa limpeza segura de `"updates"` (instaladores antigos), `"httpCache"` (entradas expiradas não-eternas + `VACUUM` no SQLite), `"skinOnlineCache"` (`<dataDir>/skins/online-cache/` preservando a biblioteca local) ou `"unusedJava"` (bloqueia com `CoreError::Conflict` se houver instância rodando))
 
+### Sistema, CLI, Configurações e Armazenamento
+- `get_app_info() -> AppInfo`
+- `open_external_url(url: String) -> ()`
+- `cli_take_pending_action() -> Option<CliAction>` (retorna e limpa a ação CLI pendente recebida no cold start ou encaminhada via IPC de single-instance: `{ launchInstance?, server?, world?, offlineUsername? }`)
+- `settings_get() -> GlobalSettings`
+- `settings_update(settings: GlobalSettings) -> GlobalSettings` (quando `network` ou `proxy` mudam, recarrega o `NetClient` em memória imediatamente via hot-reload sem exigir reinício)
+- `settings_set_proxy_password(password: Option<String>) -> GlobalSettings` (armazena ou limpa a senha do proxy cifrada via Windows DPAPI na chave `proxy:password` sem gravar segredo em `settings.json`, e recarrega o `NetClient` imediatamente)
+- `storage_get_usage() -> StorageUsageReport` (escaneia uso em disco por categoria `libraries`, `assets`, `java`, `updates`, `instances`, `backups`, `skins`, `meta` e `database`, além da contagem de entradas totais/expiradas em `http_cache` e lista de runtimes Java gerenciados sem uso)
+- `storage_cleanup(target: StorageCleanupTarget) -> StorageCleanupResult` (executa limpeza segura de `"updates"` (instaladores antigos), `"httpCache"` (entradas expiradas não-eternas + `VACUUM` no SQLite), `"skinOnlineCache"` (`<dataDir>/skins/online-cache/` preservando a biblioteca local) ou `"unusedJava"` (bloqueia com `CoreError::Conflict` se houver instância rodando))
+
 ### Autenticação e Contas
 - `auth_list_accounts() -> Vec<Account>`
 - `auth_set_active_account(account_id: String) -> Account`
@@ -297,6 +307,7 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `auth_login_msa_loopback(task_id: String) -> Account`
 - `auth_login_msa_device_code(task_id: String, on_code: Channel<DeviceCodeChallenge>) -> Account`
 - `auth_refresh_account(account_id: String) -> Account`
+- **Renovação em background e fallback offline**: um agendador em background renova silenciosamente contas MSA cujos tokens expiram em menos de 12 horas quando não estiverem em uso por uma sessão ativa. No launch `Normal`, falhas transitórias de rede ou Xbox Live 5xx/403 fazem fallback automático para modo offline marcando a conta como `offline` e emitindo log `warn`; erros definitivos (`InvalidGrant`, `NoProfile`, `XErr`) continuam falhando o launch.
 
 ### Skins e Capes
 - `skin_library_list() -> Vec<LocalSkinEntry>` (lista skins salvas na biblioteca local em `<dataDir>/skins/library/`)
@@ -348,7 +359,8 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `group_delete(id: String) -> ()`
 
 ### Launch, Logs e Tarefas
-- `launch_instance(req: LaunchRequest, task_id: String, on_progress: Channel<TaskProgressEvent>, on_logs: Channel<Vec<LogEntry>>) -> ()`
+- `launch_check_memory(instance_id: String) -> SystemMemoryCheck` (consulta a RAM física livre/total do Windows via `GlobalMemoryStatusEx` e retorna `{ configuredMinMb, configuredMaxMb, availableSystemMb, totalSystemMb, warningEnabled, lowMemory, message }` para confirmação pré-launch na UI)
+- `launch_instance(req: LaunchRequest, task_id: String, on_progress: Channel<TaskProgressEvent>, on_logs: Channel<Vec<LogEntry>>) -> ()` (`LaunchRequest` aceita também os campos opcionais `ignoreLowMemWarning?: bool` e `enforceLowMemCheck?: bool`; reconstrói assets legados `virtual: true` / `map_to_resources: true` com hardlink + fallback para cópia; resolve DNS SRV `_minecraft._tcp.<host>` de forma não bloqueante em servidores na porta padrão `25565`)
 - `launch_kill_instance(instance_id: String) -> ()`
 - `launch_get_recent_logs(instance_id: String, limit: u32) -> Vec<LogEntry>`
 - `launch_export_anonymized_log(instance_id: String) -> String`
@@ -365,10 +377,11 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `world_restore_backup(instance_id: String, input: WorldRestoreInput) -> WorldRestoreResult` (restaura backup `.zip` de mundo em modo `"overwrite"` com rollback automático em erro ou `"newFolder"` sem tocar no mundo atual; valida path traversal no `.zip` e bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `world_import_zip(instance_id: String, zip_path: String, target_folder_name: Option<String>) -> WorldImportResult` (importa mapa `.zip` detectando `level.dat` na raiz ou em subpasta, ignora `session.lock` e `__MACOSX/`, valida contra path traversal, resolve colisões automaticamente como `<nome> (2)` quando `target_folder_name` é `null` ou retorna `CoreError::Conflict` se o nome explícito já existir, e bloqueia se a instância estiver rodando)
 - `world_export_zip(instance_id: String, folder_name: String, output_path: String) -> WorldExportResult` (exporta mundo para `.zip` com `<folderName>/...` na raiz, exclui `session.lock`, grava atomicamente via `.onyx.tmp` e bloqueia com `CoreError::Conflict` se a instância estiver rodando)
+- `world_rename(instance_id: String, folder_name: String, new_name: String, rename_folder: bool) -> WorldSummary` (edita `Data.LevelName` in-place em `level.dat` via NBT gzip preservando todas as demais tags desconhecidas e, quando `rename_folder == true`, renomeia atomicamente a pasta em `saves/` retornando `CoreError::Conflict` em colisão; bloqueia se a instância estiver rodando)
 - `world_duplicate(instance_id: String, folder_name: String, new_folder_name: String) -> WorldSummary` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `world_delete(instance_id: String, folder_name: String, move_to_trash: bool) -> ()` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `server_list(instance_id: String) -> Vec<SavedServer>` (lê `servers.dat` NBT)
-- `server_upsert(instance_id: String, index: Option<u32>, input: SavedServerInput) -> Vec<SavedServer>` (escrita atômica em `servers.dat`; bloqueia com `CoreError::Conflict` se rodando)
+- `server_upsert(instance_id: String, index: Option<u32>, input: SavedServerInput) -> Vec<SavedServer>` (mutação NBT in-place em `servers.dat` preservando tags desconhecidas na raiz e em cada servidor, como `preventsChatReports` e `hidden`; escrita atômica; bloqueia com `CoreError::Conflict` se rodando)
 - `server_delete(instance_id: String, index: u32) -> Vec<SavedServer>`
 - `server_reorder(instance_id: String, from_index: u32, to_index: u32) -> Vec<SavedServer>`
 - `screenshot_list(instance_id: String) -> Vec<ScreenshotEntry>` (lê dimensões via header PNG IHDR de 24 bytes)
@@ -456,4 +469,8 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - **Eventos globais (Tauri Events)**:
   - `instance:state-changed` -> `{ instanceId: String, state: InstanceRunState, crash: Option<CrashReportSummary> }`
   - `content:queue-updated` -> `ContentQueueUpdatedEvent` (`{ items: Vec<ContentQueueItem> }`)
+  - `onyx://cli-action` -> `CliAction` (`{ launchInstance?, server?, world?, offlineUsername? }`), emitido quando uma segunda instância do binário encaminha flags de CLI via Named Pipe IPC para a instância já ativa no mesmo `dataDir`.
+- **Flags de CLI e Single-Instance (Windows)**:
+  - Flags aceitas pelo executável: `-d`/`--dir <caminho>`, `--launch <instanceId>`, `--server <host:port>`, `--world <folderName>` e `--offline <username>`.
+  - A trava de instância única usa Win32 Named Mutex + Named Pipe indexados pelo hash SHA-256 do `dataDir` canônico (permitindo instalações portáteis com `--dir` diferentes em paralelo e focando/encaminhando via IPC quando o mesmo `dataDir` já está aberto).
 - **Limpeza garantida**: o pipeline de launch executa `finalize()` em ordem reversa tanto em sucesso quanto em falha/cancelamento, removendo `natives/<pid>/` e liberando o lock de uso da conta.

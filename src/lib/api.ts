@@ -6,6 +6,7 @@ import {
   type Account_Serialize,
   type AccountProfileVisuals_Serialize,
   type AppInfo,
+  type CliAction_Serialize,
   type CloneInstanceInput_Deserialize,
   type CloneInstanceResult_Serialize,
   type ContentInstallTarget_Deserialize,
@@ -100,6 +101,7 @@ import {
   type StorageCleanupTarget,
   type StorageUsageReport,
   type SwitchPackVersionResult_Serialize,
+  type SystemMemoryCheck_Serialize,
   type TaskProgressEvent_Deserialize,
   type TaskProgressEvent_Serialize,
   type UpdateCheckResult_Serialize,
@@ -4605,6 +4607,75 @@ export const api = {
       overridesFilesCount: 0,
       totalSizeBytes: 128_000,
     };
+  },
+
+  async cliTakePendingAction(): Promise<CliAction_Serialize | null> {
+    if (isTauriRuntime()) {
+      return commands.cliTakePendingAction();
+    }
+    return null;
+  },
+
+  async listenCliAction(handler: (action: CliAction_Serialize) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<CliAction_Serialize>("onyx://cli-action", (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
+  async settingsSetProxyPassword(password: string | null): Promise<GlobalSettings_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.settingsSetProxyPassword(password);
+    }
+    mockSettings = {
+      ...mockSettings,
+      proxy: {
+        ...mockSettings.proxy,
+        passwordSecretKey: password ? "proxy:password" : null,
+      },
+    };
+    return structuredClone(mockSettings);
+  },
+
+  async launchCheckMemory(instanceId: string): Promise<SystemMemoryCheck_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.launchCheckMemory(instanceId);
+    }
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    const minMb = inst?.overrides.memory?.minMb ?? mockSettings.memory.minMb;
+    const maxMb = inst?.overrides.memory?.maxMb ?? mockSettings.memory.maxMb;
+    return {
+      configuredMinMb: minMb,
+      configuredMaxMb: maxMb,
+      availableSystemMb: 12288,
+      totalSystemMb: 16384,
+      warningEnabled: mockSettings.memory.lowMemWarning,
+      lowMemory: maxMb > 11264,
+      message: maxMb > 11264 ? "RAM configurada proxima ao limite disponivel." : null,
+    };
+  },
+
+  async worldRename(
+    instanceId: string,
+    folderName: string,
+    newName: string,
+    renameFolder: boolean,
+  ): Promise<WorldSummary_Serialize> {
+    if (isTauriRuntime()) {
+      return commands.worldRename(instanceId, folderName, newName, renameFolder);
+    }
+    const list = mockWorldsByInstance[instanceId] ?? [];
+    const world = list.find((w) => w.folderName === folderName);
+    if (!world) {
+      throw new Error(`Mundo '${folderName}' nao encontrado`);
+    }
+    world.name = newName.trim();
+    if (renameFolder) {
+      world.folderName = newName.trim();
+    }
+    return structuredClone(world);
   },
 
   async listenInstanceStateChanged(handler: (ev: InstanceStateChangedEvent) => void): Promise<UnlistenFn> {

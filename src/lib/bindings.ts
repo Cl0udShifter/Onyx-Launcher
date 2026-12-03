@@ -7,8 +7,10 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 export const commands = {
 	getAppInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("get_app_info", undefined, options),
 	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
+	cliTakePendingAction: (options?: InvokeOptions) => __TAURI_INVOKE<CliAction_Serialize | null>("cli_take_pending_action", undefined, options),
 	settingsGet: (options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_get", undefined, options),
 	settingsUpdate: (settings: GlobalSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_update", { settings }, options),
+	settingsSetProxyPassword: (password: string | null, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_set_proxy_password", { password }, options),
 	storageGetUsage: (options?: InvokeOptions) => __TAURI_INVOKE<StorageUsageReport>("storage_get_usage", undefined, options),
 	storageCleanup: (target: StorageCleanupTarget, options?: InvokeOptions) => __TAURI_INVOKE<StorageCleanupResult>("storage_cleanup", { target }, options),
 	authListAccounts: (options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize[]>("auth_list_accounts", undefined, options),
@@ -59,6 +61,7 @@ export const commands = {
 	groupList: (options?: InvokeOptions) => __TAURI_INVOKE<InstanceGroup[]>("group_list", undefined, options),
 	groupUpsert: (group: InstanceGroup, options?: InvokeOptions) => __TAURI_INVOKE<InstanceGroup>("group_upsert", { group }, options),
 	groupDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("group_delete", { id }, options),
+	launchCheckMemory: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemMemoryCheck_Serialize>("launch_check_memory", { instanceId }, options),
 	launchInstance: (req: LaunchRequest_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, onLogs: Channel<LogEntry_Deserialize[]>, options?: InvokeOptions) => __TAURI_INVOKE<null>("launch_instance", { req, taskId, onProgress, onLogs }, options),
 	launchKillInstance: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("launch_kill_instance", { instanceId }, options),
 	launchGetRecentLogs: (instanceId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<LogEntry_Serialize[]>("launch_get_recent_logs", { instanceId, limit }, options),
@@ -74,6 +77,7 @@ export const commands = {
 	worldRestoreBackup: (instanceId: string, input: WorldRestoreInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldRestoreResult_Serialize>("world_restore_backup", { instanceId, input }, options),
 	worldImportZip: (instanceId: string, zipPath: string, targetFolderName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldImportResult_Serialize>("world_import_zip", { instanceId, zipPath, targetFolderName }, options),
 	worldExportZip: (instanceId: string, folderName: string, outputPath: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldExportResult>("world_export_zip", { instanceId, folderName, outputPath }, options),
+	worldRename: (instanceId: string, folderName: string, newName: string, renameFolder: boolean, options?: InvokeOptions) => __TAURI_INVOKE<WorldSummary_Serialize>("world_rename", { instanceId, folderName, newName, renameFolder }, options),
 	worldDuplicate: (instanceId: string, folderName: string, newFolderName: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldSummary_Serialize>("world_duplicate", { instanceId, folderName, newFolderName }, options),
 	worldDelete: (instanceId: string, folderName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_delete", { instanceId, folderName, moveToTrash }, options),
 	serverList: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<SavedServer_Serialize[]>("server_list", { instanceId }, options),
@@ -265,6 +269,25 @@ export type BackupSettings_Serialize = {
 	maxWorldBackupsPerWorld: number,
 	maxTotalSizeMb: number | null,
 	includeSavesInAutoBackup: boolean,
+};
+
+/**  Action parsed from CLI arguments (either on cold start or forwarded via single-instance IPC). */
+export type CliAction = CliAction_Serialize | CliAction_Deserialize;
+
+/**  Action parsed from CLI arguments (either on cold start or forwarded via single-instance IPC). */
+export type CliAction_Deserialize = {
+	launchInstance?: string | null,
+	server?: string | null,
+	world?: string | null,
+	offlineUsername?: string | null,
+};
+
+/**  Action parsed from CLI arguments (either on cold start or forwarded via single-instance IPC). */
+export type CliAction_Serialize = {
+	launchInstance: string | null,
+	server: string | null,
+	world: string | null,
+	offlineUsername: string | null,
 };
 
 export type CloneInstanceInput = CloneInstanceInput_Serialize | CloneInstanceInput_Deserialize;
@@ -1249,6 +1272,8 @@ export type LaunchRequest_Deserialize = {
 	mode: LaunchMode,
 	quickPlayServer?: string | null,
 	quickPlayWorld?: string | null,
+	ignoreLowMemWarning?: boolean | null,
+	enforceLowMemCheck?: boolean | null,
 };
 
 export type LaunchRequest_Serialize = {
@@ -1257,6 +1282,8 @@ export type LaunchRequest_Serialize = {
 	mode: LaunchMode,
 	quickPlayServer: string | null,
 	quickPlayWorld: string | null,
+	ignoreLowMemWarning: boolean | null,
+	enforceLowMemCheck: boolean | null,
 };
 
 export type LoaderKind = "vanilla" | "fabric" | "quilt" | "forge" | "neoForge";
@@ -2274,6 +2301,28 @@ export type SwitchPackVersionResult_Serialize = {
 	packItem: LocalPackItem_Serialize,
 	previousFileName: string,
 	shaderConfigPreserved: boolean,
+};
+
+export type SystemMemoryCheck = SystemMemoryCheck_Serialize | SystemMemoryCheck_Deserialize;
+
+export type SystemMemoryCheck_Deserialize = {
+	configuredMinMb: number,
+	configuredMaxMb: number,
+	availableSystemMb: number | null,
+	totalSystemMb: number | null,
+	warningEnabled: boolean,
+	lowMemory: boolean,
+	message?: string | null,
+};
+
+export type SystemMemoryCheck_Serialize = {
+	configuredMinMb: number,
+	configuredMaxMb: number,
+	availableSystemMb: number | null,
+	totalSystemMb: number | null,
+	warningEnabled: boolean,
+	lowMemory: boolean,
+	message: string | null,
 };
 
 export type TaskProgressEvent = TaskProgressEvent_Serialize | TaskProgressEvent_Deserialize;

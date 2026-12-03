@@ -13,7 +13,7 @@ use zip::write::SimpleFileOptions;
 use crate::error::{CoreError, CoreResult};
 use crate::instance::{InstanceRunState, InstanceService, supports_quick_play};
 use crate::launch::anonymize_log_text;
-use crate::storage::nbt::{NbtValue, read_nbt_auto, read_nbt_raw, write_nbt_raw};
+use crate::storage::nbt::{NbtValue, read_nbt_auto, read_nbt_raw, write_nbt_gzip, write_nbt_raw};
 use crate::storage::write_bytes_atomic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -642,6 +642,76 @@ impl InstanceService {
         })
     }
 
+    /// Renames a world by atomically updating `Data.LevelName` in `level.dat` (preserving all other
+    /// NBT tags) and optionally renaming its physical directory under `saves/`.
+    pub fn rename_world(
+        &self,
+        instance_id: &str,
+        folder_name: &str,
+        new_name: &str,
+        rename_folder: bool,
+    ) -> CoreResult<WorldSummary> {
+        let manifest = self.get(instance_id)?;
+        self.ensure_not_running(instance_id, "rename world")?;
+
+        let safe_folder = validate_single_segment(folder_name, "folderName")?;
+        let trimmed_name = new_name.trim();
+        if trimmed_name.is_empty() {
+            return Err(CoreError::validation(
+                Some("newName".to_string()),
+                "world name cannot be empty",
+            ));
+        }
+
+        let saves_dir = self.paths.instance_game_root(instance_id).join("saves");
+        let current_dir = saves_dir.join(&safe_folder);
+        if !current_dir.is_dir() {
+            return Err(CoreError::not_found("world", safe_folder));
+        }
+
+        let level_dat = current_dir.join("level.dat");
+        if !level_dat.is_file() {
+            return Err(CoreError::not_found("level.dat", safe_folder));
+        }
+
+        let bytes = std::fs::read(&level_dat)?;
+        let mut root = read_nbt_auto(&bytes)?;
+        let data_map = root
+            .get_mut("Data")
+            .and_then(NbtValue::as_compound_mut)
+            .ok_or_else(|| CoreError::storage("level.dat is missing Data compound"))?;
+        data_map.insert(
+            "LevelName".to_string(),
+            NbtValue::String(trimmed_name.to_string()),
+        );
+        let updated_bytes = write_nbt_gzip(&root)?;
+        write_bytes_atomic(&level_dat, &updated_bytes)?;
+
+        let mut final_folder = safe_folder;
+        let mut final_dir = current_dir;
+        if rename_folder {
+            let candidate = sanitize_world_folder_fallback(trimmed_name);
+            let candidate = validate_single_segment(&candidate, "newName")?;
+            if candidate != final_folder {
+                let target_dir = saves_dir.join(&candidate);
+                if target_dir.exists() {
+                    return Err(CoreError::Conflict {
+                        message: format!("world folder '{candidate}' already exists"),
+                    });
+                }
+                crate::storage::atomic::rename_with_retry(&final_dir, &target_dir)?;
+                final_folder = candidate;
+                final_dir = target_dir;
+            }
+        }
+
+        Ok(parse_world_dir(
+            &final_dir,
+            final_folder,
+            supports_quick_play(&manifest.minecraft_version),
+        ))
+    }
+
     /* ---------------- Servers (servers.dat) ---------------- */
 
     pub fn list_servers(&self, instance_id: &str) -> CoreResult<Vec<SavedServer>> {
@@ -714,40 +784,35 @@ impl InstanceService {
             ));
         }
 
-        let mut servers = self.list_servers(instance_id)?;
+        let (mut root, mut list) = self.read_servers_nbt(instance_id)?;
         match index {
             Some(idx) => {
-                let target = servers
+                let target = list
                     .get_mut(idx as usize)
+                    .and_then(NbtValue::as_compound_mut)
                     .ok_or_else(|| CoreError::not_found("server", idx.to_string()))?;
-                target.name = name.to_string();
-                target.ip = ip.to_string();
-                target.resource_pack_policy = input.resource_pack_policy;
+                apply_server_input_to_compound(target, name, ip, input.resource_pack_policy);
             }
             None => {
-                servers.push(SavedServer {
-                    index: servers.len() as u32,
-                    name: name.to_string(),
-                    ip: ip.to_string(),
-                    icon_base64: None,
-                    resource_pack_policy: input.resource_pack_policy,
-                });
+                let mut entry = BTreeMap::new();
+                apply_server_input_to_compound(&mut entry, name, ip, input.resource_pack_policy);
+                list.push(NbtValue::Compound(entry));
             }
         }
-        self.write_servers(instance_id, &mut servers)?;
-        Ok(servers)
+        self.write_servers_nbt(instance_id, &mut root, list)?;
+        self.list_servers(instance_id)
     }
 
     pub fn delete_server(&self, instance_id: &str, index: u32) -> CoreResult<Vec<SavedServer>> {
         let _ = self.get(instance_id)?;
         self.ensure_not_running(instance_id, "delete server")?;
-        let mut servers = self.list_servers(instance_id)?;
-        if (index as usize) >= servers.len() {
+        let (mut root, mut list) = self.read_servers_nbt(instance_id)?;
+        if (index as usize) >= list.len() {
             return Err(CoreError::not_found("server", index.to_string()));
         }
-        servers.remove(index as usize);
-        self.write_servers(instance_id, &mut servers)?;
-        Ok(servers)
+        list.remove(index as usize);
+        self.write_servers_nbt(instance_id, &mut root, list)?;
+        self.list_servers(instance_id)
     }
 
     pub fn reorder_server(
@@ -758,49 +823,48 @@ impl InstanceService {
     ) -> CoreResult<Vec<SavedServer>> {
         let _ = self.get(instance_id)?;
         self.ensure_not_running(instance_id, "reorder servers")?;
-        let mut servers = self.list_servers(instance_id)?;
+        let (mut root, mut list) = self.read_servers_nbt(instance_id)?;
         let from = from_index as usize;
         let to = to_index as usize;
-        if from >= servers.len() || to >= servers.len() {
+        if from >= list.len() || to >= list.len() {
             return Err(CoreError::validation(
                 Some("index".to_string()),
                 "server reorder index out of bounds",
             ));
         }
-        let item = servers.remove(from);
-        servers.insert(to, item);
-        self.write_servers(instance_id, &mut servers)?;
-        Ok(servers)
+        let item = list.remove(from);
+        list.insert(to, item);
+        self.write_servers_nbt(instance_id, &mut root, list)?;
+        self.list_servers(instance_id)
     }
 
-    fn write_servers(&self, instance_id: &str, servers: &mut [SavedServer]) -> CoreResult<()> {
-        for (i, s) in servers.iter_mut().enumerate() {
-            s.index = i as u32;
+    /// Reads the raw NBT root and `servers` compound list so unknown root/entry tags
+    /// (e.g. `preventsChatReports`, `hidden`) are preserved across mutations.
+    fn read_servers_nbt(
+        &self,
+        instance_id: &str,
+    ) -> CoreResult<(BTreeMap<String, NbtValue>, Vec<NbtValue>)> {
+        let path = self.paths.instance_game_root(instance_id).join("servers.dat");
+        if !path.is_file() {
+            return Ok((BTreeMap::new(), Vec::new()));
         }
-        let nbt_items: Vec<NbtValue> = servers
-            .iter()
-            .map(|s| {
-                let mut m = BTreeMap::new();
-                m.insert("name".to_string(), NbtValue::String(s.name.clone()));
-                m.insert("ip".to_string(), NbtValue::String(s.ip.clone()));
-                if let Some(icon) = &s.icon_base64 {
-                    m.insert("icon".to_string(), NbtValue::String(icon.clone()));
-                }
-                match s.resource_pack_policy {
-                    ServerResourcePackPolicy::Enabled => {
-                        m.insert("acceptTextures".to_string(), NbtValue::Byte(1));
-                    }
-                    ServerResourcePackPolicy::Disabled => {
-                        m.insert("acceptTextures".to_string(), NbtValue::Byte(0));
-                    }
-                    ServerResourcePackPolicy::Prompt => {}
-                }
-                NbtValue::Compound(m)
-            })
-            .collect();
-        let mut root = BTreeMap::new();
-        root.insert("servers".to_string(), NbtValue::List(10, nbt_items));
-        let bytes = write_nbt_raw(&root)?;
+        let bytes = std::fs::read(&path)?;
+        let mut root = read_nbt_raw(&bytes)?;
+        let list = match root.remove("servers") {
+            Some(NbtValue::List(_, items)) => items,
+            _ => Vec::new(),
+        };
+        Ok((root, list))
+    }
+
+    fn write_servers_nbt(
+        &self,
+        instance_id: &str,
+        root: &mut BTreeMap<String, NbtValue>,
+        list: Vec<NbtValue>,
+    ) -> CoreResult<()> {
+        root.insert("servers".to_string(), NbtValue::List(10, list));
+        let bytes = write_nbt_raw(root)?;
         let path = self.paths.instance_game_root(instance_id).join("servers.dat");
         write_bytes_atomic(&path, &bytes)
     }
@@ -1228,4 +1292,25 @@ fn zip_world_with_root<W: Write + std::io::Seek>(
         }
     }
     Ok(count)
+}
+
+fn apply_server_input_to_compound(
+    map: &mut BTreeMap<String, NbtValue>,
+    name: &str,
+    ip: &str,
+    policy: ServerResourcePackPolicy,
+) {
+    map.insert("name".to_string(), NbtValue::String(name.to_string()));
+    map.insert("ip".to_string(), NbtValue::String(ip.to_string()));
+    match policy {
+        ServerResourcePackPolicy::Enabled => {
+            map.insert("acceptTextures".to_string(), NbtValue::Byte(1));
+        }
+        ServerResourcePackPolicy::Disabled => {
+            map.insert("acceptTextures".to_string(), NbtValue::Byte(0));
+        }
+        ServerResourcePackPolicy::Prompt => {
+            map.remove("acceptTextures");
+        }
+    }
 }

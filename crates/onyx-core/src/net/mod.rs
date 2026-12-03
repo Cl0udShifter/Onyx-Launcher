@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -43,20 +43,24 @@ pub struct ExpectedChecksum {
 }
 
 #[derive(Clone)]
-pub struct NetClient {
+struct NetInner {
     client: Client,
     semaphore: Arc<Semaphore>,
     retry_limit: u8,
+}
+
+#[derive(Clone)]
+pub struct NetClient {
+    inner: Arc<RwLock<NetInner>>,
     db: Database,
 }
 
 impl NetClient {
-    pub fn new(
+    fn build_inner(
         network: &NetworkSettings,
         proxy: &ProxySettings,
         proxy_password: Option<&str>,
-        db: Database,
-    ) -> CoreResult<Self> {
+    ) -> CoreResult<NetInner> {
         let mut builder = Client::builder()
             .user_agent(USER_AGENT)
             .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
@@ -92,16 +96,60 @@ impl NetClient {
             .build()
             .map_err(|err| CoreError::network(None, format!("failed to build HTTP client: {err}")))?;
 
-        Ok(Self {
+        Ok(NetInner {
             client,
             semaphore: Arc::new(Semaphore::new(network.max_concurrent_downloads.max(1) as usize)),
             retry_limit: network.retry_limit,
+        })
+    }
+
+    pub fn new(
+        network: &NetworkSettings,
+        proxy: &ProxySettings,
+        proxy_password: Option<&str>,
+        db: Database,
+    ) -> CoreResult<Self> {
+        let inner = Self::build_inner(network, proxy, proxy_password)?;
+        Ok(Self {
+            inner: Arc::new(RwLock::new(inner)),
             db,
         })
     }
 
-    pub fn http(&self) -> &Client {
-        &self.client
+    /// Rebuilds the underlying `reqwest::Client`, concurrency semaphore, and retry limit in-place
+    /// so all cloned handles (Auth, Meta, Launch, Content, Updater) immediately use the new settings.
+    pub fn reload(
+        &self,
+        network: &NetworkSettings,
+        proxy: &ProxySettings,
+        proxy_password: Option<&str>,
+    ) -> CoreResult<()> {
+        let updated = Self::build_inner(network, proxy, proxy_password)?;
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| CoreError::storage("net client lock poisoned"))?;
+        *guard = updated;
+        Ok(())
+    }
+
+    fn snapshot(&self) -> NetInner {
+        self.inner
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    pub fn http(&self) -> Client {
+        self.snapshot().client
+    }
+
+    pub fn current_retry_limit(&self) -> u8 {
+        self.snapshot().retry_limit
+    }
+
+    pub fn current_concurrency_limit(&self) -> usize {
+        self.snapshot().semaphore.available_permits()
     }
 
     pub async fn get_json<T: DeserializeOwned>(
@@ -408,9 +456,10 @@ impl NetClient {
         post_json_body: Option<&[u8]>,
         cancel: &CancellationToken,
     ) -> CoreResult<reqwest::Response> {
+        let snap = self.snapshot();
         let _permit = tokio::select! {
             _ = cancel.cancelled() => return Err(CoreError::Cancelled),
-            p = self.semaphore.acquire() => p.map_err(|_| CoreError::Cancelled)?,
+            p = snap.semaphore.acquire() => p.map_err(|_| CoreError::Cancelled)?,
         };
 
         let mut transient_attempts = 0u8;
@@ -422,12 +471,12 @@ impl NetClient {
             }
 
             let mut req = if let Some(body) = post_json_body {
-                self.client
+                snap.client
                     .post(url)
                     .header(CONTENT_TYPE, "application/json")
                     .body(body.to_vec())
             } else {
-                self.client.get(url)
+                snap.client.get(url)
             };
             if let Some(tag) = etag {
                 req = req.header(IF_NONE_MATCH, tag);
@@ -463,13 +512,13 @@ impl NetClient {
                     sleep_cancellable(Duration::from_secs(delay) + Duration::from_millis(jitter_ms), cancel)
                         .await?;
                 }
-                Ok(resp) if resp.status().is_server_error() && transient_attempts < self.retry_limit => {
+                Ok(resp) if resp.status().is_server_error() && transient_attempts < snap.retry_limit => {
                     transient_attempts += 1;
                     let delay_ms = 300u64 * (1u64 << transient_attempts);
                     sleep_cancellable(Duration::from_millis(delay_ms), cancel).await?;
                 }
                 Ok(resp) => return Ok(resp),
-                Err(err) if transient_attempts < self.retry_limit => {
+                Err(err) if transient_attempts < snap.retry_limit => {
                     let _ = err;
                     transient_attempts += 1;
                     let delay_ms = 300u64 * (1u64 << transient_attempts);

@@ -761,6 +761,8 @@ fn launch_jvm_builder_argfile_natives_and_logs() {
         mode: LaunchMode::Demo,
         quick_play_server: Some("play.example.com:25565".to_string()),
         quick_play_world: None,
+        ignore_low_mem_warning: None,
+        enforce_low_mem_check: None,
     };
     let cp = vec![PathBuf::from("C:\\libs\\a.jar")];
     let args = build_jvm_args(&JvmBuildContext {
@@ -1377,6 +1379,8 @@ async fn launch_pipeline_emits_live_preparation_logs() {
                 mode: LaunchMode::Offline,
                 quick_play_server: None,
                 quick_play_world: None,
+                ignore_low_mem_warning: None,
+                enforce_low_mem_check: None,
             },
             "task-logs-1".to_string(),
             core.get_settings().unwrap(),
@@ -7591,4 +7595,367 @@ async fn storage_usage_report_and_safe_cleanups_with_running_guard() {
     assert_eq!(res_java.freed_bytes, 8192);
     assert!(!java8_dir.exists());
     assert!(java21_dir.is_dir());
+}
+
+#[test]
+fn test_cli_args_parser() {
+    use onyx_core::cli::{CliAction, parse_cli_args};
+
+    let empty = parse_cli_args::<[&str; 0], &str>([]);
+    assert!(empty.data_dir.is_none());
+    assert!(empty.action.is_empty());
+
+    let parsed = parse_cli_args([
+        "-d",
+        r"D:\PortableOnyx",
+        "--launch=inst_01",
+        "--server",
+        "play.example.net:25565",
+        "--world=Survival",
+        "--offline",
+        "Alex",
+        "--unknown-flag",
+    ]);
+    assert_eq!(
+        parsed.data_dir.as_deref(),
+        Some(std::path::Path::new(r"D:\PortableOnyx"))
+    );
+    assert_eq!(
+        parsed.action,
+        CliAction {
+            launch_instance: Some("inst_01".to_string()),
+            server: Some("play.example.net:25565".to_string()),
+            world: Some("Survival".to_string()),
+            offline_username: Some("Alex".to_string()),
+        }
+    );
+}
+
+#[test]
+fn test_net_hot_reload_and_proxy_password_dpapi() {
+    let dir = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(dir.path().to_path_buf()).unwrap();
+    let core = OnyxCore::from_paths(paths).unwrap();
+
+    // 1. Hot-reload network concurrency and retry_limit without restarting core.
+    let mut settings = core.get_settings().unwrap();
+    settings.network.max_concurrent_downloads = 12;
+    settings.network.retry_limit = 5;
+    settings.proxy.kind = onyx_core::storage::ProxyKind::Http;
+    settings.proxy.host = Some("127.0.0.1".to_string());
+    settings.proxy.port = Some(8888);
+    settings.proxy.username = Some("alice".to_string());
+    core.update_settings(settings).unwrap();
+
+    assert_eq!(core.net.current_retry_limit(), 5);
+    assert_eq!(core.net.current_concurrency_limit(), 12);
+
+    // 2. Store proxy password via DPAPI; settings.json must NOT contain plaintext password.
+    let updated = core
+        .set_proxy_password(Some("super-secret-proxy-pass".to_string()))
+        .unwrap();
+    assert_eq!(
+        updated.proxy.password_secret_key.as_deref(),
+        Some(onyx_core::PROXY_PASSWORD_SECRET_KEY)
+    );
+    let raw_settings = std::fs::read_to_string(core.paths.settings_file()).unwrap();
+    assert!(!raw_settings.contains("super-secret-proxy-pass"));
+    assert_eq!(
+        core.secrets
+            .get(onyx_core::PROXY_PASSWORD_SECRET_KEY)
+            .unwrap()
+            .as_deref(),
+        Some("super-secret-proxy-pass")
+    );
+
+    // 3. Clearing proxy password removes secret from DPAPI and clears password_secret_key.
+    let cleared = core.set_proxy_password(None).unwrap();
+    assert!(cleared.proxy.password_secret_key.is_none());
+    assert!(
+        core.secrets
+            .get(onyx_core::PROXY_PASSWORD_SECRET_KEY)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn test_servers_dat_in_place_nbt_and_world_rename() {
+    use onyx_core::instance::{SavedServerInput, ServerResourcePackPolicy};
+    use onyx_core::storage::nbt::{NbtValue, read_nbt_auto, read_nbt_raw, write_nbt_gzip, write_nbt_raw};
+    use std::collections::BTreeMap;
+
+    let dir = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(dir.path().to_path_buf()).unwrap();
+    let core = OnyxCore::from_paths(paths).unwrap();
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "NbtTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            group_id: None,
+            icon_key: None,
+            notes: None,
+        })
+        .unwrap();
+
+    // 1. Seed servers.dat with unknown root tag + unknown per-server tags (e.g. preventsChatReports).
+    let game_root = core.paths.instance_game_root(&inst.id);
+    std::fs::create_dir_all(&game_root).unwrap();
+    let mut s1 = BTreeMap::new();
+    s1.insert("name".to_string(), NbtValue::String("Original".to_string()));
+    s1.insert("ip".to_string(), NbtValue::String("mc.example.org".to_string()));
+    s1.insert("preventsChatReports".to_string(), NbtValue::Byte(1));
+    s1.insert("hidden".to_string(), NbtValue::Byte(0));
+
+    let mut root = BTreeMap::new();
+    root.insert("customRootMeta".to_string(), NbtValue::Int(99));
+    root.insert("servers".to_string(), NbtValue::List(10, vec![NbtValue::Compound(s1)]));
+    std::fs::write(game_root.join("servers.dat"), write_nbt_raw(&root).unwrap()).unwrap();
+
+    // Mutate server 0 in-place and add a second server, then reorder.
+    core.instances
+        .upsert_server(
+            &inst.id,
+            Some(0),
+            SavedServerInput {
+                name: "Updated".to_string(),
+                ip: "play.example.org".to_string(),
+                resource_pack_policy: ServerResourcePackPolicy::Enabled,
+            },
+        )
+        .unwrap();
+    core.instances
+        .upsert_server(
+            &inst.id,
+            None,
+            SavedServerInput {
+                name: "Second".to_string(),
+                ip: "second.example.org".to_string(),
+                resource_pack_policy: ServerResourcePackPolicy::Prompt,
+            },
+        )
+        .unwrap();
+    core.instances.reorder_server(&inst.id, 0, 1).unwrap();
+
+    let raw_after = read_nbt_raw(&std::fs::read(game_root.join("servers.dat")).unwrap()).unwrap();
+    assert_eq!(
+        raw_after.get("customRootMeta").and_then(NbtValue::as_i32),
+        Some(99)
+    );
+    let list = raw_after.get("servers").and_then(NbtValue::as_list).unwrap();
+    assert_eq!(list.len(), 2);
+    let moved = list[1].as_compound().unwrap();
+    assert_eq!(moved.get("name").and_then(NbtValue::as_str), Some("Updated"));
+    assert_eq!(
+        moved.get("preventsChatReports").and_then(NbtValue::as_i8),
+        Some(1)
+    );
+    assert_eq!(moved.get("hidden").and_then(NbtValue::as_i8), Some(0));
+
+    // 2. Seed world with extra NBT tag in level.dat and test world_rename (with and without folder rename).
+    let saves = game_root.join("saves");
+    let world_dir = saves.join("MyWorld");
+    std::fs::create_dir_all(&world_dir).unwrap();
+    let mut data = BTreeMap::new();
+    data.insert("LevelName".to_string(), NbtValue::String("Old Title".to_string()));
+    data.insert("GameType".to_string(), NbtValue::Int(0));
+    data.insert("CustomWorldTag".to_string(), NbtValue::Int(42));
+    let mut level_root = BTreeMap::new();
+    level_root.insert("Data".to_string(), NbtValue::Compound(data));
+    std::fs::write(
+        world_dir.join("level.dat"),
+        write_nbt_gzip(&level_root).unwrap(),
+    )
+    .unwrap();
+
+    // Rename title only (keep folder name).
+    let renamed = core
+        .instances
+        .rename_world(&inst.id, "MyWorld", "New Title", false)
+        .unwrap();
+    assert_eq!(renamed.folder_name, "MyWorld");
+    assert_eq!(renamed.name, "New Title");
+    let parsed_lvl = read_nbt_auto(&std::fs::read(world_dir.join("level.dat")).unwrap()).unwrap();
+    let parsed_data = parsed_lvl.get("Data").and_then(NbtValue::as_compound).unwrap();
+    assert_eq!(
+        parsed_data.get("CustomWorldTag").and_then(NbtValue::as_i32),
+        Some(42)
+    );
+
+    // Rename title AND physical folder.
+    let renamed_folder = core
+        .instances
+        .rename_world(&inst.id, "MyWorld", "Renamed World", true)
+        .unwrap();
+    assert_eq!(renamed_folder.folder_name, "Renamed World");
+    assert_eq!(renamed_folder.name, "Renamed World");
+    assert!(!world_dir.exists());
+    assert!(saves.join("Renamed World").join("level.dat").is_file());
+
+    // Conflict when target folder already exists.
+    std::fs::create_dir_all(saves.join("Taken")).unwrap();
+    assert!(matches!(
+        core.instances.rename_world(&inst.id, "Renamed World", "Taken", true),
+        Err(CoreError::Conflict { .. })
+    ));
+}
+
+#[test]
+fn test_legacy_asset_reconstruction_hardlink_and_repair() {
+    use onyx_core::launch::reconstruct_legacy_asset;
+
+    let dir = TempDir::new().unwrap();
+    let obj_path = dir.path().join("objects/ab/abcdef");
+    std::fs::create_dir_all(obj_path.parent().unwrap()).unwrap();
+    std::fs::write(&obj_path, b"hello legacy sound").unwrap();
+
+    let virtual_root = dir.path().join("virtual/legacy");
+    // First call creates target.
+    assert!(reconstruct_legacy_asset(&obj_path, &virtual_root, "sounds/click.ogg", 18).unwrap());
+    let target = virtual_root.join("sounds/click.ogg");
+    assert_eq!(std::fs::read(&target).unwrap(), b"hello legacy sound");
+
+    // Second call with matching size skips cleanly.
+    assert!(!reconstruct_legacy_asset(&obj_path, &virtual_root, "sounds/click.ogg", 18).unwrap());
+
+    // Replace target with a separate truncated file (without mutating the hardlinked source inode) to trigger repair.
+    std::fs::remove_file(&target).unwrap();
+    std::fs::write(&target, b"bad").unwrap();
+    assert!(reconstruct_legacy_asset(&obj_path, &virtual_root, "sounds/click.ogg", 18).unwrap());
+    assert_eq!(std::fs::read(&target).unwrap(), b"hello legacy sound");
+
+    // Path traversal is safely ignored.
+    assert!(!reconstruct_legacy_asset(&obj_path, &virtual_root, "../escape.ogg", 18).unwrap());
+    assert!(!dir.path().join("virtual/escape.ogg").exists());
+}
+
+#[test]
+fn test_low_memory_check_and_srv_host_parsing() {
+    use onyx_core::launch::{evaluate_memory_warning, parse_srv_lookup_host};
+
+    let ok_check = evaluate_memory_warning(512, 4096, 16384, 10240, true);
+    assert!(!ok_check.low_memory);
+    assert!(ok_check.message.is_none());
+
+    let low_check = evaluate_memory_warning(512, 6144, 16384, 6500, true);
+    assert!(low_check.low_memory);
+    assert!(low_check.message.is_some());
+
+    assert_eq!(
+        parse_srv_lookup_host("play.hypixel.net"),
+        Some("play.hypixel.net".to_string())
+    );
+    assert_eq!(
+        parse_srv_lookup_host("play.hypixel.net:25565"),
+        Some("play.hypixel.net".to_string())
+    );
+    assert_eq!(parse_srv_lookup_host("play.hypixel.net:25566"), None);
+    assert_eq!(parse_srv_lookup_host("127.0.0.1"), None);
+    assert_eq!(parse_srv_lookup_host("localhost"), None);
+    assert_eq!(parse_srv_lookup_host("[::1]:25565"), None);
+}
+
+#[tokio::test]
+async fn test_msa_background_refresh_skips_in_use_and_offline_fallback() {
+    use onyx_core::auth::{
+        Account, AccountKind, AccountState, AuthEndpoints, AuthService, PROACTIVE_REFRESH_WINDOW_SECS,
+        SkinVariant,
+    };
+
+    let dir = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(dir.path().to_path_buf()).unwrap();
+    let db = Database::open(&paths.database_file()).unwrap();
+    let secrets = SecretStore::new(paths.secrets_file());
+    let net = NetClient::new(
+        &onyx_core::storage::NetworkSettings::default(),
+        &onyx_core::storage::ProxySettings::default(),
+        None,
+        db,
+    )
+    .unwrap();
+
+    let server = MockServer::start().await;
+    let endpoints = AuthEndpoints {
+        msa_token_url: format!("{}/token", server.uri()),
+        xbox_user_auth_url: format!("{}/xbl", server.uri()),
+        xbox_xsts_auth_url: format!("{}/xsts", server.uri()),
+        mc_launcher_login_url: format!("{}/mc/login", server.uri()),
+        mc_entitlements_url: format!("{}/mc/entitlements", server.uri()),
+        mc_profile_url: format!("{}/mc/profile", server.uri()),
+        ..AuthEndpoints::default()
+    };
+    let auth = AuthService::with_endpoints(
+        paths.clone(),
+        secrets.clone(),
+        net,
+        "test-client".to_string(),
+        endpoints,
+    );
+
+    // Seed an MSA account with an expired MC token.
+    let acc_id = "11112222333344445555666677778888";
+    let expired_tokens = serde_json::json!({
+        "client_id": "test-client",
+        "msa_access_token": "old_msa",
+        "msa_refresh_token": "old_refresh",
+        "mc_access_token": "old_mc",
+        "mc_expires_at_utc": (chrono::Utc::now() - chrono::Duration::minutes(10)).to_rfc3339(),
+    });
+    secrets
+        .set(&format!("account:{acc_id}:tokens"), &expired_tokens.to_string())
+        .unwrap();
+    let accounts_doc = serde_json::json!({
+        "schema_version": 1,
+        "accounts": [Account {
+            id: acc_id.to_string(),
+            kind: AccountKind::Msa,
+            username: "Steve".to_string(),
+            active: true,
+            state: AccountState::Online,
+            owns_minecraft: true,
+            can_play_minecraft: true,
+            skin_path: None,
+            skin_variant: SkinVariant::Classic,
+            capes: Vec::new(),
+            active_cape_id: None,
+            last_error: None,
+        }]
+    });
+    std::fs::write(
+        paths.accounts_file(),
+        serde_json::to_vec_pretty(&accounts_doc).unwrap(),
+    )
+    .unwrap();
+
+    // 1. Account locked by active game session is skipped by background refresh.
+    assert!(auth.needs_proactive_refresh(acc_id, PROACTIVE_REFRESH_WINDOW_SECS).unwrap());
+    auth.acquire_account_lock(acc_id).unwrap();
+    let cancel = CancellationToken::new();
+    let skipped = auth
+        .refresh_expiring_accounts(PROACTIVE_REFRESH_WINDOW_SECS, &cancel)
+        .await;
+    assert!(skipped.is_empty());
+    auth.release_account_lock(acc_id);
+
+    // 2. When Microsoft token endpoint returns HTTP 503, resolve_session_for_launch falls back to offline cleanly.
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(503).set_body_json(serde_json::json!({
+            "error": "temporarily_unavailable"
+        })))
+        .mount(&server)
+        .await;
+
+    let resolved = auth
+        .resolve_session_for_launch(Some(acc_id), false, false, &cancel)
+        .await
+        .unwrap();
+    assert!(resolved.offline_fallback_reason.is_some());
+    assert_eq!(resolved.session.access_token, "0");
+    assert_eq!(resolved.session.player_name, "Steve");
+    let after = auth.get_account(acc_id).unwrap();
+    assert_eq!(after.state, AccountState::Offline);
 }

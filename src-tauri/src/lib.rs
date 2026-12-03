@@ -1,14 +1,20 @@
 mod commands;
+mod single_instance;
 
 use onyx_core::OnyxCore;
+use onyx_core::storage::DataPaths;
+use tauri::{Emitter, Manager};
 use tauri_specta::{Builder, collect_commands};
+use tokio_util::sync::CancellationToken;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new().commands(collect_commands![
         commands::get_app_info,
         commands::open_external_url,
+        commands::cli_take_pending_action,
         commands::settings_get,
         commands::settings_update,
+        commands::settings_set_proxy_password,
         commands::storage_get_usage,
         commands::storage_cleanup,
         commands::auth_list_accounts,
@@ -59,6 +65,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::group_list,
         commands::group_upsert,
         commands::group_delete,
+        commands::launch_check_memory,
         commands::launch_instance,
         commands::launch_kill_instance,
         commands::launch_get_recent_logs,
@@ -74,6 +81,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::world_restore_backup,
         commands::world_import_zip,
         commands::world_export_zip,
+        commands::world_rename,
         commands::world_duplicate,
         commands::world_delete,
         commands::server_list,
@@ -166,14 +174,52 @@ pub fn run() {
             .expect("failed to export TypeScript bindings");
     }
 
-    let core = OnyxCore::initialize(None).expect("failed to initialize OnyxCore");
+    let parsed_cli = onyx_core::cli::parse_env_args();
+    let paths = DataPaths::resolve(parsed_cli.data_dir).expect("failed to resolve Onyx dataDir");
+
+    let single_guard = match single_instance::acquire_or_forward(paths.root(), &parsed_cli.action) {
+        single_instance::InstanceLockOutcome::Primary(guard) => guard,
+        single_instance::InstanceLockOutcome::ForwardedToExisting => return,
+    };
+
+    let core = OnyxCore::from_paths(paths).expect("failed to initialize OnyxCore");
+    let pending_cli = single_instance::PendingCliAction::new(Some(parsed_cli.action));
+    let bg_cancel = CancellationToken::new();
+
+    let ipc_pending = pending_cli.clone();
+    let bg_auth = core.auth.clone();
+    let bg_cancel_setup = bg_cancel.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(core)
+        .manage(pending_cli)
+        .manage(bg_cancel)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
+
+            // Listen for secondary processes on the same dataDir via Named Pipe IPC.
+            let handle = app.handle().clone();
+            let pending_for_ipc = ipc_pending.clone();
+            single_guard.spawn_ipc_listener(move |action| {
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                if !action.is_empty() {
+                    pending_for_ipc.set(action.clone());
+                    let _ = handle.emit("onyx://cli-action", action);
+                }
+            });
+            app.manage(single_guard);
+
+            // Start proactive background MSA token refresh (< 12h expiry when not in use).
+            tauri::async_runtime::spawn(async move {
+                let _ = bg_auth.spawn_background_refresh_loop(bg_cancel_setup).await;
+            });
+
             Ok(())
         })
         .run(tauri::generate_context!())

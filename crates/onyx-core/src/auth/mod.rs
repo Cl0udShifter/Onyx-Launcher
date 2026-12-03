@@ -34,6 +34,9 @@ pub use skins::{
 
 pub const DEFAULT_MSA_CLIENT_ID: &str = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb";
 const MSA_SCOPE: &str = "XboxLive.SignIn XboxLive.offline_access";
+pub const PROACTIVE_REFRESH_WINDOW_SECS: i64 = 12 * 60 * 60;
+const LAUNCH_REFRESH_GRACE_SECS: i64 = 5 * 60;
+const BACKGROUND_REFRESH_INTERVAL_SECS: u64 = 30 * 60;
 
 pub type UrlOpener = Box<dyn FnOnce(&str) + Send>;
 
@@ -108,6 +111,14 @@ pub struct AuthSession {
     pub access_token: String,
     pub user_type: String,
     pub session: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedLaunchSession {
+    pub session: AuthSession,
+    /// Present when a Normal MSA launch gracefully fell back to offline mode due to
+    /// transient network or Xbox Live 5xx/403 errors.
+    pub offline_fallback_reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -249,6 +260,78 @@ impl AuthService {
                 *count -= 1;
             }
         }
+    }
+
+    /// Returns `true` when an MSA account has stored tokens expiring within `within_secs`.
+    pub fn needs_proactive_refresh(&self, account_id: &str, within_secs: i64) -> CoreResult<bool> {
+        let Some(tokens) = self.load_tokens(account_id)? else {
+            return Ok(false);
+        };
+        let threshold = Utc::now() + chrono::Duration::seconds(within_secs);
+        Ok(tokens.mc_expires_at_utc <= threshold)
+    }
+
+    /// Silently refreshes all MSA accounts whose Minecraft token expires within `within_secs`,
+    /// skipping any account currently locked by an active game session.
+    pub async fn refresh_expiring_accounts(
+        &self,
+        within_secs: i64,
+        cancel: &CancellationToken,
+    ) -> Vec<(String, CoreResult<Account>)> {
+        let Ok(accounts) = self.list_accounts() else {
+            return Vec::new();
+        };
+        let mut results = Vec::new();
+        for account in accounts {
+            if cancel.is_cancelled() {
+                break;
+            }
+            if account.kind != AccountKind::Msa {
+                continue;
+            }
+            if matches!(account.state, AccountState::Disabled | AccountState::Expired) {
+                continue;
+            }
+            if self.is_account_in_use(&account.id) {
+                continue;
+            }
+            if matches!(self.needs_proactive_refresh(&account.id, within_secs), Ok(true)) {
+                let res = self.refresh_account(&account.id, cancel).await;
+                results.push((account.id, res));
+            }
+        }
+        results
+    }
+
+    /// Spawns a lightweight background scheduler that refreshes MSA accounts nearing expiration
+    /// (< 12h) when they are not in use.
+    pub fn spawn_background_refresh_loop(
+        &self,
+        cancel: CancellationToken,
+    ) -> tokio::task::JoinHandle<()> {
+        let auth = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep(Duration::from_secs(15)) => {}
+            }
+            let _ = auth
+                .refresh_expiring_accounts(PROACTIVE_REFRESH_WINDOW_SECS, &cancel)
+                .await;
+
+            let mut ticker = tokio::time::interval(Duration::from_secs(BACKGROUND_REFRESH_INTERVAL_SECS));
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    _ = ticker.tick() => {
+                        let _ = auth
+                            .refresh_expiring_accounts(PROACTIVE_REFRESH_WINDOW_SECS, &cancel)
+                            .await;
+                    }
+                }
+            }
+        })
     }
 
     pub fn is_account_in_use(&self, account_id: &str) -> bool {
@@ -656,7 +739,93 @@ impl AuthService {
         })?;
         let refresh = body.refresh_token.unwrap_or(tokens.msa_refresh_token);
 
-        self.complete_msa_chain(access, refresh, cancel).await
+        match self.complete_msa_chain(access, refresh, cancel).await {
+            Ok(updated) => Ok(updated),
+            Err(err) if is_transient_offline_error(&err) => {
+                account.state = AccountState::Offline;
+                account.last_error = Some(err.to_string());
+                self.upsert_account(account)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Resolves a launch session, automatically refreshing expiring MSA tokens and gracefully
+    /// falling back to offline mode when Microsoft/Xbox Live is temporarily unreachable (network
+    /// errors or HTTP 5xx/403). Hard auth errors (e.g. `InvalidGrant`, `NoProfile`) still fail.
+    pub async fn resolve_session_for_launch(
+        &self,
+        account_id: Option<&str>,
+        force_offline: bool,
+        demo: bool,
+        cancel: &CancellationToken,
+    ) -> CoreResult<ResolvedLaunchSession> {
+        let account = match account_id {
+            Some(id) => self.get_account(id)?,
+            None => self
+                .get_active_account()?
+                .ok_or_else(|| CoreError::not_found("account", "active"))?,
+        };
+
+        if demo || force_offline || account.kind == AccountKind::Offline {
+            let session = self.resolve_session(Some(&account.id), force_offline, demo)?;
+            return Ok(ResolvedLaunchSession {
+                session,
+                offline_fallback_reason: None,
+            });
+        }
+
+        let tokens = self.load_tokens(&account.id)?.ok_or_else(|| CoreError::Auth {
+            kind: AuthErrorKind::InvalidGrant,
+            message: "No stored Minecraft access token; please sign in again.".to_string(),
+        })?;
+
+        let needs_refresh = tokens.mc_expires_at_utc
+            <= Utc::now() + chrono::Duration::seconds(LAUNCH_REFRESH_GRACE_SECS);
+        if needs_refresh {
+            match self.refresh_account(&account.id, cancel).await {
+                Ok(updated) if updated.state == AccountState::Offline => {
+                    let reason = updated.last_error.unwrap_or_else(|| {
+                        "Microsoft/Xbox Live unavailable; falling back to offline mode.".to_string()
+                    });
+                    let session = self.resolve_session(Some(&updated.id), true, false)?;
+                    return Ok(ResolvedLaunchSession {
+                        session,
+                        offline_fallback_reason: Some(reason),
+                    });
+                }
+                Ok(updated) => {
+                    let session = self.resolve_session(Some(&updated.id), false, false)?;
+                    return Ok(ResolvedLaunchSession {
+                        session,
+                        offline_fallback_reason: None,
+                    });
+                }
+                Err(err) if is_transient_offline_error(&err) => {
+                    let mut offline_acc = account.clone();
+                    offline_acc.state = AccountState::Offline;
+                    offline_acc.last_error = Some(err.to_string());
+                    let _ = self.upsert_account(offline_acc);
+                    let session = self.resolve_session(Some(&account.id), true, false)?;
+                    return Ok(ResolvedLaunchSession {
+                        session,
+                        offline_fallback_reason: Some(err.to_string()),
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Ok(ResolvedLaunchSession {
+            session: AuthSession {
+                player_name: account.username,
+                uuid: account.id.clone(),
+                access_token: tokens.mc_access_token.clone(),
+                user_type: "msa".to_string(),
+                session: format!("token:{}:{}", tokens.mc_access_token, account.id),
+            },
+            offline_fallback_reason: None,
+        })
     }
 
     pub fn resolve_session(
@@ -1375,4 +1544,14 @@ fn open_system_browser(url: &str) {
     {
         let _ = url;
     }
+}
+
+fn is_transient_offline_error(err: &CoreError) -> bool {
+    matches!(
+        err,
+        CoreError::Network {
+            status: None | Some(403) | Some(500..=599),
+            ..
+        }
+    )
 }

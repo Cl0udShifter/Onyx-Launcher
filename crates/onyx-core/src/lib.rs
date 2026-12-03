@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod cli;
 pub mod content;
 pub mod error;
 pub mod instance;
@@ -8,6 +9,8 @@ pub mod meta;
 pub mod net;
 pub mod storage;
 pub mod updater;
+
+pub const PROXY_PASSWORD_SECRET_KEY: &str = "proxy:password";
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -146,12 +149,70 @@ impl OnyxCore {
     }
 
     pub fn update_settings(&self, new_settings: GlobalSettings) -> CoreResult<GlobalSettings> {
-        new_settings.save(&self.paths.settings_file())?;
+        new_settings.validate()?;
+        let (needs_net_reload, current_secret_key) = {
+            let current = self
+                .settings
+                .read()
+                .map_err(|_| CoreError::storage("settings lock poisoned"))?;
+            let changed = current.network != new_settings.network || current.proxy != new_settings.proxy;
+            (changed, current.proxy.password_secret_key.clone())
+        };
+
+        let mut merged = new_settings;
+        if merged.proxy.password_secret_key.is_none() && current_secret_key.is_some() {
+            // Keep existing DPAPI secret reference unless cleared explicitly via set_proxy_password(None).
+            merged.proxy.password_secret_key = current_secret_key;
+        }
+
+        if needs_net_reload {
+            let proxy_password = merged
+                .proxy
+                .password_secret_key
+                .as_deref()
+                .and_then(|k| self.secrets.get(k).ok().flatten());
+            self.net
+                .reload(&merged.network, &merged.proxy, proxy_password.as_deref())?;
+        }
+
+        merged.save(&self.paths.settings_file())?;
         let mut guard = self
             .settings
             .write()
             .map_err(|_| CoreError::storage("settings lock poisoned"))?;
-        *guard = new_settings.clone();
-        Ok(new_settings)
+        *guard = merged.clone();
+        Ok(merged)
+    }
+
+    /// Stores or clears the proxy password in Windows DPAPI (`secrets.dat`) without writing
+    /// any secret material into `settings.json`, then hot-reloads `NetClient`.
+    pub fn set_proxy_password(&self, password: Option<String>) -> CoreResult<GlobalSettings> {
+        let mut updated = self.get_settings()?;
+        let effective_password = password.filter(|p| !p.is_empty());
+
+        match effective_password.as_deref() {
+            Some(secret) => {
+                self.secrets.set(PROXY_PASSWORD_SECRET_KEY, secret)?;
+                updated.proxy.password_secret_key = Some(PROXY_PASSWORD_SECRET_KEY.to_string());
+            }
+            None => {
+                if let Some(existing_key) = updated.proxy.password_secret_key.as_deref() {
+                    let _ = self.secrets.remove(existing_key);
+                }
+                let _ = self.secrets.remove(PROXY_PASSWORD_SECRET_KEY);
+                updated.proxy.password_secret_key = None;
+            }
+        }
+
+        self.net
+            .reload(&updated.network, &updated.proxy, effective_password.as_deref())?;
+        updated.save(&self.paths.settings_file())?;
+
+        let mut guard = self
+            .settings
+            .write()
+            .map_err(|_| CoreError::storage("settings lock poisoned"))?;
+        *guard = updated.clone();
+        Ok(updated)
     }
 }

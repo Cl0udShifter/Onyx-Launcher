@@ -49,6 +49,24 @@ pub struct LaunchRequest {
     pub mode: LaunchMode,
     pub quick_play_server: Option<String>,
     pub quick_play_world: Option<String>,
+    #[serde(default)]
+    pub ignore_low_mem_warning: Option<bool>,
+    #[serde(default)]
+    pub enforce_low_mem_check: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemMemoryCheck {
+    pub configured_min_mb: u32,
+    pub configured_max_mb: u32,
+    #[specta(type = f64)]
+    pub available_system_mb: u64,
+    #[specta(type = f64)]
+    pub total_system_mb: u64,
+    pub warning_enabled: bool,
+    pub low_memory: bool,
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -572,6 +590,28 @@ impl LaunchService {
         Ok(())
     }
 
+    pub fn check_system_memory(
+        &self,
+        instance_id: &str,
+        settings: &GlobalSettings,
+    ) -> CoreResult<SystemMemoryCheck> {
+        let instance = self.instances.get(instance_id)?;
+        let mem = instance.effective_memory(settings);
+        let (min_mb, max_mb) = if mem.min_mb <= mem.max_mb {
+            (mem.min_mb, mem.max_mb)
+        } else {
+            (mem.max_mb, mem.min_mb)
+        };
+        let (total_mb, available_mb) = query_system_memory_mb();
+        Ok(evaluate_memory_warning(
+            min_mb,
+            max_mb,
+            total_mb,
+            available_mb,
+            settings.memory.low_mem_warning,
+        ))
+    }
+
     pub async fn launch_instance(
         &self,
         req: LaunchRequest,
@@ -640,17 +680,56 @@ impl LaunchService {
             observer,
         );
 
-        // Step 1: Resolve account & acquire lock
+        // Pre-flight low memory check
+        if settings.memory.low_mem_warning && !req.ignore_low_mem_warning.unwrap_or(false) {
+            let mem_check = self.check_system_memory(&instance.id, settings)?;
+            if mem_check.low_memory {
+                let msg = mem_check.message.unwrap_or_else(|| {
+                    format!(
+                        "Configured max RAM ({} MB) exceeds safe available memory ({} MB free).",
+                        mem_check.configured_max_mb, mem_check.available_system_mb
+                    )
+                });
+                self.emit_launcher_log(
+                    &instance.id,
+                    LogLevel::Warn,
+                    "memory",
+                    msg.clone(),
+                    observer,
+                );
+                if req.enforce_low_mem_check.unwrap_or(false) {
+                    return Err(CoreError::validation(Some("memory".to_string()), msg));
+                }
+            }
+        }
+
+        // Step 1: Resolve account & acquire lock (with automatic MSA refresh & transient offline fallback)
         progress.emit_force("auth", 0, 6, "Resolving account session", TaskState::Running);
         let account_id_opt = req
             .account_id
             .as_deref()
             .or(instance.overrides.account_id.as_deref());
-        let session = self.auth.resolve_session(
-            account_id_opt,
-            req.mode == LaunchMode::Offline,
-            req.mode == LaunchMode::Demo,
-        )?;
+        let resolved_session = self
+            .auth
+            .resolve_session_for_launch(
+                account_id_opt,
+                req.mode == LaunchMode::Offline,
+                req.mode == LaunchMode::Demo,
+                cancel,
+            )
+            .await?;
+        let session = resolved_session.session;
+        let effective_offline =
+            req.mode == LaunchMode::Offline || resolved_session.offline_fallback_reason.is_some();
+        if let Some(ref reason) = resolved_session.offline_fallback_reason {
+            self.emit_launcher_log(
+                &instance.id,
+                LogLevel::Warn,
+                "auth",
+                format!("Falling back to offline launch: {reason}"),
+                observer,
+            );
+        }
         self.emit_launcher_log(
             &instance.id,
             LogLevel::Launcher,
@@ -757,7 +836,7 @@ impl LaunchService {
                     &instance.id,
                     &profile,
                     &java,
-                    req.mode == LaunchMode::Offline,
+                    effective_offline,
                     progress,
                     observer,
                     cancel,
@@ -770,7 +849,7 @@ impl LaunchService {
                     &instance.id,
                     &profile,
                     &game_root,
-                    req.mode == LaunchMode::Offline,
+                    effective_offline,
                     progress,
                     observer,
                     cancel,
@@ -797,6 +876,25 @@ impl LaunchService {
                 run_hook_command(pre_cmd, &game_root, "pre_launch").await?;
             }
 
+            // Optional non-blocking DNS SRV lookup for Quick Play multiplayer on default port 25565
+            let mut effective_req = req.clone();
+            if !effective_offline
+                && let Some(raw_server) = req.quick_play_server.as_deref()
+                && !raw_server.trim().is_empty()
+            {
+                let resolved_server = resolve_minecraft_srv(raw_server).await;
+                if resolved_server != raw_server.trim() {
+                    self.emit_launcher_log(
+                        &instance.id,
+                        LogLevel::Launcher,
+                        "network",
+                        format!("Resolved Minecraft SRV '{}' -> '{resolved_server}'", raw_server.trim()),
+                        observer,
+                    );
+                    effective_req.quick_play_server = Some(resolved_server);
+                }
+            }
+
             // Build JVM args + optional @argfile
             let jvm_ctx = JvmBuildContext {
                 instance,
@@ -804,7 +902,7 @@ impl LaunchService {
                 profile: &profile,
                 java: &java,
                 session: &session,
-                request: req,
+                request: &effective_req,
                 game_root: &game_root,
                 natives_dir: &natives_dir,
                 libraries_dir: &self.paths.libraries_dir(),
@@ -1363,6 +1461,15 @@ impl LaunchService {
             observer,
         );
 
+        let mut reconstructed_count = 0u64;
+        let reconstruct_root = if doc.r#virtual {
+            Some(self.paths.assets_dir().join("virtual").join(&idx_ref.id))
+        } else if doc.map_to_resources {
+            Some(game_root.join("resources"))
+        } else {
+            None
+        };
+
         for (idx, (rel_path, obj)) in doc.objects.iter().enumerate() {
             if obj.hash.len() < 2 {
                 continue;
@@ -1398,27 +1505,11 @@ impl LaunchService {
                 cached_assets += 1;
             }
 
-            if doc.r#virtual && obj_path.is_file() {
-                let target = self
-                    .paths
-                    .assets_dir()
-                    .join("virtual")
-                    .join(&idx_ref.id)
-                    .join(rel_path);
-                if !target.exists() {
-                    if let Some(p) = target.parent() {
-                        std::fs::create_dir_all(p)?;
-                    }
-                    std::fs::copy(&obj_path, &target)?;
-                }
-            } else if doc.map_to_resources && obj_path.is_file() {
-                let target = game_root.join("resources").join(rel_path);
-                if !target.exists() {
-                    if let Some(p) = target.parent() {
-                        std::fs::create_dir_all(p)?;
-                    }
-                    std::fs::copy(&obj_path, &target)?;
-                }
+            if let Some(ref target_root) = reconstruct_root
+                && obj_path.is_file()
+                && reconstruct_legacy_asset(&obj_path, target_root, rel_path, obj.size)?
+            {
+                reconstructed_count += 1;
             }
 
             if idx % 20 == 0 || idx + 1 == doc.objects.len() {
@@ -1432,6 +1523,19 @@ impl LaunchService {
             }
         }
 
+        if let Some(ref target_root) = reconstruct_root {
+            self.emit_launcher_log(
+                instance_id,
+                LogLevel::Launcher,
+                "reconstruct_assets",
+                format!(
+                    "Reconstructed legacy assets in {} ({reconstructed_count} linked/copied)",
+                    target_root.display()
+                ),
+                observer,
+            );
+        }
+
         self.emit_launcher_log(
             instance_id,
             LogLevel::Launcher,
@@ -1440,13 +1544,7 @@ impl LaunchService {
             observer,
         );
 
-        if doc.r#virtual {
-            Ok(self.paths.assets_dir().join("virtual").join(&idx_ref.id))
-        } else if doc.map_to_resources {
-            Ok(game_root.join("resources"))
-        } else {
-            Ok(self.paths.assets_dir())
-        }
+        Ok(reconstruct_root.unwrap_or_else(|| self.paths.assets_dir()))
     }
 
     fn init_log_buffer(&self, instance_id: &str, max_lines: usize) {
@@ -1617,4 +1715,212 @@ impl ProgressThrottle {
             state,
         });
     }
+}
+
+/// Reconstructs a single legacy asset (`virtual: true` or `map_to_resources: true`) from
+/// `assets/objects/<prefix>/<hash>` into `<target_root>/<rel_path>` using a hardlink with
+/// automatic fallback to copy. Guards against path traversal and repairs size mismatches.
+/// Returns `Ok(true)` if the file was created/repaired, `Ok(false)` if already valid or skipped.
+pub fn reconstruct_legacy_asset(
+    obj_path: &Path,
+    target_root: &Path,
+    rel_path: &str,
+    expected_size: u64,
+) -> CoreResult<bool> {
+    let mut target = target_root.to_path_buf();
+    let mut has_component = false;
+    for comp in Path::new(rel_path).components() {
+        match comp {
+            std::path::Component::Normal(seg) => {
+                target.push(seg);
+                has_component = true;
+            }
+            std::path::Component::CurDir => {}
+            _ => return Ok(false),
+        }
+    }
+    if !has_component {
+        return Ok(false);
+    }
+
+    if let Ok(meta) = std::fs::metadata(&target) {
+        if meta.is_file() && meta.len() == expected_size {
+            return Ok(false);
+        }
+        let _ = std::fs::remove_file(&target);
+    }
+
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    if std::fs::hard_link(obj_path, &target).is_err() {
+        std::fs::copy(obj_path, &target)?;
+    }
+    Ok(true)
+}
+
+/// Minimum OS headroom (in MB) kept free when evaluating `lowMemWarning`.
+const LOW_MEM_OS_RESERVE_MB: u64 = 1024;
+
+/// Pure evaluator for low-memory warning so it can be unit-tested deterministically.
+pub fn evaluate_memory_warning(
+    configured_min_mb: u32,
+    configured_max_mb: u32,
+    total_system_mb: u64,
+    available_system_mb: u64,
+    warning_enabled: bool,
+) -> SystemMemoryCheck {
+    let max_u64 = configured_max_mb as u64;
+    let safe_budget = available_system_mb.saturating_sub(LOW_MEM_OS_RESERVE_MB);
+    let low_memory = total_system_mb > 0 && (max_u64 > available_system_mb || max_u64 > safe_budget);
+    let message = if low_memory {
+        Some(format!(
+            "Configured max memory ({configured_max_mb} MB) is high relative to available system RAM ({available_system_mb} MB free of {total_system_mb} MB total)."
+        ))
+    } else {
+        None
+    };
+    SystemMemoryCheck {
+        configured_min_mb,
+        configured_max_mb,
+        available_system_mb,
+        total_system_mb,
+        warning_enabled,
+        low_memory,
+        message,
+    }
+}
+
+/// Queries physical RAM `(total_mb, available_mb)` from Windows `GlobalMemoryStatusEx`.
+pub fn query_system_memory_mb() -> (u64, u64) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{
+            GlobalMemoryStatusEx, MEMORYSTATUSEX,
+        };
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+        if ok != 0 {
+            let total_mb = status.ullTotalPhys / (1024 * 1024);
+            let avail_mb = status.ullAvailPhys / (1024 * 1024);
+            return (total_mb, avail_mb);
+        }
+    }
+    (0, 0)
+}
+
+/// Extracts the domain eligible for `_minecraft._tcp.<host>` SRV lookup, returning `None`
+/// if the address is an IP literal, localhost, or specifies a non-default port.
+pub fn parse_srv_lookup_host(server_addr: &str) -> Option<String> {
+    let trimmed = server_addr.trim();
+    if trimmed.is_empty() || trimmed.starts_with('[') {
+        return None;
+    }
+    let host = match trimmed.rsplit_once(':') {
+        Some((h, port_str)) => {
+            if port_str != "25565" {
+                return None;
+            }
+            h
+        }
+        None => trimmed,
+    };
+    let host = host.trim().trim_end_matches('.');
+    if host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok()
+    {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+/// Resolves `_minecraft._tcp.<host>` DNS SRV records (non-blocking, 2s timeout) when connecting
+/// to a server on the default port `25565`. Returns the original address on any failure or timeout.
+pub async fn resolve_minecraft_srv(server_addr: &str) -> String {
+    let trimmed = server_addr.trim().to_string();
+    let Some(host) = parse_srv_lookup_host(&trimmed) else {
+        return trimmed;
+    };
+
+    let query_name = format!("_minecraft._tcp.{host}");
+    let lookup = tokio::task::spawn_blocking(move || query_windows_srv_record(&query_name));
+    match tokio::time::timeout(Duration::from_secs(2), lookup).await {
+        Ok(Ok(Some((target, port)))) => format!("{target}:{port}"),
+        _ => trimmed,
+    }
+}
+
+#[cfg(windows)]
+fn query_windows_srv_record(query_name: &str) -> Option<(String, u16)> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::NetworkManagement::Dns::{
+        DNS_QUERY_STANDARD, DNS_RECORDA, DNS_RECORDW, DNS_TYPE_SRV, DnsFree, DnsFreeRecordList,
+        DnsQuery_W,
+    };
+
+    let wide_name: Vec<u16> = OsStr::new(query_name).encode_wide().chain(Some(0)).collect();
+    let mut raw_results: *mut DNS_RECORDA = std::ptr::null_mut();
+
+    let status = unsafe {
+        DnsQuery_W(
+            wide_name.as_ptr(),
+            DNS_TYPE_SRV,
+            DNS_QUERY_STANDARD,
+            std::ptr::null_mut(),
+            &mut raw_results,
+            std::ptr::null_mut(),
+        )
+    };
+    if status != 0 || raw_results.is_null() {
+        return None;
+    }
+
+    let mut records: Vec<(u16, u16, String, u16)> = Vec::new();
+    let mut cur = raw_results as *mut DNS_RECORDW;
+    while !cur.is_null() {
+        let rec = unsafe { &*cur };
+        if rec.wType == DNS_TYPE_SRV {
+            let srv = unsafe { &rec.Data.SRV };
+            if !srv.pNameTarget.is_null() {
+                let target = wide_ptr_to_string(srv.pNameTarget);
+                let target = target.trim_end_matches('.').to_string();
+                if !target.is_empty() && srv.wPort > 0 {
+                    records.push((srv.wPriority, srv.wWeight, target, srv.wPort));
+                }
+            }
+        }
+        cur = rec.pNext;
+    }
+
+    unsafe {
+        DnsFree(raw_results as *const std::ffi::c_void, DnsFreeRecordList);
+    }
+
+    // RFC 2782: lowest priority first, then highest weight.
+    records.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+    records.into_iter().next().map(|(_, _, host, port)| (host, port))
+}
+
+#[cfg(windows)]
+fn wide_ptr_to_string(ptr: *const u16) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    let mut len = 0usize;
+    unsafe {
+        while *ptr.add(len) != 0 && len < 512 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        String::from_utf16_lossy(slice)
+    }
+}
+
+#[cfg(not(windows))]
+fn query_windows_srv_record(_query_name: &str) -> Option<(String, u16)> {
+    None
 }
