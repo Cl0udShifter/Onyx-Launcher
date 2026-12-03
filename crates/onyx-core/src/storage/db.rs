@@ -106,6 +106,12 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_playtime_instance
                 ON playtime_sessions(instance_id);
+
+            UPDATE content_index
+                SET provider = 'modrinth'
+                WHERE provider = 'local'
+                  AND project_id IS NOT NULL
+                  AND project_id != '';
             ",
         )?;
 
@@ -175,6 +181,7 @@ impl Database {
                 (id, instance_id, kind, provider, project_id, version_id, name, version, filename, sha512, enabled, installed_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
+                provider = excluded.provider,
                 project_id = excluded.project_id,
                 version_id = excluded.version_id,
                 name = excluded.name,

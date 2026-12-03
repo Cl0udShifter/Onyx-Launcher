@@ -6385,6 +6385,7 @@ JvmArgs=\"-Xms2G -Xmx6G -XX:+UseG1GC -Dcustom.prop=\\\"hello world\\\" -XX:+Unlo
         .list_installed_mods(&imported.manifest.id)
         .unwrap();
     assert_eq!(mods.len(), 1);
+    assert_eq!(mods[0].provider.as_deref(), Some("modrinth"));
     assert_eq!(mods[0].project_id.as_deref(), Some("proj_create"));
     assert_eq!(mods[0].version_id.as_deref(), Some("ver_create_1"));
     assert_eq!(mods[0].version.as_deref(), Some("6.0.2"));
