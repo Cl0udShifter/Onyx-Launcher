@@ -358,19 +358,14 @@ export function SettingsScreen({
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
 
       {tab === "general" && draft ? (
-        <form onSubmit={handleSaveSettings} className="max-w-3xl space-y-4">
+        <form onSubmit={handleSaveSettings} className="w-full space-y-4">
           {/* Crystal Themes */}
           <div className="onyx-facet space-y-3 rounded-xl border border-onyx-border bg-onyx-surface p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-onyx-ink">
-                <Palette size={15} className="text-onyx-accent" />
-                Tema do Aplicativo (Cristais)
-              </div>
-              <span className="text-[11px] text-onyx-muted">
-                Aplica imediatamente em toda a interface e no logo interno
-              </span>
+            <div className="flex items-center gap-2 text-xs font-semibold text-onyx-ink">
+              <Palette size={15} className="text-onyx-accent" />
+              Cristais
             </div>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8">
               {CRYSTAL_THEMES.map((theme) => {
                 const selected = (draft.theme ?? "onyx") === theme.id;
                 return (
@@ -402,14 +397,9 @@ export function SettingsScreen({
                         }}
                       />
                     </div>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-onyx-ink">
-                        {theme.name}
-                      </div>
-                      <div className="truncate text-[10px] text-onyx-muted">
-                        {theme.subtitle}
-                      </div>
-                    </div>
+                    <span className="truncate text-xs font-semibold text-onyx-ink">
+                      {theme.name}
+                    </span>
                   </button>
                 );
               })}
@@ -747,7 +737,7 @@ export function SettingsScreen({
       ) : null}
 
       {tab === "network" && draft ? (
-        <form onSubmit={handleSaveSettings} className="max-w-3xl space-y-4">
+        <form onSubmit={handleSaveSettings} className="w-full space-y-4">
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div className="text-xs font-semibold text-onyx-ink">Downloads Paralelos e Retries</div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -958,7 +948,7 @@ export function SettingsScreen({
       ) : null}
 
       {tab === "accounts" ? (
-        <div className="max-w-3xl space-y-5">
+        <div className="w-full space-y-5">
           {/* Add Accounts */}
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
             <div className="onyx-facet space-y-3 rounded-xl border border-onyx-border bg-onyx-surface p-4">
@@ -1126,7 +1116,7 @@ export function SettingsScreen({
       ) : null}
 
       {tab === "updates" && draft ? (
-        <div className="max-w-3xl space-y-5">
+        <div className="w-full space-y-5">
           {/* Status Card */}
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1399,7 +1389,7 @@ export function SettingsScreen({
       ) : null}
 
       {tab === "storage" ? (
-        <div className="max-w-3xl space-y-5">
+        <div className="w-full space-y-5">
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
