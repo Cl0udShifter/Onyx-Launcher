@@ -2960,6 +2960,19 @@ export const api = {
     return "C:\\Downloads\\tectonic-2.4.1.zip";
   },
 
+  async pickWorldZipFile(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Importar Mundo (.zip)",
+        filters: [{ name: "Mapa Minecraft (.zip)", extensions: ["zip"] }],
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    return "C:\\Downloads\\SkyBlock-1.21.zip";
+  },
+
   async datapackList(instanceId: string, scope: DataPackScope): Promise<DataPackItem_Serialize[]> {
     if (isTauriRuntime()) return commands.datapackList(instanceId, scope);
     return structuredClone(mockDataPacksByScope[dataPackScopeKey(instanceId, scope)] ?? []);

@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Database,
+  Download,
   Files,
   FolderOpen,
   Globe,
@@ -13,6 +14,7 @@ import {
   Play,
   RefreshCw,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { api } from "../../lib/api";
 import type { InstanceSummary_Serialize, WorldSummary_Serialize } from "../../lib/bindings";
@@ -57,6 +59,7 @@ export function InstanceWorldsView({
   const [duplicatingFolder, setDuplicatingFolder] = useState<string | null>(null);
   const [dupName, setDupName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [backupsModalOpen, setBackupsModalOpen] = useState(false);
   const [backupsFilterFolder, setBackupsFilterFolder] = useState<string | null>(null);
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
@@ -84,6 +87,39 @@ export function InstanceWorldsView({
     setError(null);
     try {
       await api.worldBackup(instance.id, world.folderName);
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    } finally {
+      setBusyFolder(null);
+    }
+  }
+
+  async function handleImportZip() {
+    if (importing || isRunning) return;
+    setError(null);
+    const zipPath = await api.pickWorldZipFile();
+    if (!zipPath) return;
+    setImporting(true);
+    try {
+      const res = await api.worldImportZip(instance.id, zipPath, null);
+      await loadWorlds();
+      onNotify("Mundo importado", `${res.world.name} · ${res.filesExtracted} arquivo(s)`);
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function handleExportZip(world: WorldSummary_Serialize) {
+    if (isRunning || busyFolder) return;
+    setError(null);
+    const outputPath = await api.pickSaveZipPath(world.folderName);
+    if (!outputPath) return;
+    setBusyFolder(world.folderName);
+    try {
+      const res = await api.worldExportZip(instance.id, world.folderName, outputPath);
+      onNotify("Mundo exportado", `${res.folderName} · ${formatBytes(res.sizeBytes)}`);
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -148,7 +184,17 @@ export function InstanceWorldsView({
             Metadados lidos de <span className="font-mono-tech">saves/*/level.dat</span>.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={importing || isRunning}
+            onClick={handleImportZip}
+            title={isRunning ? "Feche a instancia para importar um mundo" : "Importar mapa .zip"}
+            className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-45"
+          >
+            {importing ? <Loader2 size={14} className="spin-fast" /> : <Upload size={14} />}
+            <span>{importing ? "Importando..." : "Importar .zip"}</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -187,9 +233,18 @@ export function InstanceWorldsView({
           <div className="space-y-1">
             <p className="text-sm font-semibold text-onyx-ink">Nenhum mundo salvo ainda</p>
             <p className="text-xs text-onyx-muted">
-              Crie um mundo no jogo e ele aparecera aqui com seed, backup .zip e acesso rapido.
+              Crie um mundo no jogo ou importe um mapa .zip para comecar.
             </p>
           </div>
+          <button
+            type="button"
+            disabled={importing || isRunning}
+            onClick={handleImportZip}
+            className="anim-btn mt-1 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-45"
+          >
+            {importing ? <Loader2 size={14} className="spin-fast" /> : <Upload size={14} />}
+            <span>Importar .zip</span>
+          </button>
         </div>
       ) : (
         <div className="space-y-3">
@@ -319,6 +374,20 @@ export function InstanceWorldsView({
                     >
                       <Files size={13} />
                       <span>Duplicar</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy || isRunning}
+                      onClick={() => handleExportZip(world)}
+                      title={
+                        isRunning
+                          ? "Feche a instancia para exportar este mundo"
+                          : "Exportar mundo (.zip)"
+                      }
+                      className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
+                    >
+                      <Download size={13} />
                     </button>
 
                     <button
