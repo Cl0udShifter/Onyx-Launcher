@@ -6805,3 +6805,278 @@ async fn curseforge_murmur2_api_search_modrinth_fallback_watch_import_and_export
     let cleared = content.curseforge_set_api_key(None).unwrap();
     assert_ne!(cleared.source, CurseforgeApiKeySource::Dpapi);
 }
+
+#[tokio::test]
+async fn instance_clone_granular_filters_playtime_metadata_and_running_instance() {
+    use onyx_core::instance::{
+        CloneInstanceInput, InstanceOverrides, InstanceRunState, ManagedPackMetadata,
+        MemoryOverride, UpdateInstanceInput,
+    };
+    use onyx_core::storage::{ContentIndexRecord, PlaytimeSessionRecord};
+
+    let (_dir, core) = setup_test_core();
+
+    // 1. Create source instance with overrides, managedPack, playtime, content_index, and full file tree
+    let src = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "Base Survival".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: Some("emerald".to_string()),
+            group_id: Some("grp_main".to_string()),
+            notes: Some("My survival pack".to_string()),
+        })
+        .unwrap();
+
+    core.instances
+        .update(
+            &src.id,
+            UpdateInstanceInput {
+                overrides: Some(InstanceOverrides {
+                    memory: Some(MemoryOverride {
+                        min_mb: 2048,
+                        max_mb: 6144,
+                    }),
+                    global_data_packs_enabled: Some(true),
+                    global_data_packs_path: Some("config/paxi/datapacks".to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    core.instances
+        .set_managed_pack(
+            &src.id,
+            Some(ManagedPackMetadata {
+                provider: "modrinth".to_string(),
+                project_id: Some("pack_proj".to_string()),
+                version_id: Some("pack_ver".to_string()),
+                name: "Fabulously Optimized".to_string(),
+                version_number: "6.0.0".to_string(),
+                summary: None,
+            }),
+        )
+        .unwrap();
+    core.instances.mark_launched(&src.id, 3600).unwrap();
+    core.db
+        .record_playtime(&PlaytimeSessionRecord {
+            id: ulid::Ulid::new().to_string(),
+            instance_id: src.id.clone(),
+            started_at: 1_700_000_000,
+            ended_at: 1_700_003_600,
+            duration_secs: 3600,
+        })
+        .unwrap();
+
+    core.db
+        .upsert_content(&ContentIndexRecord {
+            id: ulid::Ulid::new().to_string(),
+            instance_id: src.id.clone(),
+            kind: "mod".to_string(),
+            provider: "modrinth".to_string(),
+            project_id: Some("proj_sodium".to_string()),
+            version_id: Some("ver_sodium".to_string()),
+            name: "Sodium".to_string(),
+            version: Some("0.6.0".to_string()),
+            filename: "sodium.jar".to_string(),
+            sha512: "a".repeat(128),
+            enabled: true,
+            installed_at: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .unwrap();
+    core.db
+        .upsert_content(&ContentIndexRecord {
+            id: ulid::Ulid::new().to_string(),
+            instance_id: src.id.clone(),
+            kind: "resourcepack".to_string(),
+            provider: "modrinth".to_string(),
+            project_id: Some("proj_rp".to_string()),
+            version_id: Some("ver_rp".to_string()),
+            name: "Faithful".to_string(),
+            version: Some("1.0".to_string()),
+            filename: "faithful.zip".to_string(),
+            sha512: "b".repeat(128),
+            enabled: true,
+            installed_at: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .unwrap();
+
+    let src_dir = core.paths.instance_dir(&src.id);
+    let src_game = core.paths.instance_game_root(&src.id);
+    for (rel, bytes) in [
+        ("mods/sodium.jar", b"sodium-bytes".as_slice()),
+        ("config/sodium.json", b"{}".as_slice()),
+        ("config/paxi/datapacks/terralith.zip", b"dp-zip".as_slice()),
+        ("saves/World1/level.dat", b"level-dat".as_slice()),
+        ("saves/World1/session.lock", b"lock".as_slice()),
+        ("resourcepacks/faithful.zip", b"rp-zip".as_slice()),
+        ("shaderpacks/bsl.zip", b"shader-zip".as_slice()),
+        ("datapacks/global.zip", b"global-dp".as_slice()),
+        ("screenshots/shot1.png", b"png-bytes".as_slice()),
+        ("options.txt", b"fov:90\n".as_slice()),
+        ("servers.dat", b"servers-nbt".as_slice()),
+        ("kubejs/startup.js", b"// extra folder".as_slice()),
+        ("logs/latest.log", b"log line".as_slice()),
+        ("natives/lwjgl.dll", b"native".as_slice()),
+        (".fabric/remapped.jar", b"cache".as_slice()),
+    ] {
+        let p = src_game.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, bytes).unwrap();
+    }
+    std::fs::create_dir_all(src_dir.join("mrpack")).unwrap();
+    std::fs::write(src_dir.join("mrpack/state.json"), b"{}").unwrap();
+
+    // 2. Full clone while source instance is RUNNING
+    core.instances
+        .set_run_state(&src.id, InstanceRunState::Running);
+    let full_clone = core
+        .instances
+        .clone_instance(
+            &src.id,
+            CloneInstanceInput::default(),
+            "t-clone-full",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .unwrap();
+
+    assert_ne!(full_clone.manifest.id, src.id);
+    assert_eq!(full_clone.manifest.name, "Base Survival (Copy)");
+    assert_eq!(full_clone.manifest.group_id.as_deref(), Some("grp_main"));
+    assert_eq!(full_clone.manifest.icon_key, "emerald");
+    assert_eq!(full_clone.manifest.total_playtime_secs, 3600);
+    assert!(full_clone.manifest.last_launched_at_utc.is_some());
+    assert_eq!(
+        full_clone.manifest.managed_pack.as_ref().unwrap().name,
+        "Fabulously Optimized"
+    );
+    assert_eq!(
+        full_clone
+            .manifest
+            .overrides
+            .memory
+            .as_ref()
+            .unwrap()
+            .max_mb,
+        6144
+    );
+
+    let dst_dir = core.paths.instance_dir(&full_clone.manifest.id);
+    let dst_game = core.paths.instance_game_root(&full_clone.manifest.id);
+    assert!(dst_game.join("mods/sodium.jar").is_file());
+    assert!(dst_game.join("config/sodium.json").is_file());
+    assert!(dst_game.join("config/paxi/datapacks/terralith.zip").is_file());
+    assert!(dst_game.join("saves/World1/level.dat").is_file());
+    assert!(!dst_game.join("saves/World1/session.lock").exists());
+    assert!(dst_game.join("resourcepacks/faithful.zip").is_file());
+    assert!(dst_game.join("shaderpacks/bsl.zip").is_file());
+    assert!(dst_game.join("datapacks/global.zip").is_file());
+    assert!(dst_game.join("screenshots/shot1.png").is_file());
+    assert!(dst_game.join("options.txt").is_file());
+    assert!(dst_game.join("servers.dat").is_file());
+    assert!(dst_game.join("kubejs/startup.js").is_file());
+    assert!(dst_dir.join("mrpack/state.json").is_file());
+    // Caches excluded
+    assert!(!dst_game.join("logs/latest.log").exists());
+    assert!(!dst_game.join("natives/lwjgl.dll").exists());
+    assert!(!dst_game.join(".fabric/remapped.jar").exists());
+
+    // SQLite metadata + playtime sessions copied
+    assert_eq!(
+        core.db
+            .list_content(&full_clone.manifest.id, "mod")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        core.db
+            .list_content(&full_clone.manifest.id, "resourcepack")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        core.db
+            .total_playtime_secs(&full_clone.manifest.id)
+            .unwrap(),
+        3600
+    );
+
+    // 3. Granular selective clone (disable mods, saves, datapacks, screenshots, options, servers)
+    let partial = core
+        .instances
+        .clone_instance(
+            &src.id,
+            CloneInstanceInput {
+                name: Some("Clean Config Clone".to_string()),
+                group_id: Some(None),
+                icon_key: Some("crystal".to_string()),
+                include_mods: false,
+                include_config: true,
+                include_saves: false,
+                include_resourcepacks: true,
+                include_shaderpacks: false,
+                include_datapacks: false,
+                include_options_txt: false,
+                include_servers_dat: false,
+                include_screenshots: false,
+            },
+            "t-clone-partial",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .unwrap();
+
+    assert_eq!(partial.manifest.name, "Clean Config Clone");
+    assert_eq!(partial.manifest.group_id, None);
+    assert_eq!(partial.manifest.icon_key, "crystal");
+    let p_dir = core.paths.instance_dir(&partial.manifest.id);
+    let p_game = core.paths.instance_game_root(&partial.manifest.id);
+    assert!(!p_game.join("mods/sodium.jar").exists());
+    assert!(!p_dir.join("mrpack/state.json").exists());
+    assert!(p_game.join("config/sodium.json").is_file());
+    // Custom global datapacks path inside config/ respected include_datapacks == false
+    assert!(!p_game.join("config/paxi/datapacks/terralith.zip").exists());
+    assert!(!p_game.join("saves/World1/level.dat").exists());
+    assert!(p_game.join("resourcepacks/faithful.zip").is_file());
+    assert!(!p_game.join("shaderpacks/bsl.zip").exists());
+    assert!(!p_game.join("datapacks/global.zip").exists());
+    assert!(!p_game.join("screenshots/shot1.png").exists());
+    assert!(!p_game.join("options.txt").exists());
+    assert!(!p_game.join("servers.dat").exists());
+    assert!(p_game.join("kubejs/startup.js").is_file());
+    assert!(
+        core.db
+            .list_content(&partial.manifest.id, "mod")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        core.db
+            .list_content(&partial.manifest.id, "resourcepack")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 4. Cancelled clone does not leave orphaned instances behind
+    let count_before = core.instances.list().unwrap().len();
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert!(matches!(
+        core.instances.clone_instance(
+            &src.id,
+            CloneInstanceInput::default(),
+            "t-clone-cancel",
+            &cancelled,
+            |_| {},
+        ),
+        Err(CoreError::Cancelled)
+    ));
+    assert_eq!(core.instances.list().unwrap().len(), count_before);
+}

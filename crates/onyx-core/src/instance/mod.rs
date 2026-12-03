@@ -1,15 +1,19 @@
 pub mod assets;
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::{TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
 use crate::error::{CoreError, CoreResult};
 use crate::java::JavaInstallation;
+use crate::launch::{TaskProgressEvent, TaskState};
 use crate::meta::{ComponentSpec, LoaderKind, UID_MINECRAFT};
 use crate::storage::{
     DataPaths, Database, GlobalSettings, MemorySettings, WindowSettings, read_json_optional,
@@ -149,6 +153,65 @@ pub struct UpdateInstanceInput {
     pub loader: Option<LoaderKind>,
     pub loader_version: Option<Option<String>>,
     pub overrides: Option<InstanceOverrides>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneInstanceInput {
+    pub name: Option<String>,
+    pub group_id: Option<Option<String>>,
+    pub icon_key: Option<String>,
+    #[serde(default = "default_true")]
+    pub include_mods: bool,
+    #[serde(default = "default_true")]
+    pub include_config: bool,
+    #[serde(default = "default_true")]
+    pub include_saves: bool,
+    #[serde(default = "default_true")]
+    pub include_resourcepacks: bool,
+    #[serde(default = "default_true")]
+    pub include_shaderpacks: bool,
+    #[serde(default = "default_true")]
+    pub include_datapacks: bool,
+    #[serde(default = "default_true")]
+    pub include_options_txt: bool,
+    #[serde(default = "default_true")]
+    pub include_servers_dat: bool,
+    #[serde(default = "default_true")]
+    pub include_screenshots: bool,
+}
+
+impl Default for CloneInstanceInput {
+    fn default() -> Self {
+        Self {
+            name: None,
+            group_id: None,
+            icon_key: None,
+            include_mods: true,
+            include_config: true,
+            include_saves: true,
+            include_resourcepacks: true,
+            include_shaderpacks: true,
+            include_datapacks: true,
+            include_options_txt: true,
+            include_servers_dat: true,
+            include_screenshots: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneInstanceResult {
+    pub manifest: InstanceManifest,
+    pub files_copied: u32,
+    #[specta(type = f64)]
+    pub total_bytes_copied: u64,
+    pub skipped_locked_files: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -687,10 +750,210 @@ impl InstanceService {
             std::fs::remove_dir_all(&dir)?;
         }
         self.db.delete_content_for_instance(id)?;
+        let _ = self.db.delete_playtime_for_instance(id);
         if let Ok(mut guard) = self.run_states.lock() {
             guard.remove(id);
         }
         Ok(())
+    }
+
+    /// Clones an existing instance by copying selected folders/files, overrides,
+    /// playtime history, managed pack tracking, and SQLite metadata.
+    /// Allowed even while the source instance is running (locked files like `session.lock` are skipped).
+    pub fn clone_instance<F>(
+        &self,
+        source_id: &str,
+        input: CloneInstanceInput,
+        task_id: &str,
+        cancel: &CancellationToken,
+        mut on_progress: F,
+    ) -> CoreResult<CloneInstanceResult>
+    where
+        F: FnMut(TaskProgressEvent),
+    {
+        if cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+
+        let source = self.get(source_id)?;
+        let source_running = matches!(
+            self.get_run_state(source_id),
+            InstanceRunState::Preparing | InstanceRunState::Running
+        );
+
+        let name = input
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("{} (Copy)", source.name));
+
+        let group_id = match &input.group_id {
+            Some(g) => g.clone(),
+            None => source.group_id.clone(),
+        };
+        let icon_key = input
+            .icon_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| source.icon_key.clone());
+
+        let new_id = Ulid::new().to_string();
+        let target_dir = self.paths.instance_dir(&new_id);
+        let target_game_root = self.paths.instance_game_root(&new_id);
+
+        let manifest = InstanceManifest {
+            schema_version: INSTANCE_SCHEMA_VERSION,
+            id: new_id.clone(),
+            name,
+            icon_key,
+            notes: source.notes.clone(),
+            group_id,
+            minecraft_version: source.minecraft_version.clone(),
+            loader: source.loader,
+            loader_version: source.loader_version.clone(),
+            components: source.components.clone(),
+            overrides: source.overrides.clone(),
+            created_at_utc: Utc::now().to_rfc3339(),
+            last_launched_at_utc: source.last_launched_at_utc.clone(),
+            total_playtime_secs: source.total_playtime_secs,
+            managed_pack: source.managed_pack.clone(),
+        };
+
+        let clone_res: CoreResult<CloneInstanceResult> = (|| {
+            std::fs::create_dir_all(&target_game_root)?;
+            std::fs::create_dir_all(target_game_root.join("mods"))?;
+            write_json_atomic(&self.paths.instance_manifest_file(&new_id), &manifest)?;
+
+            on_progress(TaskProgressEvent {
+                task_id: task_id.to_string(),
+                kind: "instance_clone".to_string(),
+                step: "scan".to_string(),
+                current: 0,
+                total: 1,
+                bytes_per_sec: None,
+                message: "Analisando arquivos da instancia de origem...".to_string(),
+                state: TaskState::Running,
+            });
+
+            let source_dir = self.paths.instance_dir(source_id);
+            let source_game_root = self.paths.instance_game_root(source_id);
+            let custom_dp_rel = source
+                .overrides
+                .global_data_packs_path
+                .as_deref()
+                .map(|p| p.trim().replace('\\', "/"))
+                .filter(|p| !p.is_empty() && !Path::new(p).is_absolute());
+
+            let mut files_to_copy: Vec<(PathBuf, PathBuf)> = Vec::new();
+            if source_game_root.is_dir() {
+                collect_clone_files(
+                    &source_game_root,
+                    &source_game_root,
+                    &target_game_root,
+                    &input,
+                    custom_dp_rel.as_deref(),
+                    &mut files_to_copy,
+                )?;
+            }
+
+            // Copy managed pack tracking folders (`mrpack/`, `flame/`) if mods are included
+            if input.include_mods {
+                for meta_dir in ["mrpack", "flame"] {
+                    let src_meta = source_dir.join(meta_dir);
+                    if src_meta.is_dir() {
+                        collect_dir_files_recursive(
+                            &src_meta,
+                            &target_dir.join(meta_dir),
+                            &mut files_to_copy,
+                        )?;
+                    }
+                }
+            }
+
+            let total_files = files_to_copy.len().max(1) as u64;
+            let mut files_copied: u32 = 0;
+            let mut total_bytes_copied: u64 = 0;
+            let mut skipped_locked_files: u32 = 0;
+            let mut last_emit = Instant::now();
+
+            for (idx, (src, dst)) in files_to_copy.into_iter().enumerate() {
+                if cancel.is_cancelled() {
+                    return Err(CoreError::Cancelled);
+                }
+                if let Some(parent) = dst.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                match std::fs::copy(&src, &dst) {
+                    Ok(bytes) => {
+                        files_copied = files_copied.saturating_add(1);
+                        total_bytes_copied = total_bytes_copied.saturating_add(bytes);
+                    }
+                    Err(err) if is_locked_file_error(&err, source_running) => {
+                        skipped_locked_files = skipped_locked_files.saturating_add(1);
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+
+                let current = (idx + 1) as u64;
+                if last_emit.elapsed() >= Duration::from_millis(60) || current == total_files {
+                    last_emit = Instant::now();
+                    on_progress(TaskProgressEvent {
+                        task_id: task_id.to_string(),
+                        kind: "instance_clone".to_string(),
+                        step: "copy".to_string(),
+                        current,
+                        total: total_files,
+                        bytes_per_sec: None,
+                        message: format!("Copiados {files_copied} arquivo(s)..."),
+                        state: TaskState::Running,
+                    });
+                }
+            }
+
+            self.db.clone_instance_metadata(
+                source_id,
+                &new_id,
+                crate::storage::db::CloneMetadataFilter {
+                    mods: input.include_mods,
+                    resourcepacks: input.include_resourcepacks,
+                    shaderpacks: input.include_shaderpacks,
+                    datapacks: input.include_datapacks,
+                    saves: input.include_saves,
+                },
+            )?;
+
+            on_progress(TaskProgressEvent {
+                task_id: task_id.to_string(),
+                kind: "instance_clone".to_string(),
+                step: "done".to_string(),
+                current: total_files,
+                total: total_files,
+                bytes_per_sec: None,
+                message: format!("Instancia '{}' clonada com sucesso.", manifest.name),
+                state: TaskState::Succeeded,
+            });
+
+            Ok(CloneInstanceResult {
+                manifest,
+                files_copied,
+                total_bytes_copied,
+                skipped_locked_files,
+            })
+        })();
+
+        match clone_res {
+            Ok(res) => Ok(res),
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&target_dir);
+                let _ = self.db.delete_content_for_instance(&new_id);
+                let _ = self.db.delete_playtime_for_instance(&new_id);
+                Err(err)
+            }
+        }
     }
 
     pub fn open_folder(&self, id: &str) -> CoreResult<()> {
@@ -809,4 +1072,135 @@ fn count_pack_entries(dir: &std::path::Path) -> u32 {
                 .count() as u32
         })
         .unwrap_or(0)
+}
+
+const CLONE_EXCLUDED_TOP_ENTRIES: &[&str] = &[
+    "logs",
+    "crash-reports",
+    "natives",
+    ".fabric",
+    ".mixin.out",
+    "usercache.json",
+    "usernamecache.json",
+    "command_history.txt",
+];
+
+fn should_include_clone_rel_path(
+    rel_slash: &str,
+    input: &CloneInstanceInput,
+    custom_dp_rel: Option<&str>,
+) -> bool {
+    let lower = rel_slash.to_ascii_lowercase();
+    let top = lower.split('/').next().unwrap_or("");
+    if CLONE_EXCLUDED_TOP_ENTRIES.contains(&top) {
+        return false;
+    }
+
+    // Never copy Minecraft world lock files (`saves/<world>/session.lock`)
+    if top == "saves" && lower.ends_with("/session.lock") {
+        return false;
+    }
+
+    // Custom global datapacks path takes precedence over its parent folder filter
+    if let Some(dp_rel) = custom_dp_rel {
+        let dp_lower = dp_rel.trim_matches('/').to_ascii_lowercase();
+        if !dp_lower.is_empty()
+            && (lower == dp_lower || lower.starts_with(&format!("{dp_lower}/")))
+        {
+            return input.include_datapacks;
+        }
+    }
+
+    match top {
+        "mods" => input.include_mods,
+        "config" => input.include_config,
+        "saves" => input.include_saves,
+        "resourcepacks" => input.include_resourcepacks,
+        "shaderpacks" => input.include_shaderpacks,
+        "datapacks" => input.include_datapacks,
+        "screenshots" => input.include_screenshots,
+        "options.txt" => input.include_options_txt,
+        "servers.dat" => input.include_servers_dat,
+        _ => true,
+    }
+}
+
+fn collect_clone_files(
+    game_root: &Path,
+    current_dir: &Path,
+    target_game_root: &Path,
+    input: &CloneInstanceInput,
+    custom_dp_rel: Option<&str>,
+    out: &mut Vec<(PathBuf, PathBuf)>,
+) -> CoreResult<()> {
+    let entries = match std::fs::read_dir(current_dir) {
+        Ok(rd) => rd,
+        Err(_) => return Ok(()),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(rel) = path.strip_prefix(game_root) else {
+            continue;
+        };
+        let rel_slash = rel.to_string_lossy().replace('\\', "/");
+        if path.is_dir() {
+            let lower = rel_slash.to_ascii_lowercase();
+            let top = lower.split('/').next().unwrap_or("");
+            if CLONE_EXCLUDED_TOP_ENTRIES.contains(&top) {
+                continue;
+            }
+            // If this directory is excluded and does not contain custom_dp_rel, skip descending
+            let contains_custom_dp = custom_dp_rel.is_some_and(|dp| {
+                let dp_l = dp.trim_matches('/').to_ascii_lowercase();
+                dp_l == lower || dp_l.starts_with(&format!("{lower}/"))
+            });
+            if !should_include_clone_rel_path(&rel_slash, input, custom_dp_rel)
+                && !contains_custom_dp
+            {
+                continue;
+            }
+            collect_clone_files(
+                game_root,
+                &path,
+                target_game_root,
+                input,
+                custom_dp_rel,
+                out,
+            )?;
+        } else if path.is_file()
+            && should_include_clone_rel_path(&rel_slash, input, custom_dp_rel)
+        {
+            let dst = target_game_root.join(rel);
+            out.push((path, dst));
+        }
+    }
+    Ok(())
+}
+
+fn collect_dir_files_recursive(
+    src_dir: &Path,
+    dst_dir: &Path,
+    out: &mut Vec<(PathBuf, PathBuf)>,
+) -> CoreResult<()> {
+    let entries = match std::fs::read_dir(src_dir) {
+        Ok(rd) => rd,
+        Err(_) => return Ok(()),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let dst = dst_dir.join(entry.file_name());
+        if path.is_dir() {
+            collect_dir_files_recursive(&path, &dst, out)?;
+        } else if path.is_file() {
+            out.push((path, dst));
+        }
+    }
+    Ok(())
+}
+
+fn is_locked_file_error(err: &std::io::Error, source_running: bool) -> bool {
+    if matches!(err.raw_os_error(), Some(32 | 33)) {
+        return true;
+    }
+    source_running && err.kind() == std::io::ErrorKind::PermissionDenied
 }

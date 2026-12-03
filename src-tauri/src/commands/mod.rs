@@ -24,9 +24,9 @@ use onyx_core::content::{
     PackUpdateCheckResponse, ReleaseChannel, ShaderLoaderFilter, SwitchPackVersionResult,
 };
 use onyx_core::instance::{
-    CreateInstanceInput, InstanceGroup, InstanceLogFile, InstanceManifest, InstanceOverview,
-    InstanceSummary, LogFileKind, SavedServer, SavedServerInput, ScreenshotEntry,
-    UpdateInstanceInput, WorldBackupResult, WorldSummary,
+    CloneInstanceInput, CloneInstanceResult, CreateInstanceInput, InstanceGroup, InstanceLogFile,
+    InstanceManifest, InstanceOverview, InstanceSummary, LogFileKind, SavedServer,
+    SavedServerInput, ScreenshotEntry, UpdateInstanceInput, WorldBackupResult, WorldSummary,
 };
 use onyx_core::java::{
     JavaInstallation, JavaSource, detect_all_java, install_managed_runtime, validate_java_path,
@@ -333,6 +333,29 @@ pub fn instance_delete(
 #[specta::specta]
 pub fn instance_open_folder(core: State<'_, OnyxCore>, id: String) -> CoreResult<()> {
     core.instances.open_folder(&id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_clone(
+    core: State<'_, OnyxCore>,
+    source_id: String,
+    input: CloneInstanceInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<CloneInstanceResult> {
+    let cancel = core.tasks.register(&task_id);
+    let instances = core.instances.clone();
+    let tid = task_id.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        instances.clone_instance(&source_id, input, &tid, &cancel, |ev| {
+            let _ = on_progress.send(ev);
+        })
+    })
+    .await
+    .map_err(|err| onyx_core::CoreError::storage(format!("instance clone task failed: {err}")))?;
+    core.tasks.finish(&task_id);
+    res
 }
 
 #[tauri::command]

@@ -45,6 +45,7 @@ export const commands = {
 	instanceUpdate: (id: string, patch: UpdateInstanceInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<InstanceManifest_Serialize>("instance_update", { id, patch }, options),
 	instanceDelete: (id: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_delete", { id, moveToTrash }, options),
 	instanceOpenFolder: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_open_folder", { id }, options),
+	instanceClone: (sourceId: string, input: CloneInstanceInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<CloneInstanceResult_Serialize>("instance_clone", { sourceId, input, taskId, onProgress }, options),
 	instanceInspectArchive: (archivePath: string, options?: InvokeOptions) => __TAURI_INVOKE<InstanceArchiveInspectResult_Serialize>("instance_inspect_archive", { archivePath }, options),
 	instanceImportArchive: (archivePath: string, input: InstanceImportArchiveInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceImportArchiveResult_Serialize>("instance_import_archive", { archivePath, input, taskId, onProgress }, options),
 	instanceExportZip: (instanceId: string, input: InstanceExportZipInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceExportZipResult>("instance_export_zip", { instanceId, input, taskId, onProgress }, options),
@@ -233,6 +234,54 @@ export type AppInfo = {
 export type AuthErrorKind = { type: "msaCancelled" } | { type: "deviceCodeExpired" } | { type: "invalidGrant" } | { type: "xErr"; data: {
 	code: number | null,
 } } | { type: "noEntitlement" } | { type: "profileNotFound" } | { type: "offlineFallback" };
+
+export type CloneInstanceInput = CloneInstanceInput_Serialize | CloneInstanceInput_Deserialize;
+
+export type CloneInstanceInput_Deserialize = {
+	name?: string | null,
+	groupId?: string | null,
+	iconKey?: string | null,
+	includeMods?: boolean,
+	includeConfig?: boolean,
+	includeSaves?: boolean,
+	includeResourcepacks?: boolean,
+	includeShaderpacks?: boolean,
+	includeDatapacks?: boolean,
+	includeOptionsTxt?: boolean,
+	includeServersDat?: boolean,
+	includeScreenshots?: boolean,
+};
+
+export type CloneInstanceInput_Serialize = {
+	name: string | null,
+	groupId: string | null,
+	iconKey: string | null,
+	includeMods: boolean,
+	includeConfig: boolean,
+	includeSaves: boolean,
+	includeResourcepacks: boolean,
+	includeShaderpacks: boolean,
+	includeDatapacks: boolean,
+	includeOptionsTxt: boolean,
+	includeServersDat: boolean,
+	includeScreenshots: boolean,
+};
+
+export type CloneInstanceResult = CloneInstanceResult_Serialize | CloneInstanceResult_Deserialize;
+
+export type CloneInstanceResult_Deserialize = {
+	manifest: InstanceManifest_Deserialize,
+	filesCopied: number,
+	totalBytesCopied: number | null,
+	skippedLockedFiles: number,
+};
+
+export type CloneInstanceResult_Serialize = {
+	manifest: InstanceManifest_Serialize,
+	filesCopied: number,
+	totalBytesCopied: number | null,
+	skippedLockedFiles: number,
+};
 
 export type ComponentSpec = {
 	uid: string,

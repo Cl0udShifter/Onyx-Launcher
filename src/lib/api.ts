@@ -6,6 +6,8 @@ import {
   type Account_Serialize,
   type AccountProfileVisuals_Serialize,
   type AppInfo,
+  type CloneInstanceInput_Deserialize,
+  type CloneInstanceResult_Serialize,
   type ContentInstallTarget_Deserialize,
   type ContentKind,
   type ContentQueueItem_Serialize,
@@ -4106,6 +4108,70 @@ export const api = {
       outputPath: input.outputPath,
       filesPacked: Math.max(1, enabledCount * 14),
       totalSizeBytes: Math.max(250_000, enabledCount * 4_200_000),
+    };
+  },
+
+  async instanceClone(
+    sourceId: string,
+    input: CloneInstanceInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<CloneInstanceResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.instanceClone(sourceId, input, taskId, ch);
+    }
+    const src = mockInstances.find((i) => i.id === sourceId);
+    if (!src) throw { code: "NOT_FOUND", details: { entity: "instance", id: sourceId } };
+    const newId = `01JONYXCLONE${Date.now().toString(36).toUpperCase()}`;
+    const clonedName =
+      input.name && input.name.trim().length > 0 ? input.name.trim() : `${src.name} (Copy)`;
+    const manifest: InstanceManifest_Serialize = {
+      schemaVersion: 1,
+      id: newId,
+      name: clonedName,
+      iconKey: input.iconKey && input.iconKey.trim().length > 0 ? input.iconKey.trim() : src.iconKey,
+      notes: "",
+      groupId: input.groupId !== undefined ? input.groupId : src.groupId,
+      minecraftVersion: src.minecraftVersion,
+      loader: src.loader,
+      loaderVersion: src.loaderVersion,
+      components: [],
+      overrides: {
+        memory: null,
+        window: null,
+        javaPath: null,
+        ignoreJavaCompatibility: null,
+        jvmArgs: null,
+        env: null,
+        preLaunchCommand: null,
+        postExitCommand: null,
+        accountId: null,
+        globalDataPacksEnabled: null,
+        globalDataPacksPath: null,
+      },
+      createdAtUtc: new Date().toISOString(),
+      lastLaunchedAtUtc: src.lastLaunchedAtUtc,
+      totalPlaytimeSecs: src.totalPlaytimeSecs,
+      managedPack: src.managedPack ?? null,
+    };
+    mockInstances.unshift({ ...manifest, runState: "idle" });
+    onProgress({
+      taskId,
+      kind: "instance_clone",
+      step: "done",
+      state: "succeeded",
+      current: 1,
+      total: 1,
+      bytesPerSec: null,
+      message: `Instancia '${clonedName}' clonada com sucesso.`,
+    });
+    return {
+      manifest: structuredClone(manifest),
+      filesCopied: 12,
+      totalBytesCopied: 4_800_000,
+      skippedLockedFiles: 0,
     };
   },
 

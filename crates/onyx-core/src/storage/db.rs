@@ -46,6 +46,15 @@ pub struct Database {
     conn: Arc<Mutex<Connection>>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct CloneMetadataFilter {
+    pub mods: bool,
+    pub resourcepacks: bool,
+    pub shaderpacks: bool,
+    pub datapacks: bool,
+    pub saves: bool,
+}
+
 impl Database {
     pub fn open(path: &Path) -> CoreResult<Self> {
         if let Some(parent) = path.parent() {
@@ -319,5 +328,122 @@ impl Database {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
+    }
+
+    pub fn delete_playtime_for_instance(&self, instance_id: &str) -> CoreResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM playtime_sessions WHERE instance_id = ?1",
+            params![instance_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn clone_instance_metadata(
+        &self,
+        source_instance_id: &str,
+        target_instance_id: &str,
+        filter: CloneMetadataFilter,
+    ) -> CoreResult<()> {
+        let conn = self.lock()?;
+
+        // 1. Copy matching content_index rows with fresh ULIDs
+        let mut content_rows: Vec<ContentIndexRecord> = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, instance_id, kind, provider, project_id, version_id, name, version, filename, sha512, enabled, installed_at
+                 FROM content_index
+                 WHERE instance_id = ?1",
+            )?;
+            let iter = stmt.query_map(params![source_instance_id], |r| {
+                Ok(ContentIndexRecord {
+                    id: r.get(0)?,
+                    instance_id: r.get(1)?,
+                    kind: r.get(2)?,
+                    provider: r.get(3)?,
+                    project_id: r.get(4)?,
+                    version_id: r.get(5)?,
+                    name: r.get(6)?,
+                    version: r.get(7)?,
+                    filename: r.get(8)?,
+                    sha512: r.get(9)?,
+                    enabled: r.get::<_, i64>(10)? != 0,
+                    installed_at: r.get(11)?,
+                })
+            })?;
+            for row in iter {
+                let rec = row?;
+                let include = match rec.kind.as_str() {
+                    "mod" => filter.mods,
+                    "resourcepack" => filter.resourcepacks,
+                    "shader" => filter.shaderpacks,
+                    "datapack:global" => filter.datapacks,
+                    k if k.starts_with("datapack:world:") => filter.saves,
+                    _ => false,
+                };
+                if include {
+                    content_rows.push(rec);
+                }
+            }
+        }
+        for rec in content_rows {
+            let new_id = ulid::Ulid::new().to_string();
+            conn.execute(
+                "INSERT INTO content_index (id, instance_id, kind, provider, project_id, version_id, name, version, filename, sha512, enabled, installed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    new_id,
+                    target_instance_id,
+                    rec.kind,
+                    rec.provider,
+                    rec.project_id,
+                    rec.version_id,
+                    rec.name,
+                    rec.version,
+                    rec.filename,
+                    rec.sha512,
+                    i64::from(rec.enabled),
+                    rec.installed_at,
+                ],
+            )?;
+        }
+
+        // 2. Copy playtime_sessions rows with fresh ULIDs
+        let mut sessions: Vec<PlaytimeSessionRecord> = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, instance_id, started_at, ended_at, duration_secs
+                 FROM playtime_sessions
+                 WHERE instance_id = ?1",
+            )?;
+            let iter = stmt.query_map(params![source_instance_id], |r| {
+                Ok(PlaytimeSessionRecord {
+                    id: r.get(0)?,
+                    instance_id: r.get(1)?,
+                    started_at: r.get(2)?,
+                    ended_at: r.get(3)?,
+                    duration_secs: r.get(4)?,
+                })
+            })?;
+            for row in iter {
+                sessions.push(row?);
+            }
+        }
+        for s in sessions {
+            let new_id = ulid::Ulid::new().to_string();
+            conn.execute(
+                "INSERT INTO playtime_sessions (id, instance_id, started_at, ended_at, duration_secs)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    new_id,
+                    target_instance_id,
+                    s.started_at,
+                    s.ended_at,
+                    s.duration_secs,
+                ],
+            )?;
+        }
+
+        Ok(())
     }
 }

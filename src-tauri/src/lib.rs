@@ -45,6 +45,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::instance_update,
         commands::instance_delete,
         commands::instance_open_folder,
+        commands::instance_clone,
         commands::instance_inspect_archive,
         commands::instance_import_archive,
         commands::instance_export_zip,
