@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import type {
   ContentQueueItem_Serialize,
   GlobalSettings_Serialize,
@@ -8,15 +9,36 @@ import type {
   TaskProgressEvent_Serialize,
 } from "../lib/bindings";
 import type { InstanceTab } from "../components/KineticDock";
-import { InstanceDataPacksView } from "./instance/InstanceDataPacksView";
-import { InstanceLogsView } from "./instance/InstanceLogsView";
-import { InstanceModsView } from "./instance/InstanceModsView";
-import { InstanceOverviewView } from "./instance/InstanceOverviewView";
-import { InstancePacksView } from "./instance/InstancePacksView";
-import { InstanceScreenshotsView } from "./instance/InstanceScreenshotsView";
-import { InstanceServersView } from "./instance/InstanceServersView";
-import { InstanceSettingsView } from "./instance/InstanceSettingsView";
-import { InstanceWorldsView } from "./instance/InstanceWorldsView";
+
+const InstanceDataPacksView = lazy(() =>
+  import("./instance/InstanceDataPacksView").then((m) => ({ default: m.InstanceDataPacksView })),
+);
+const InstanceLogsView = lazy(() =>
+  import("./instance/InstanceLogsView").then((m) => ({ default: m.InstanceLogsView })),
+);
+const InstanceModsView = lazy(() =>
+  import("./instance/InstanceModsView").then((m) => ({ default: m.InstanceModsView })),
+);
+const InstanceOverviewView = lazy(() =>
+  import("./instance/InstanceOverviewView").then((m) => ({ default: m.InstanceOverviewView })),
+);
+const InstancePacksView = lazy(() =>
+  import("./instance/InstancePacksView").then((m) => ({ default: m.InstancePacksView })),
+);
+const InstanceScreenshotsView = lazy(() =>
+  import("./instance/InstanceScreenshotsView").then((m) => ({
+    default: m.InstanceScreenshotsView,
+  })),
+);
+const InstanceServersView = lazy(() =>
+  import("./instance/InstanceServersView").then((m) => ({ default: m.InstanceServersView })),
+);
+const InstanceSettingsView = lazy(() =>
+  import("./instance/InstanceSettingsView").then((m) => ({ default: m.InstanceSettingsView })),
+);
+const InstanceWorldsView = lazy(() =>
+  import("./instance/InstanceWorldsView").then((m) => ({ default: m.InstanceWorldsView })),
+);
 
 interface InstancePageProps {
   instance: InstanceSummary_Serialize;
@@ -74,7 +96,8 @@ export function InstancePage({
   onDeleted,
   onNotify,
 }: InstancePageProps) {
-  switch (tab) {
+  const renderTab = () => {
+    switch (tab) {
     case "console":
       return (
         <InstanceLogsView
@@ -188,5 +211,18 @@ export function InstancePage({
           onNotify={onNotify}
         />
       );
-  }
+    }
+  };
+
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-full items-center justify-center text-xs text-muted">
+          Carregando...
+        </div>
+      }
+    >
+      {renderTab()}
+    </Suspense>
+  );
 }

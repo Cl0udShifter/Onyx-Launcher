@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   Archive,
@@ -58,6 +59,7 @@ export function InstanceLogsView({
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<ParsedCoreError | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const historyScrollRef = useRef<HTMLDivElement>(null);
 
   // Historical disk logs state
   const [logFiles, setLogFiles] = useState<InstanceLogFile[]>([]);
@@ -80,11 +82,18 @@ export function InstanceLogsView({
     });
   }, [logs, enabledLevels, search]);
 
+  const liveVirtualizer = useVirtualizer({
+    count: filteredLive.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 22,
+    overscan: 20,
+  });
+
   useEffect(() => {
-    if (subTab === "live" && autoScroll && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (subTab === "live" && autoScroll && filteredLive.length > 0) {
+      liveVirtualizer.scrollToIndex(filteredLive.length - 1, { align: "end" });
     }
-  }, [filteredLive.length, autoScroll, subTab]);
+  }, [filteredLive.length, autoScroll, subTab, liveVirtualizer]);
 
   const loadLogFiles = useCallback(async () => {
     setLoadingFiles(true);
@@ -189,6 +198,13 @@ export function InstanceLogsView({
     if (!q) return lines;
     return lines.filter((line) => line.toLowerCase().includes(q));
   }, [fileContent, historySearch]);
+
+  const historyVirtualizer = useVirtualizer({
+    count: displayedHistoryLines.length,
+    getScrollElement: () => historyScrollRef.current,
+    estimateSize: () => 20,
+    overscan: 25,
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 p-6">
@@ -348,26 +364,45 @@ export function InstanceLogsView({
                 </p>
               </div>
             ) : (
-              <div className="space-y-0.5">
-                {filteredLive.map((entry, idx) => (
-                  <div
-                    key={`${entry.seq ?? idx}_${idx}`}
-                    className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-white/[0.03]"
-                  >
-                    <span className="shrink-0 text-onyx-muted">
-                      {formatLogTime(entry.timestampUtc)}
-                    </span>
-                    <span
-                      className={`mt-0.5 inline-flex h-[18px] shrink-0 items-center self-start rounded border px-1 text-[10px] uppercase leading-none ${LEVEL_STYLES[entry.level]}`}
+              <div
+                style={{
+                  height: `${liveVirtualizer.getTotalSize()}px`,
+                  width: "100%",
+                  position: "relative",
+                }}
+              >
+                {liveVirtualizer.getVirtualItems().map((vRow) => {
+                  const entry = filteredLive[vRow.index];
+                  if (!entry) return null;
+                  return (
+                    <div
+                      key={`${entry.seq ?? vRow.index}_${vRow.index}`}
+                      data-index={vRow.index}
+                      ref={liveVirtualizer.measureElement}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${vRow.start}px)`,
+                      }}
+                      className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-white/[0.03]"
                     >
-                      {entry.level}
-                    </span>
-                    {entry.thread ? (
-                      <span className="shrink-0 text-onyx-muted">[{entry.thread}]</span>
-                    ) : null}
-                    <span className="min-w-0 break-all text-onyx-ink">{entry.message}</span>
-                  </div>
-                ))}
+                      <span className="shrink-0 text-onyx-muted">
+                        {formatLogTime(entry.timestampUtc)}
+                      </span>
+                      <span
+                        className={`mt-0.5 inline-flex h-[18px] shrink-0 items-center self-start rounded border px-1 text-[10px] uppercase leading-none ${LEVEL_STYLES[entry.level]}`}
+                      >
+                        {entry.level}
+                      </span>
+                      {entry.thread ? (
+                        <span className="shrink-0 text-onyx-muted">[{entry.thread}]</span>
+                      ) : null}
+                      <span className="min-w-0 break-all text-onyx-ink">{entry.message}</span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -468,7 +503,10 @@ export function InstanceLogsView({
               </div>
             </div>
 
-            <div className="font-mono-tech min-h-0 flex-1 overflow-auto p-3 text-[11.5px] leading-relaxed text-onyx-ink">
+            <div
+              ref={historyScrollRef}
+              className="font-mono-tech min-h-0 flex-1 overflow-auto p-3 text-[11.5px] leading-relaxed text-onyx-ink"
+            >
               {loadingContent ? (
                 <div className="flex h-full items-center justify-center text-xs text-onyx-muted">
                   <Loader2 size={15} className="spin-fast mr-2 text-onyx-accent" />
@@ -479,9 +517,31 @@ export function InstanceLogsView({
                   Selecione um arquivo de log a esquerda para visualizar.
                 </div>
               ) : (
-                <pre className="whitespace-pre-wrap break-all">
-                  {displayedHistoryLines.join("\n")}
-                </pre>
+                <div
+                  style={{
+                    height: `${historyVirtualizer.getTotalSize()}px`,
+                    width: "100%",
+                    position: "relative",
+                  }}
+                >
+                  {historyVirtualizer.getVirtualItems().map((vRow) => (
+                    <div
+                      key={vRow.index}
+                      data-index={vRow.index}
+                      ref={historyVirtualizer.measureElement}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${vRow.start}px)`,
+                      }}
+                      className="whitespace-pre-wrap break-all"
+                    >
+                      {displayedHistoryLines[vRow.index] || " "}
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>

@@ -1,6 +1,7 @@
 pub mod atomic;
 pub mod db;
 pub mod dpapi;
+pub mod maintenance;
 pub mod nbt;
 pub mod settings;
 
@@ -11,6 +12,10 @@ use crate::error::{CoreError, CoreResult};
 pub use atomic::{read_json_optional, write_bytes_atomic, write_json_atomic};
 pub use db::{ContentIndexRecord, Database, HttpCacheEntry, PlaytimeSessionRecord};
 pub use dpapi::SecretStore;
+pub use maintenance::{
+    StorageCategoryKind, StorageCategoryUsage, StorageCleanupResult, StorageCleanupTarget,
+    StorageUsageReport, UnusedJavaRuntime,
+};
 pub use settings::{
     BackupSettings, ConsoleSettings, GlobalSettings, JavaSettings, MemorySettings, NetworkSettings,
     ProxyKind, ProxySettings, SETTINGS_SCHEMA_VERSION, UpdateSettings, WindowSettings,

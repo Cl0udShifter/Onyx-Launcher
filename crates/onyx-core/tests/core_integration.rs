@@ -7468,3 +7468,127 @@ async fn worlds_import_and_export_zip_root_subfolder_collision_security_and_runn
         Err(CoreError::Conflict { .. })
     ));
 }
+
+#[tokio::test]
+async fn storage_usage_report_and_safe_cleanups_with_running_guard() {
+    use onyx_core::instance::InstanceRunState;
+    use onyx_core::storage::{HttpCacheEntry, StorageCategoryKind, StorageCleanupTarget};
+
+    let (_dir, core) = setup_test_core();
+
+    // Create a 1.21.4 instance (requires Java 21)
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ModernPack".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    // Populate updates/, skins/online-cache/, skins/library/, and two managed Java runtimes (21 in-use, 8 unused)
+    std::fs::create_dir_all(core.paths.updates_dir().join("0.5.0")).unwrap();
+    std::fs::write(
+        core.paths.updates_dir().join("0.5.0/Onyx-Launcher-x64.exe"),
+        vec![0u8; 4096],
+    )
+    .unwrap();
+
+    std::fs::create_dir_all(core.paths.skins_dir().join("online-cache")).unwrap();
+    std::fs::write(
+        core.paths.skins_dir().join("online-cache/abc.png"),
+        vec![1u8; 2048],
+    )
+    .unwrap();
+    std::fs::create_dir_all(core.paths.skins_dir().join("library")).unwrap();
+    std::fs::write(
+        core.paths.skins_dir().join("library/keep.png"),
+        vec![2u8; 1024],
+    )
+    .unwrap();
+
+    let java21_dir = core.paths.java_dir().join("temurin-21");
+    let java8_dir = core.paths.java_dir().join("temurin-8");
+    std::fs::create_dir_all(&java21_dir).unwrap();
+    std::fs::create_dir_all(&java8_dir).unwrap();
+    std::fs::write(java21_dir.join("rt.bin"), vec![3u8; 8192]).unwrap();
+    std::fs::write(java8_dir.join("rt.bin"), vec![4u8; 8192]).unwrap();
+
+    // Insert 1 expired and 1 eternal http_cache row
+    core.db
+        .upsert_http_cache(&HttpCacheEntry {
+            url: "https://example.com/expired".to_string(),
+            etag: None,
+            last_modified: None,
+            sha256: None,
+            path: "meta/expired.json".to_string(),
+            expires_at: Some(1_000_000_000),
+            eternal: false,
+        })
+        .unwrap();
+    core.db
+        .upsert_http_cache(&HttpCacheEntry {
+            url: "https://example.com/eternal".to_string(),
+            etag: None,
+            last_modified: None,
+            sha256: None,
+            path: "libraries/foo.jar".to_string(),
+            expires_at: Some(1_000_000_000),
+            eternal: true,
+        })
+        .unwrap();
+
+    // 1. Inspect usage report
+    let report = core.storage_get_usage().unwrap();
+    assert!(report.total_size_bytes > 0);
+    assert_eq!(report.http_cache_total_entries, 2);
+    assert_eq!(report.http_cache_expired_entries, 1);
+    assert_eq!(report.unused_java_runtimes.len(), 1);
+    assert_eq!(report.unused_java_runtimes[0].major, 8);
+    assert_eq!(report.unused_java_runtimes[0].folder_name, "temurin-8");
+    let updates_cat = report
+        .categories
+        .iter()
+        .find(|c| c.kind == StorageCategoryKind::Updates)
+        .unwrap();
+    assert_eq!(updates_cat.cleanable_bytes, 4096);
+
+    // 2. Cleanup updates, http_cache, and skinOnlineCache (preserving skins/library!)
+    let res_upd = core.storage_cleanup(StorageCleanupTarget::Updates).unwrap();
+    assert!(res_upd.removed_items >= 1);
+    assert_eq!(res_upd.freed_bytes, 4096);
+
+    let res_http = core
+        .storage_cleanup(StorageCleanupTarget::HttpCache)
+        .unwrap();
+    assert_eq!(res_http.removed_items, 1);
+    assert_eq!(core.db.http_cache_stats().unwrap(), (1, 0));
+
+    let res_skins = core
+        .storage_cleanup(StorageCleanupTarget::SkinOnlineCache)
+        .unwrap();
+    assert_eq!(res_skins.freed_bytes, 2048);
+    assert!(core.paths.skins_dir().join("library/keep.png").is_file());
+
+    // 3. Unused Java cleanup blocks while an instance is running, succeeds when idle
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Running);
+    assert!(matches!(
+        core.storage_cleanup(StorageCleanupTarget::UnusedJava),
+        Err(CoreError::Conflict { .. })
+    ));
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Idle);
+
+    let res_java = core
+        .storage_cleanup(StorageCleanupTarget::UnusedJava)
+        .unwrap();
+    assert_eq!(res_java.removed_items, 1);
+    assert_eq!(res_java.freed_bytes, 8192);
+    assert!(!java8_dir.exists());
+    assert!(java21_dir.is_dir());
+}

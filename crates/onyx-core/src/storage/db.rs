@@ -174,6 +174,31 @@ impl Database {
         Ok(())
     }
 
+    pub fn http_cache_stats(&self) -> CoreResult<(u32, u32)> {
+        let conn = self.lock()?;
+        let now = chrono::Utc::now().timestamp();
+        let total: i64 = conn.query_row("SELECT COUNT(*) FROM http_cache", [], |r| r.get(0))?;
+        let expired: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM http_cache
+             WHERE eternal = 0 AND expires_at IS NOT NULL AND expires_at < ?1",
+            params![now],
+            |r| r.get(0),
+        )?;
+        Ok((total.max(0) as u32, expired.max(0) as u32))
+    }
+
+    pub fn purge_expired_http_cache(&self) -> CoreResult<u32> {
+        let conn = self.lock()?;
+        let now = chrono::Utc::now().timestamp();
+        let deleted = conn.execute(
+            "DELETE FROM http_cache
+             WHERE eternal = 0 AND expires_at IS NOT NULL AND expires_at < ?1",
+            params![now],
+        )?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+        Ok(deleted as u32)
+    }
+
     pub fn upsert_content(&self, rec: &ContentIndexRecord) -> CoreResult<()> {
         let conn = self.lock()?;
         conn.execute(

@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Globe,
+  HardDrive,
   KeyRound,
   Loader2,
   MemoryStick,
@@ -27,6 +28,8 @@ import type {
   DownloadedUpdate,
   GlobalSettings_Serialize,
   ProxyKind,
+  StorageCleanupTarget,
+  StorageUsageReport,
   TaskProgressEvent_Serialize,
   UpdateCheckResult_Serialize,
 } from "../lib/bindings";
@@ -34,7 +37,7 @@ import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { createTaskId, formatBytes, formatRelativeUtc } from "../lib/format";
 import { ErrorBanner } from "../components/ErrorBanner";
 
-export type SettingsTab = "general" | "network" | "accounts" | "updates";
+export type SettingsTab = "general" | "network" | "accounts" | "storage" | "updates";
 
 interface SettingsScreenProps {
   initialTab?: SettingsTab;
@@ -96,10 +99,51 @@ export function SettingsScreen({
   const [authBusy, setAuthBusy] = useState(false);
   const [deviceCode, setDeviceCode] = useState<DeviceCodeChallenge | null>(null);
   const [error, setError] = useState<ParsedCoreError | null>(null);
+  const [storageReport, setStorageReport] = useState<StorageUsageReport | null>(null);
+  const [loadingStorage, setLoadingStorage] = useState(false);
+  const [cleaningTarget, setCleaningTarget] = useState<StorageCleanupTarget | null>(null);
+
+  async function refreshStorageUsage() {
+    setLoadingStorage(true);
+    setError(null);
+    try {
+      const report = await api.storageGetUsage();
+      setStorageReport(report);
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    } finally {
+      setLoadingStorage(false);
+    }
+  }
+
+  async function handleStorageCleanup(target: StorageCleanupTarget, label: string) {
+    setCleaningTarget(target);
+    setError(null);
+    try {
+      const res = await api.storageCleanup(target);
+      const freed = res.freedBytes ?? 0;
+      const freedText =
+        freed > 0
+          ? `${formatBytes(freed)} liberados (${res.removedItems} item(ns))`
+          : `${res.removedItems} item(ns) removido(s)`;
+      onNotify(`${label} concluida`, freedText);
+      await refreshStorageUsage();
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    } finally {
+      setCleaningTarget(null);
+    }
+  }
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (tab === "storage") {
+      refreshStorageUsage();
+    }
+  }, [tab]);
 
   useEffect(() => {
     if (settings) {
@@ -227,6 +271,7 @@ export function SettingsScreen({
             { id: "general", label: "Memoria, Java & Console", icon: MemoryStick },
             { id: "network", label: "Rede & Proxy", icon: Globe },
             { id: "accounts", label: `Contas (${accounts.length})`, icon: UserRound },
+            { id: "storage", label: "Armazenamento", icon: HardDrive },
             { id: "updates", label: "Atualizacoes", icon: ArrowUpCircle },
           ] as { id: SettingsTab; label: string; icon: typeof MemoryStick }[]
         ).map((t) => {
@@ -1174,6 +1219,181 @@ export function SettingsScreen({
               Salvar Preferencias de Atualizacao
             </button>
           </form>
+        </div>
+      ) : null}
+
+      {tab === "storage" ? (
+        <div className="max-w-3xl space-y-5">
+          <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-onyx-ink">
+                  Uso de Disco do Onyx Launcher
+                </div>
+                <div className="font-mono-tech mt-0.5 text-[11px] text-onyx-muted">
+                  {storageReport ? storageReport.dataDir : "Calculando uso de disco..."}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                {storageReport ? (
+                  <span className="font-mono-tech text-sm font-semibold text-onyx-accent">
+                    {formatBytes(storageReport.totalSizeBytes)}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={refreshStorageUsage}
+                  disabled={loadingStorage}
+                  className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:opacity-50"
+                >
+                  <RefreshCw size={13} className={loadingStorage ? "spin-fast" : ""} />
+                  <span>Atualizar</span>
+                </button>
+              </div>
+            </div>
+
+            {loadingStorage && !storageReport ? (
+              <div className="flex items-center justify-center py-8 text-xs text-onyx-muted">
+                <Loader2 size={15} className="spin-fast mr-2 text-onyx-accent" />
+                Analisando pastas de dados...
+              </div>
+            ) : storageReport ? (
+              <div className="space-y-2.5">
+                {storageReport.categories.map((cat) => {
+                  const totalBytes = storageReport.totalSizeBytes ?? 0;
+                  const catBytes = cat.sizeBytes ?? 0;
+                  const pct =
+                    totalBytes > 0
+                      ? Math.max(1, Math.round((catBytes / totalBytes) * 100))
+                      : 0;
+                  return (
+                    <div
+                      key={cat.kind}
+                      className="rounded-lg border border-onyx-border/70 bg-onyx-canvas/60 px-3 py-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-onyx-ink">{cat.label}</span>
+                          <span className="font-mono-tech text-[10px] text-onyx-muted">
+                            {cat.filesCount} arquivo(s)
+                          </span>
+                        </div>
+                        <span className="font-mono-tech text-xs font-medium text-onyx-ink">
+                          {formatBytes(catBytes)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-onyx-border/60">
+                        <div
+                          className="h-full rounded-full bg-onyx-accent/75 transition-all"
+                          style={{ width: `${catBytes > 0 ? pct : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Safe Cleanup Actions */}
+          {storageReport ? (
+            <div className="onyx-facet space-y-3 rounded-xl border border-onyx-border bg-onyx-surface p-4">
+              <div>
+                <div className="text-xs font-semibold text-onyx-ink">Limpeza Segura de Cache</div>
+                <div className="mt-0.5 text-[11px] text-onyx-muted">
+                  Remove apenas arquivos temporarios, instaladores antigos ou runtimes sem uso.
+                  Suas instancias, mundos e skins salvas nao sao alterados.
+                </div>
+              </div>
+
+              {(() => {
+                const updatesCat = storageReport.categories.find((c) => c.kind === "updates");
+                const skinsCat = storageReport.categories.find((c) => c.kind === "skins");
+                const unusedJavaBytes = storageReport.unusedJavaRuntimes.reduce(
+                  (acc, r) => acc + (r.sizeBytes ?? 0),
+                  0,
+                );
+                const actions: {
+                  target: StorageCleanupTarget;
+                  title: string;
+                  desc: string;
+                  badge: string;
+                  disabled: boolean;
+                }[] = [
+                  {
+                    target: "updates",
+                    title: "Instaladores antigos de atualizacao",
+                    desc: "Apaga binarios e instaladores baixados em updates/.",
+                    badge: formatBytes(updatesCat?.cleanableBytes ?? 0),
+                    disabled: (updatesCat?.cleanableBytes ?? 0) === 0,
+                  },
+                  {
+                    target: "httpCache",
+                    title: "Entradas expiradas do cache HTTP (SQLite)",
+                    desc: `${storageReport.httpCacheExpiredEntries} expirada(s) de ${storageReport.httpCacheTotalEntries} total. Executa VACUUM no banco.`,
+                    badge: `${storageReport.httpCacheExpiredEntries} exp.`,
+                    disabled: storageReport.httpCacheExpiredEntries === 0,
+                  },
+                  {
+                    target: "skinOnlineCache",
+                    title: "Cache de skins online",
+                    desc: "Limpa previews temporarios em skins/online-cache/ mantendo sua biblioteca local.",
+                    badge: formatBytes(skinsCat?.cleanableBytes ?? 0),
+                    disabled: (skinsCat?.cleanableBytes ?? 0) === 0,
+                  },
+                  {
+                    target: "unusedJava",
+                    title: "Runtimes Java gerenciados nao utilizados",
+                    desc:
+                      storageReport.unusedJavaRuntimes.length > 0
+                        ? `Sem uso: ${storageReport.unusedJavaRuntimes
+                            .map((r) => `${r.folderName} (${formatBytes(r.sizeBytes)})`)
+                            .join(", ")}`
+                        : "Todos os runtimes gerenciados estao em uso por alguma instancia ou configuracao.",
+                    badge: formatBytes(unusedJavaBytes),
+                    disabled: storageReport.unusedJavaRuntimes.length === 0 || runningCount > 0,
+                  },
+                ];
+
+                return (
+                  <div className="space-y-2">
+                    {actions.map((item) => {
+                      const busy = cleaningTarget === item.target;
+                      return (
+                        <div
+                          key={item.target}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-onyx-border bg-onyx-canvas/60 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-medium text-onyx-ink">{item.title}</div>
+                            <div className="mt-0.5 text-[11px] text-onyx-muted">{item.desc}</div>
+                          </div>
+                          <div className="flex items-center gap-2.5">
+                            <span className="font-mono-tech text-[11px] text-onyx-secondary">
+                              {item.badge}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={item.disabled || cleaningTarget !== null}
+                              onClick={() => handleStorageCleanup(item.target, item.title)}
+                              className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-2.5 text-xs font-medium text-onyx-ink hover:border-onyx-accent/55 hover:text-onyx-accent disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              {busy ? (
+                                <Loader2 size={13} className="spin-fast" />
+                              ) : (
+                                <Trash2 size={13} />
+                              )}
+                              <span>Limpar</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

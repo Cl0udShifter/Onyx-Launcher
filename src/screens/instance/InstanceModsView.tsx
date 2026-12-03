@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
   ArrowRightLeft,
@@ -556,9 +557,17 @@ export function InstanceModsView({
   }
 
   const enabledCount = mods.filter((m) => m.enabled).length;
+  const modsScrollRef = useRef<HTMLDivElement>(null);
+  const modsVirtualizer = useVirtualizer({
+    count: filtered.length,
+    getScrollElement: () => modsScrollRef.current,
+    estimateSize: () => 68,
+    gap: 8,
+    overscan: 10,
+  });
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div ref={modsScrollRef} className="h-full overflow-y-auto">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-6">
         {/* Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -872,21 +881,39 @@ export function InstanceModsView({
               </button>
             </div>
 
-            {filtered.map((mod, idx) => {
-              const isSelected = selectedIds.has(mod.id);
-              const iconSrc = !failedIcons.has(mod.id) ? toImageDataUri(mod.iconBase64) : null;
+            <div
+              style={{
+                height: `${modsVirtualizer.getTotalSize()}px`,
+                width: "100%",
+                position: "relative",
+              }}
+            >
+              {modsVirtualizer.getVirtualItems().map((vRow) => {
+                const idx = vRow.index;
+                const mod = filtered[idx];
+                if (!mod) return null;
+                const isSelected = selectedIds.has(mod.id);
+                const iconSrc = !failedIcons.has(mod.id) ? toImageDataUri(mod.iconBase64) : null;
 
-              return (
-                <div
-                  key={mod.id}
-                  onClick={(e) => handleRowClick(e, mod, idx)}
-                  style={{ animationDelay: `${Math.min(idx, 10) * 18}ms` }}
-                  className={`stagger-in onyx-facet relative flex cursor-pointer items-center justify-between gap-4 rounded-xl border px-4 py-3 transition-colors ${
-                    isSelected
-                      ? "border-onyx-accent/55 bg-onyx-hover"
-                      : "border-onyx-border bg-onyx-surface hover:border-onyx-border-strong"
-                  } ${mod.enabled ? "opacity-100" : "opacity-65"}`}
-                >
+                return (
+                  <div
+                    key={mod.id}
+                    data-index={idx}
+                    ref={modsVirtualizer.measureElement}
+                    onClick={(e) => handleRowClick(e, mod, idx)}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                    className={`onyx-facet flex cursor-pointer items-center justify-between gap-4 rounded-xl border px-4 py-3 transition-colors ${
+                      isSelected
+                        ? "border-onyx-accent/55 bg-onyx-hover"
+                        : "border-onyx-border bg-onyx-surface hover:border-onyx-border-strong"
+                    } ${mod.enabled ? "opacity-100" : "opacity-65"}`}
+                  >
                   {isSelected ? (
                     <span
                       aria-hidden="true"
@@ -983,8 +1010,9 @@ export function InstanceModsView({
                     </button>
                   </div>
                 </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

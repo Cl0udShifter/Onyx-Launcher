@@ -9,6 +9,8 @@ export const commands = {
 	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
 	settingsGet: (options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_get", undefined, options),
 	settingsUpdate: (settings: GlobalSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_update", { settings }, options),
+	storageGetUsage: (options?: InvokeOptions) => __TAURI_INVOKE<StorageUsageReport>("storage_get_usage", undefined, options),
+	storageCleanup: (target: StorageCleanupTarget, options?: InvokeOptions) => __TAURI_INVOKE<StorageCleanupResult>("storage_cleanup", { target }, options),
 	authListAccounts: (options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize[]>("auth_list_accounts", undefined, options),
 	authSetActiveAccount: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("auth_set_active_account", { accountId }, options),
 	authRemoveAccount: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("auth_remove_account", { accountId }, options),
@@ -2232,6 +2234,34 @@ export type SkinPreview = {
 
 export type SkinVariant = "classic" | "slim";
 
+export type StorageCategoryKind = "instances" | "libraries" | "assets" | "java" | "backups" | "updates" | "skins" | "meta" | "database";
+
+export type StorageCategoryUsage = {
+	kind: StorageCategoryKind,
+	label: string,
+	path: string,
+	sizeBytes: number | null,
+	filesCount: number,
+	cleanableBytes: number | null,
+};
+
+export type StorageCleanupResult = {
+	target: StorageCleanupTarget,
+	removedItems: number,
+	freedBytes: number | null,
+};
+
+export type StorageCleanupTarget = "updates" | "httpCache" | "skinOnlineCache" | "unusedJava";
+
+export type StorageUsageReport = {
+	dataDir: string,
+	totalSizeBytes: number | null,
+	categories: StorageCategoryUsage[],
+	httpCacheTotalEntries: number,
+	httpCacheExpiredEntries: number,
+	unusedJavaRuntimes: UnusedJavaRuntime[],
+};
+
 export type SwitchPackVersionResult = SwitchPackVersionResult_Serialize | SwitchPackVersionResult_Deserialize;
 
 export type SwitchPackVersionResult_Deserialize = {
@@ -2271,6 +2301,13 @@ export type TaskProgressEvent_Serialize = {
 };
 
 export type TaskState = "running" | "succeeded" | "failed" | "cancelled";
+
+export type UnusedJavaRuntime = {
+	major: number,
+	folderName: string,
+	path: string,
+	sizeBytes: number | null,
+};
 
 export type UpdateCheckResult = UpdateCheckResult_Serialize | UpdateCheckResult_Deserialize;
 

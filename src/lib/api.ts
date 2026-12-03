@@ -96,6 +96,9 @@ import {
   type ShaderLoaderFilter,
   type SkinPreview,
   type SkinVariant,
+  type StorageCleanupResult,
+  type StorageCleanupTarget,
+  type StorageUsageReport,
   type SwitchPackVersionResult_Serialize,
   type TaskProgressEvent_Deserialize,
   type TaskProgressEvent_Serialize,
@@ -958,6 +961,37 @@ export const api = {
         : mockSettings.backups,
     };
     return structuredClone(mockSettings);
+  },
+
+  async storageGetUsage(): Promise<StorageUsageReport> {
+    if (isTauriRuntime()) return commands.storageGetUsage();
+    return {
+      dataDir: "%APPDATA%\\OnyxLauncher",
+      totalSizeBytes: 1_842_000_000,
+      categories: [
+        { kind: "instances", label: "Instancias", path: "instances", sizeBytes: 980_000_000, filesCount: 420, cleanableBytes: 0 },
+        { kind: "assets", label: "Assets do Minecraft", path: "assets", sizeBytes: 420_000_000, filesCount: 3100, cleanableBytes: 0 },
+        { kind: "java", label: "Runtimes Java", path: "java", sizeBytes: 260_000_000, filesCount: 680, cleanableBytes: 110_000_000 },
+        { kind: "libraries", label: "Bibliotecas", path: "libraries", sizeBytes: 120_000_000, filesCount: 290, cleanableBytes: 0 },
+        { kind: "updates", label: "Instaladores de Update", path: "updates", sizeBytes: 42_000_000, filesCount: 2, cleanableBytes: 42_000_000 },
+        { kind: "skins", label: "Skins e Cache Online", path: "skins", sizeBytes: 14_000_000, filesCount: 38, cleanableBytes: 12_000_000 },
+        { kind: "database", label: "Banco SQLite / Cache HTTP", path: "onyx.db", sizeBytes: 6_000_000, filesCount: 3, cleanableBytes: 0 },
+      ],
+      httpCacheTotalEntries: 184,
+      httpCacheExpiredEntries: 42,
+      unusedJavaRuntimes: [
+        { major: 8, folderName: "temurin-8", path: "java\\temurin-8", sizeBytes: 110_000_000 },
+      ],
+    };
+  },
+
+  async storageCleanup(target: StorageCleanupTarget): Promise<StorageCleanupResult> {
+    if (isTauriRuntime()) return commands.storageCleanup(target);
+    return {
+      target,
+      removedItems: target === "httpCache" ? 42 : 1,
+      freedBytes: target === "unusedJava" ? 110_000_000 : target === "updates" ? 42_000_000 : 12_000_000,
+    };
   },
 
   async authListAccounts(): Promise<Account_Serialize[]> {

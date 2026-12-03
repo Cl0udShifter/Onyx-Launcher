@@ -70,6 +70,13 @@ Subtipos de erro:
 - `proxy`: `{ kind: "none" | "system" | "http" | "socks5", host: Option<String>, port: Option<u16>, username: Option<String>, passwordSecretKey: Option<String>, passToJvm: bool }`
 - `updates`: `{ autoCheck: bool, checkIntervalHours: u32, includePrerelease: bool, skippedVersion: Option<String>, lastCheckedAtUtc: Option<String> }`
 - `backups`: `{ autoBackupBeforeModpackUpdate: bool, autoBackupBeforeVersionChange: bool, maxSnapshotsPerInstance: u32, maxWorldBackupsPerWorld: u32, maxTotalSizeMb: Option<u32>, includeSavesInAutoBackup: bool }` (padrões: `true`, `true`, `5`, `10`, `null`, `false`; `0` em `maxSnapshotsPerInstance`/`maxWorldBackupsPerWorld` significa ilimitado)
+- **Armazenamento e Limpeza de Cache**:
+  - `StorageCategoryKind`: `"instances" | "libraries" | "assets" | "java" | "backups" | "updates" | "skins" | "meta" | "database"`
+  - `StorageCategoryUsage`: `{ kind: StorageCategoryKind, label: String, path: String, sizeBytes: u64, filesCount: u32, cleanableBytes: u64 }`
+  - `UnusedJavaRuntime`: `{ major: u32, folderName: String, path: String, sizeBytes: u64 }`
+  - `StorageUsageReport`: `{ dataDir: String, totalSizeBytes: u64, categories: Vec<StorageCategoryUsage>, httpCacheTotalEntries: u32, httpCacheExpiredEntries: u32, unusedJavaRuntimes: Vec<UnusedJavaRuntime> }`
+  - `StorageCleanupTarget`: `"updates" | "httpCache" | "skinOnlineCache" | "unusedJava"`
+  - `StorageCleanupResult`: `{ target: StorageCleanupTarget, removedItems: u32, freedBytes: u64 }`
 
 ### 4.2 Autenticação, Contas, Skins e Capes
 - `AccountCape`: `{ id: String, alias: String, url: String, active: bool, texturePath: Option<String> }`
@@ -279,6 +286,8 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `open_external_url(url: String) -> ()` (abre URLs `http://` ou `https://` no navegador padrão do sistema)
 - `settings_get() -> GlobalSettings`
 - `settings_update(settings: GlobalSettings) -> GlobalSettings`
+- `storage_get_usage() -> StorageUsageReport` (calcula uso de disco por categoria em `<dataDir>`, conta entradas totais e expiradas do `http_cache` SQLite e detecta runtimes Java gerenciados em `<dataDir>/java/` que não são usados por nenhuma instância nem pelas configurações globais)
+- `storage_cleanup(target: StorageCleanupTarget) -> StorageCleanupResult` (executa limpeza segura de `"updates"` (instaladores antigos), `"httpCache"` (entradas expiradas não-eternas + `VACUUM` no SQLite), `"skinOnlineCache"` (`<dataDir>/skins/online-cache/` preservando a biblioteca local) ou `"unusedJava"` (bloqueia com `CoreError::Conflict` se houver instância rodando))
 
 ### Autenticação e Contas
 - `auth_list_accounts() -> Vec<Account>`

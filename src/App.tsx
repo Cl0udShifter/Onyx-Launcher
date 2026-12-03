@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpCircle, FolderOpen, Plus, Search } from "lucide-react";
 import { api } from "./lib/api";
 import type {
@@ -19,17 +19,33 @@ import {
   LoaderBadge,
   OnyxPixelWordmark,
 } from "./components/BrandIcons";
-import { CommandPalette } from "./components/CommandPalette";
-import { CreateInstanceModal } from "./components/CreateInstanceModal";
 import { KineticDock, type AppRoute, type InstanceTab } from "./components/KineticDock";
 import { LaunchButton } from "./components/LaunchButton";
 import { ToastHost, type ToastItem } from "./components/ToastHost";
-import { UpdateModal } from "./components/UpdateModal";
-import { InstancePage } from "./screens/InstancePage";
-import { JavaScreen } from "./screens/JavaScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
-import { SettingsScreen, type SettingsTab } from "./screens/SettingsScreen";
-import { SkinsScreen } from "./screens/SkinsScreen";
+import type { SettingsTab } from "./screens/SettingsScreen";
+
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const CreateInstanceModal = lazy(() =>
+  import("./components/CreateInstanceModal").then((m) => ({ default: m.CreateInstanceModal })),
+);
+const UpdateModal = lazy(() =>
+  import("./components/UpdateModal").then((m) => ({ default: m.UpdateModal })),
+);
+const InstancePage = lazy(() =>
+  import("./screens/InstancePage").then((m) => ({ default: m.InstancePage })),
+);
+const JavaScreen = lazy(() =>
+  import("./screens/JavaScreen").then((m) => ({ default: m.JavaScreen })),
+);
+const SettingsScreen = lazy(() =>
+  import("./screens/SettingsScreen").then((m) => ({ default: m.SettingsScreen })),
+);
+const SkinsScreen = lazy(() =>
+  import("./screens/SkinsScreen").then((m) => ({ default: m.SkinsScreen })),
+);
 
 const ROUTE_TITLES: Record<AppRoute, { title: string; subtitle: string }> = {
   library: { title: "Biblioteca", subtitle: "Instancias e lancamento rapido" },
@@ -700,8 +716,15 @@ export function App() {
 
         {/* Scrollable Screen Area */}
         <main className={`min-h-0 flex-1 ${fullHeightMain ? "overflow-hidden" : "overflow-y-auto"}`}>
-          {activeInstance ? (
-            <InstancePage
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-xs text-muted">
+                Carregando...
+              </div>
+            }
+          >
+            {activeInstance ? (
+              <InstancePage
               instance={activeInstance}
               tab={instanceTab}
               initialDataPackWorld={dataPackWorldFolder}
@@ -840,62 +863,71 @@ export function App() {
               ) : null}
             </>
           )}
+          </Suspense>
         </main>
       </div>
 
       {/* Overlays */}
-      <CreateInstanceModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={async (manifest) => {
-          await refreshInstances();
-          openInstance(manifest.id, "overview");
-        }}
-      />
+      <Suspense fallback={null}>
+        {createOpen ? (
+          <CreateInstanceModal
+            open={createOpen}
+            onClose={() => setCreateOpen(false)}
+            onCreated={async (manifest) => {
+              await refreshInstances();
+              openInstance(manifest.id, "overview");
+            }}
+          />
+        ) : null}
 
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        instances={instances}
-        accounts={accounts}
-        onLaunchInstance={(id) => handleLaunch(id)}
-        onOpenInstanceFolder={handleOpenFolder}
-        onInspectInstance={(id) => openInstance(id, "overview")}
-        onNavigate={(next) => {
-          setActiveInstanceId(null);
-          setRoute(next);
-        }}
-        onOpenCreateInstance={() => setCreateOpen(true)}
-        onSwitchAccount={handleSwitchAccount}
-        updateAvailableVersion={visibleUpdateRelease?.version ?? null}
-        onOpenUpdates={() => {
-          if (visibleUpdateRelease) {
-            setUpdateModalOpen(true);
-          } else {
-            setActiveInstanceId(null);
-            setSettingsTab("updates");
-            setRoute("settings");
-            handleCheckUpdates(null);
-          }
-        }}
-      />
+        {cmdOpen ? (
+          <CommandPalette
+            open={cmdOpen}
+            onClose={() => setCmdOpen(false)}
+            instances={instances}
+            accounts={accounts}
+            onLaunchInstance={(id) => handleLaunch(id)}
+            onOpenInstanceFolder={handleOpenFolder}
+            onInspectInstance={(id) => openInstance(id, "overview")}
+            onNavigate={(next) => {
+              setActiveInstanceId(null);
+              setRoute(next);
+            }}
+            onOpenCreateInstance={() => setCreateOpen(true)}
+            onSwitchAccount={handleSwitchAccount}
+            updateAvailableVersion={visibleUpdateRelease?.version ?? null}
+            onOpenUpdates={() => {
+              if (visibleUpdateRelease) {
+                setUpdateModalOpen(true);
+              } else {
+                setActiveInstanceId(null);
+                setSettingsTab("updates");
+                setRoute("settings");
+                handleCheckUpdates(null);
+              }
+            }}
+          />
+        ) : null}
 
-      <UpdateModal
-        open={updateModalOpen}
-        updateCheck={updateCheck}
-        downloaded={downloadedUpdate}
-        downloading={downloadingUpdate}
-        installing={installingUpdate}
-        progress={updateProgress}
-        runningCount={runningCount}
-        error={updateError}
-        onDismissError={() => setUpdateError(null)}
-        onClose={() => setUpdateModalOpen(false)}
-        onDownload={handleDownloadUpdate}
-        onCancelDownload={handleCancelUpdateDownload}
-        onInstall={handleInstallUpdate}
-        onSkipVersion={(ver) => handleSkipUpdateVersion(ver)}
-      />
+        {updateModalOpen ? (
+          <UpdateModal
+            open={updateModalOpen}
+            updateCheck={updateCheck}
+            downloaded={downloadedUpdate}
+            downloading={downloadingUpdate}
+            installing={installingUpdate}
+            progress={updateProgress}
+            runningCount={runningCount}
+            error={updateError}
+            onDismissError={() => setUpdateError(null)}
+            onClose={() => setUpdateModalOpen(false)}
+            onDownload={handleDownloadUpdate}
+            onCancelDownload={handleCancelUpdateDownload}
+            onInstall={handleInstallUpdate}
+            onSkipVersion={(ver) => handleSkipUpdateVersion(ver)}
+          />
+        ) : null}
+      </Suspense>
 
       <ToastHost
         toasts={toasts}

@@ -9,6 +9,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::open_external_url,
         commands::settings_get,
         commands::settings_update,
+        commands::storage_get_usage,
+        commands::storage_cleanup,
         commands::auth_list_accounts,
         commands::auth_set_active_account,
         commands::auth_remove_account,

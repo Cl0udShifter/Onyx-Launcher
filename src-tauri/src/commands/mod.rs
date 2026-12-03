@@ -39,7 +39,9 @@ use onyx_core::launch::{
     TaskState,
 };
 use onyx_core::meta::{LoaderKind, LoaderVersionSummary, MinecraftVersionSummary};
-use onyx_core::storage::GlobalSettings;
+use onyx_core::storage::{
+    GlobalSettings, StorageCleanupResult, StorageCleanupTarget, StorageUsageReport,
+};
 use onyx_core::updater::{DownloadedUpdate, UpdateCheckResult, UpdateReleaseInfo};
 use onyx_core::{CoreResult, OnyxCore};
 use serde::Serialize;
@@ -141,6 +143,27 @@ pub fn settings_update(
     settings: GlobalSettings,
 ) -> CoreResult<GlobalSettings> {
     core.update_settings(settings)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_get_usage(core: State<'_, OnyxCore>) -> CoreResult<StorageUsageReport> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.storage_get_usage())
+        .await
+        .map_err(|err| onyx_core::CoreError::storage(format!("storage usage task failed: {err}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_cleanup(
+    core: State<'_, OnyxCore>,
+    target: StorageCleanupTarget,
+) -> CoreResult<StorageCleanupResult> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.storage_cleanup(target))
+        .await
+        .map_err(|err| onyx_core::CoreError::storage(format!("storage cleanup task failed: {err}")))?
 }
 
 #[tauri::command]
