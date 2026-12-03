@@ -143,6 +143,7 @@ export function ModrinthBrowser({
   const loadingMoreRef = useRef(false);
   const nextOffsetRef = useRef(0);
   const analysisCacheRef = useRef<Map<string, Promise<ModInstallAnalysis_Serialize>>>(new Map());
+  const analyzingProjectsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -385,6 +386,8 @@ export function ModrinthBrowser({
 
   const enqueueItem = useCallback(
     async (projectId: string, title: string, exactVersionId?: string) => {
+      if (analyzingProjectsRef.current.has(projectId)) return;
+      analyzingProjectsRef.current.add(projectId);
       setError(null);
       const exactId = exactVersionId && exactVersionId !== "auto" ? exactVersionId : null;
       const target: ContentInstallTarget_Deserialize = exactId
@@ -423,6 +426,7 @@ export function ModrinthBrowser({
       } catch (err) {
         setError(normalizeCoreError(err));
       } finally {
+        analyzingProjectsRef.current.delete(projectId);
         setAnalyzingProjectIds((prev) => {
           if (!prev.has(projectId)) return prev;
           const next = new Set(prev);

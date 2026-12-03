@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -10,9 +11,12 @@ use crate::error::{CoreError, CoreResult};
 
 pub const TEMP_SUFFIX: &str = ".onyx.tmp";
 
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
 pub fn temp_path_for(target: &Path) -> PathBuf {
     let mut os = target.as_os_str().to_os_string();
-    let suffix = format!(".{}{TEMP_SUFFIX}", std::process::id());
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let suffix = format!(".{}.{seq}{TEMP_SUFFIX}", std::process::id());
     os.push(suffix);
     PathBuf::from(os)
 }
@@ -63,6 +67,9 @@ pub fn read_json_optional<T: DeserializeOwned>(path: &Path) -> CoreResult<Option
 /// Renames `from` to `to` with short exponential backoff to tolerate transient
 /// NTFS sharing violations (e.g. antivirus scanners on Windows).
 pub fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(parent) = to.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
     let mut delay_ms = 20u64;
     for attempt in 0..8 {
         match replace_file(from, to) {
@@ -91,5 +98,50 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
             }
             Err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+    use tempfile::TempDir;
+
+    #[test]
+    fn temp_path_for_is_unique_per_call_and_keeps_suffix() {
+        let target = PathBuf::from("mods/voxy-0.2.20-beta.jar");
+        let a = temp_path_for(&target);
+        let b = temp_path_for(&target);
+        assert_ne!(a, b);
+        assert!(a.to_string_lossy().ends_with(TEMP_SUFFIX));
+        assert!(b.to_string_lossy().ends_with(TEMP_SUFFIX));
+    }
+
+    #[test]
+    fn concurrent_atomic_writes_to_same_target_do_not_collide() {
+        let tmp = TempDir::new().expect("tempdir");
+        let target = tmp.path().join("mods").join("voxy-0.2.20-beta.jar");
+        let threads = 8usize;
+        let barrier = Arc::new(Barrier::new(threads));
+
+        let handles: Vec<_> = (0..threads)
+            .map(|i| {
+                let target = target.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for round in 0..5 {
+                        let payload = format!("payload-{i}-{round}").repeat(256);
+                        write_bytes_atomic(&target, payload.as_bytes())
+                            .expect("concurrent atomic write must succeed without os error 2");
+                    }
+                })
+            })
+            .collect();
+
+        for h in handles {
+            h.join().expect("thread panicked");
+        }
+        assert!(target.is_file());
     }
 }
