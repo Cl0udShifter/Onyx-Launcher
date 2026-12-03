@@ -39,6 +39,7 @@ import type {
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
 import { createTaskId, formatBytes, formatRelativeUtc } from "../lib/format";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { OnyxCrystalLogo } from "../components/BrandIcons";
 
 export type SettingsTab = "general" | "network" | "accounts" | "storage" | "updates";
 
@@ -1056,8 +1057,8 @@ export function SettingsScreen({
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-onyx-accent/40 bg-onyx-accent/14 text-onyx-accent">
-                  <ArrowUpCircle size={20} strokeWidth={1.8} />
+                <div className="onyx-facet flex h-10 w-10 items-center justify-center rounded-xl border border-onyx-border bg-onyx-canvas">
+                  <OnyxCrystalLogo size={22} />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">

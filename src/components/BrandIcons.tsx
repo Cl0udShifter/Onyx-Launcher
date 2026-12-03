@@ -29,35 +29,16 @@ export function OnyxCrystalLogo({ size = 22 }: { size?: number }) {
     <svg
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox="18 18 92 92"
       fill="none"
       aria-hidden="true"
       className="shrink-0"
     >
-      <polygon
-        points="12,2 20,7 20,17 12,22 4,17 4,7"
-        stroke="#E0A958"
-        strokeWidth="1.75"
-        fill="rgba(224,169,88,0.10)"
-      />
-      <polygon
-        points="12,5.5 16.5,8.5 16.5,15.5 12,18.5 7.5,15.5 7.5,8.5"
-        fill="rgba(243,243,248,0.12)"
-      />
-      <polyline
-        points="4,7 12,12 20,7"
-        stroke="#F3F3F8"
-        strokeWidth="1.4"
-        strokeOpacity="0.85"
-      />
-      <line
-        x1="12"
-        y1="12"
-        x2="12"
-        y2="22"
-        stroke="#E0A958"
-        strokeWidth="1.4"
-      />
+      <polygon points="61,22 22,61 61,61" fill="#F3F3F8" />
+      <polygon points="67,22 106,61 67,61" fill="#E0A958" />
+      <polygon points="22,67 61,67 61,106" fill="#2A2A3A" />
+      <polygon points="67,67 106,67 67,106" fill="#6B512F" />
+      <polygon points="69,69 101.2,69 69,101.2" fill="#191924" />
     </svg>
   );
 }
