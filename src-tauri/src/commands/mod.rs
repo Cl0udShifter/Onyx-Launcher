@@ -24,9 +24,12 @@ use onyx_core::content::{
     PackUpdateCheckResponse, ReleaseChannel, ShaderLoaderFilter, SwitchPackVersionResult,
 };
 use onyx_core::instance::{
-    CloneInstanceInput, CloneInstanceResult, CreateInstanceInput, InstanceGroup, InstanceLogFile,
-    InstanceManifest, InstanceOverview, InstanceSummary, LogFileKind, SavedServer,
-    SavedServerInput, ScreenshotEntry, UpdateInstanceInput, WorldBackupResult, WorldSummary,
+    CloneInstanceInput, CloneInstanceResult, CreateInstanceBackupInput, CreateInstanceInput,
+    InstanceBackupEntry, InstanceBackupReason, InstanceGroup, InstanceLogFile, InstanceManifest,
+    InstanceOverview, InstanceSummary, LogFileKind, PruneBackupsResult,
+    RestoreInstanceBackupInput, RestoreInstanceBackupResult, SavedServer, SavedServerInput,
+    ScreenshotEntry, UpdateInstanceInput, WorldBackupEntry, WorldBackupResult, WorldRestoreInput,
+    WorldRestoreResult, WorldSummary,
 };
 use onyx_core::java::{
     JavaInstallation, JavaSource, detect_all_java, install_managed_runtime, validate_java_path,
@@ -356,6 +359,90 @@ pub async fn instance_clone(
     .map_err(|err| onyx_core::CoreError::storage(format!("instance clone task failed: {err}")))?;
     core.tasks.finish(&task_id);
     res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_backup_create(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    input: CreateInstanceBackupInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<InstanceBackupEntry> {
+    let cancel = core.tasks.register(&task_id);
+    let instances = core.instances.clone();
+    let tid = task_id.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        instances.create_instance_backup(
+            &instance_id,
+            input,
+            InstanceBackupReason::Manual,
+            &tid,
+            &cancel,
+            |ev| {
+                let _ = on_progress.send(ev);
+            },
+        )
+    })
+    .await
+    .map_err(|err| onyx_core::CoreError::storage(format!("instance backup task failed: {err}")))?;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn instance_backup_list(
+    core: State<'_, OnyxCore>,
+    instance_id: Option<String>,
+) -> CoreResult<Vec<InstanceBackupEntry>> {
+    core.instances.list_instance_backups(instance_id.as_deref())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn instance_backup_delete(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    backup_id: String,
+    move_to_trash: bool,
+) -> CoreResult<()> {
+    core.instances
+        .delete_instance_backup(&instance_id, &backup_id, move_to_trash)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_backup_restore(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    input: RestoreInstanceBackupInput,
+    task_id: String,
+    on_progress: Channel<TaskProgressEvent>,
+) -> CoreResult<RestoreInstanceBackupResult> {
+    let cancel = core.tasks.register(&task_id);
+    let instances = core.instances.clone();
+    let tid = task_id.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        instances.restore_instance_backup(&instance_id, input, &tid, &cancel, |ev| {
+            let _ = on_progress.send(ev);
+        })
+    })
+    .await
+    .map_err(|err| onyx_core::CoreError::storage(format!("instance restore task failed: {err}")))?;
+    core.tasks.finish(&task_id);
+    res
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn instance_backup_prune(
+    core: State<'_, OnyxCore>,
+    instance_id: Option<String>,
+) -> CoreResult<PruneBackupsResult> {
+    core.instances
+        .prune_instance_backups(instance_id.as_deref())
 }
 
 #[tauri::command]
@@ -825,6 +912,39 @@ pub fn world_backup(
     folder_name: String,
 ) -> CoreResult<WorldBackupResult> {
     core.instances.backup_world(&instance_id, &folder_name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_list_backups(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    folder_name: Option<String>,
+) -> CoreResult<Vec<WorldBackupEntry>> {
+    core.instances
+        .list_world_backups(&instance_id, folder_name.as_deref())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_delete_backup(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    backup_file_name: String,
+    move_to_trash: bool,
+) -> CoreResult<()> {
+    core.instances
+        .delete_world_backup(&instance_id, &backup_file_name, move_to_trash)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn world_restore_backup(
+    core: State<'_, OnyxCore>,
+    instance_id: String,
+    input: WorldRestoreInput,
+) -> CoreResult<WorldRestoreResult> {
+    core.instances.restore_world_backup(&instance_id, input)
 }
 
 #[tauri::command]

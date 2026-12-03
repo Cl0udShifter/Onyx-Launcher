@@ -12,8 +12,8 @@ pub use atomic::{read_json_optional, write_bytes_atomic, write_json_atomic};
 pub use db::{ContentIndexRecord, Database, HttpCacheEntry, PlaytimeSessionRecord};
 pub use dpapi::SecretStore;
 pub use settings::{
-    ConsoleSettings, GlobalSettings, JavaSettings, MemorySettings, NetworkSettings, ProxyKind,
-    ProxySettings, SETTINGS_SCHEMA_VERSION, UpdateSettings, WindowSettings,
+    BackupSettings, ConsoleSettings, GlobalSettings, JavaSettings, MemorySettings, NetworkSettings,
+    ProxyKind, ProxySettings, SETTINGS_SCHEMA_VERSION, UpdateSettings, WindowSettings,
 };
 
 #[derive(Debug, Clone)]
@@ -108,6 +108,14 @@ impl DataPaths {
 
     pub fn updates_dir(&self) -> PathBuf {
         self.root.join("updates")
+    }
+
+    pub fn backups_dir(&self) -> PathBuf {
+        self.root.join("backups")
+    }
+
+    pub fn instance_snapshots_dir(&self, instance_id: &str) -> PathBuf {
+        self.backups_dir().join(instance_id)
     }
 
     pub fn instances_dir(&self) -> PathBuf {

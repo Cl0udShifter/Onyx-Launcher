@@ -222,7 +222,7 @@ fn zip_dir_recursive(
 }
 
 impl InstanceService {
-    fn ensure_not_running(&self, instance_id: &str, action: &str) -> CoreResult<()> {
+    pub(super) fn ensure_not_running(&self, instance_id: &str, action: &str) -> CoreResult<()> {
         if matches!(
             self.get_run_state(instance_id),
             InstanceRunState::Preparing | InstanceRunState::Running | InstanceRunState::Stopping
@@ -297,8 +297,22 @@ impl InstanceService {
         std::fs::create_dir_all(&backups_dir)?;
         let now = Utc::now();
         let stamp = now.format("%Y%m%d-%H%M%S");
-        let zip_path = backups_dir.join(format!("{safe}-{stamp}.zip"));
-        let tmp_path = backups_dir.join(format!("{safe}-{stamp}.zip.onyx.tmp"));
+        let mut file_name = format!("{safe}-{stamp}.zip");
+        let mut zip_path = backups_dir.join(&file_name);
+        if zip_path.exists() {
+            let mut idx = 2u32;
+            loop {
+                let candidate = format!("{safe}-{stamp}-{idx}.zip");
+                let candidate_path = backups_dir.join(&candidate);
+                if !candidate_path.exists() {
+                    file_name = candidate;
+                    zip_path = candidate_path;
+                    break;
+                }
+                idx += 1;
+            }
+        }
+        let tmp_path = backups_dir.join(format!("{file_name}.onyx.tmp"));
 
         {
             let file = File::create(&tmp_path)?;
@@ -312,6 +326,7 @@ impl InstanceService {
 
         crate::storage::atomic::rename_with_retry(&tmp_path, &zip_path)?;
         let size_bytes = std::fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
+        self.prune_world_backups_for_folder(instance_id, &safe, &file_name);
 
         Ok(WorldBackupResult {
             folder_name: safe,
@@ -805,7 +820,7 @@ impl InstanceService {
     }
 }
 
-fn parse_world_dir(dir: &Path, folder_name: String, supports_quick_play: bool) -> WorldSummary {
+pub(super) fn parse_world_dir(dir: &Path, folder_name: String, supports_quick_play: bool) -> WorldSummary {
     let size_bytes = dir_size_bytes(dir);
     let icon_base64 = std::fs::read(dir.join("icon.png"))
         .ok()

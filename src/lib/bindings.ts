@@ -46,6 +46,11 @@ export const commands = {
 	instanceDelete: (id: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_delete", { id, moveToTrash }, options),
 	instanceOpenFolder: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_open_folder", { id }, options),
 	instanceClone: (sourceId: string, input: CloneInstanceInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<CloneInstanceResult_Serialize>("instance_clone", { sourceId, input, taskId, onProgress }, options),
+	instanceBackupCreate: (instanceId: string, input: CreateInstanceBackupInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceBackupEntry_Serialize>("instance_backup_create", { instanceId, input, taskId, onProgress }, options),
+	instanceBackupList: (instanceId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<InstanceBackupEntry_Serialize[]>("instance_backup_list", { instanceId }, options),
+	instanceBackupDelete: (instanceId: string, backupId: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_backup_delete", { instanceId, backupId, moveToTrash }, options),
+	instanceBackupRestore: (instanceId: string, input: RestoreInstanceBackupInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<RestoreInstanceBackupResult_Serialize>("instance_backup_restore", { instanceId, input, taskId, onProgress }, options),
+	instanceBackupPrune: (instanceId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PruneBackupsResult>("instance_backup_prune", { instanceId }, options),
 	instanceInspectArchive: (archivePath: string, options?: InvokeOptions) => __TAURI_INVOKE<InstanceArchiveInspectResult_Serialize>("instance_inspect_archive", { archivePath }, options),
 	instanceImportArchive: (archivePath: string, input: InstanceImportArchiveInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceImportArchiveResult_Serialize>("instance_import_archive", { archivePath, input, taskId, onProgress }, options),
 	instanceExportZip: (instanceId: string, input: InstanceExportZipInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceExportZipResult>("instance_export_zip", { instanceId, input, taskId, onProgress }, options),
@@ -62,6 +67,9 @@ export const commands = {
 	worldList: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldSummary_Serialize[]>("world_list", { instanceId }, options),
 	worldOpenFolder: (instanceId: string, folderName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_open_folder", { instanceId, folderName }, options),
 	worldBackup: (instanceId: string, folderName: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldBackupResult>("world_backup", { instanceId, folderName }, options),
+	worldListBackups: (instanceId: string, folderName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldBackupEntry[]>("world_list_backups", { instanceId, folderName }, options),
+	worldDeleteBackup: (instanceId: string, backupFileName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_delete_backup", { instanceId, backupFileName, moveToTrash }, options),
+	worldRestoreBackup: (instanceId: string, input: WorldRestoreInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldRestoreResult_Serialize>("world_restore_backup", { instanceId, input }, options),
 	worldDuplicate: (instanceId: string, folderName: string, newFolderName: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldSummary_Serialize>("world_duplicate", { instanceId, folderName, newFolderName }, options),
 	worldDelete: (instanceId: string, folderName: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("world_delete", { instanceId, folderName, moveToTrash }, options),
 	serverList: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<SavedServer_Serialize[]>("server_list", { instanceId }, options),
@@ -235,6 +243,26 @@ export type AuthErrorKind = { type: "msaCancelled" } | { type: "deviceCodeExpire
 	code: number | null,
 } } | { type: "noEntitlement" } | { type: "profileNotFound" } | { type: "offlineFallback" };
 
+export type BackupSettings = BackupSettings_Serialize | BackupSettings_Deserialize;
+
+export type BackupSettings_Deserialize = {
+	autoBackupBeforeModpackUpdate: boolean,
+	autoBackupBeforeVersionChange: boolean,
+	maxSnapshotsPerInstance: number,
+	maxWorldBackupsPerWorld: number,
+	maxTotalSizeMb?: number | null,
+	includeSavesInAutoBackup: boolean,
+};
+
+export type BackupSettings_Serialize = {
+	autoBackupBeforeModpackUpdate: boolean,
+	autoBackupBeforeVersionChange: boolean,
+	maxSnapshotsPerInstance: number,
+	maxWorldBackupsPerWorld: number,
+	maxTotalSizeMb: number | null,
+	includeSavesInAutoBackup: boolean,
+};
+
 export type CloneInstanceInput = CloneInstanceInput_Serialize | CloneInstanceInput_Deserialize;
 
 export type CloneInstanceInput_Deserialize = {
@@ -398,6 +426,20 @@ export type CoreError_Serialize = { code: "VALIDATION"; details: {
 	exitCode: number | null,
 	message: string,
 } } | { code: "CANCELLED" };
+
+export type CreateInstanceBackupInput = CreateInstanceBackupInput_Serialize | CreateInstanceBackupInput_Deserialize;
+
+export type CreateInstanceBackupInput_Deserialize = {
+	note?: string | null,
+	includeSaves?: boolean,
+	includeScreenshots?: boolean,
+};
+
+export type CreateInstanceBackupInput_Serialize = {
+	note: string | null,
+	includeSaves: boolean,
+	includeScreenshots: boolean,
+};
 
 export type CreateInstanceInput = CreateInstanceInput_Serialize | CreateInstanceInput_Deserialize;
 
@@ -764,6 +806,7 @@ export type GlobalSettings_Deserialize = {
 	network: NetworkSettings,
 	proxy: ProxySettings_Deserialize,
 	updates?: UpdateSettings_Deserialize,
+	backups?: BackupSettings_Deserialize,
 };
 
 export type GlobalSettings_Serialize = {
@@ -775,6 +818,7 @@ export type GlobalSettings_Serialize = {
 	network: NetworkSettings,
 	proxy: ProxySettings_Serialize,
 	updates: UpdateSettings_Serialize,
+	backups: BackupSettings_Serialize,
 };
 
 export type InstallModResult = InstallModResult_Serialize | InstallModResult_Deserialize;
@@ -868,6 +912,46 @@ export type InstanceArchiveInspectResult_Serialize = {
 	totalUncompressedBytes: number | null,
 	rootPrefix: string | null,
 };
+
+export type InstanceBackupEntry = InstanceBackupEntry_Serialize | InstanceBackupEntry_Deserialize;
+
+export type InstanceBackupEntry_Deserialize = {
+	id: string,
+	instanceId: string,
+	instanceName: string,
+	fileName: string,
+	backupPath: string,
+	reason: InstanceBackupReason,
+	note?: string | null,
+	minecraftVersion: string,
+	loader: LoaderKind,
+	loaderVersion?: string | null,
+	includesSaves: boolean,
+	includesScreenshots: boolean,
+	filesCount: number,
+	sizeBytes: number | null,
+	createdAtUtc: string,
+};
+
+export type InstanceBackupEntry_Serialize = {
+	id: string,
+	instanceId: string,
+	instanceName: string,
+	fileName: string,
+	backupPath: string,
+	reason: InstanceBackupReason,
+	note: string | null,
+	minecraftVersion: string,
+	loader: LoaderKind,
+	loaderVersion: string | null,
+	includesSaves: boolean,
+	includesScreenshots: boolean,
+	filesCount: number,
+	sizeBytes: number | null,
+	createdAtUtc: string,
+};
+
+export type InstanceBackupReason = "manual" | "beforeModpackUpdate" | "beforeVersionChange";
 
 export type InstanceContentCounts = {
 	modsEnabled: number,
@@ -1079,6 +1163,8 @@ export type InstanceOverview_Serialize = {
 	javaIsOverride: boolean,
 	supportsQuickPlay: boolean,
 };
+
+export type InstanceRestoreMode = "inPlace" | "asNewInstance";
 
 export type InstanceRunState = "idle" | "preparing" | "running" | "stopping" | "crashed";
 
@@ -2021,6 +2107,11 @@ export type ProxySettings_Serialize = {
 	passToJvm: boolean,
 };
 
+export type PruneBackupsResult = {
+	removedSnapshots: number,
+	freedBytes: number | null,
+};
+
 export type ReleaseChannel = "release" | "beta" | "alpha";
 
 export type ResolvedDependencyItem = ResolvedDependencyItem_Serialize | ResolvedDependencyItem_Deserialize;
@@ -2047,6 +2138,38 @@ export type ResolvedDependencyItem_Serialize = {
 	fileName: string | null,
 	alreadyInstalled: boolean,
 	disabledInInstance: boolean,
+};
+
+export type RestoreInstanceBackupInput = RestoreInstanceBackupInput_Serialize | RestoreInstanceBackupInput_Deserialize;
+
+export type RestoreInstanceBackupInput_Deserialize = {
+	backupId: string,
+	mode: InstanceRestoreMode,
+	newName?: string | null,
+	groupId?: string | null,
+};
+
+export type RestoreInstanceBackupInput_Serialize = {
+	backupId: string,
+	mode: InstanceRestoreMode,
+	newName: string | null,
+	groupId: string | null,
+};
+
+export type RestoreInstanceBackupResult = RestoreInstanceBackupResult_Serialize | RestoreInstanceBackupResult_Deserialize;
+
+export type RestoreInstanceBackupResult_Deserialize = {
+	manifest: InstanceManifest_Deserialize,
+	backupId: string,
+	mode: InstanceRestoreMode,
+	filesRestored: number,
+};
+
+export type RestoreInstanceBackupResult_Serialize = {
+	manifest: InstanceManifest_Serialize,
+	backupId: string,
+	mode: InstanceRestoreMode,
+	filesRestored: number,
 };
 
 export type SavedServer = SavedServer_Serialize | SavedServer_Deserialize;
@@ -2253,6 +2376,14 @@ export type WindowSettings = {
 	maximized: boolean,
 };
 
+export type WorldBackupEntry = {
+	fileName: string,
+	folderName: string,
+	backupPath: string,
+	sizeBytes: number | null,
+	createdAtUtc: string,
+};
+
 export type WorldBackupResult = {
 	folderName: string,
 	backupPath: string,
@@ -2261,6 +2392,36 @@ export type WorldBackupResult = {
 };
 
 export type WorldGameMode = "survival" | "creative" | "adventure" | "spectator" | "unknown";
+
+export type WorldRestoreInput = WorldRestoreInput_Serialize | WorldRestoreInput_Deserialize;
+
+export type WorldRestoreInput_Deserialize = {
+	backupFileName: string,
+	mode: WorldRestoreMode,
+	targetFolderName?: string | null,
+};
+
+export type WorldRestoreInput_Serialize = {
+	backupFileName: string,
+	mode: WorldRestoreMode,
+	targetFolderName: string | null,
+};
+
+export type WorldRestoreMode = "overwrite" | "newFolder";
+
+export type WorldRestoreResult = WorldRestoreResult_Serialize | WorldRestoreResult_Deserialize;
+
+export type WorldRestoreResult_Deserialize = {
+	world: WorldSummary_Deserialize,
+	backupFileName: string,
+	mode: WorldRestoreMode,
+};
+
+export type WorldRestoreResult_Serialize = {
+	world: WorldSummary_Serialize,
+	backupFileName: string,
+	mode: WorldRestoreMode,
+};
 
 export type WorldSummary = WorldSummary_Serialize | WorldSummary_Deserialize;
 

@@ -1530,6 +1530,12 @@ impl ContentService {
         let manifest = self.instances.get(instance_id)?;
         let existing_managed = manifest.managed_pack.clone();
 
+        let _ = self.instances.maybe_create_auto_backup(
+            instance_id,
+            crate::instance::InstanceBackupReason::BeforeModpackUpdate,
+            format!("Auto-backup antes de atualizar modpack '{}'", manifest.name),
+        );
+
         let (mrpack_path, temp_to_delete, resolved_project_id, resolved_version_id) =
             if let Some(local_path) = input
                 .local_mrpack_path
@@ -1805,7 +1811,7 @@ impl ContentService {
         save_mrpack_tracking(&instance_dir, &raw_index, &new_state)?;
 
         // Update instance MC version / loader / components and managed pack metadata.
-        self.instances.update(
+        self.instances.update_without_auto_backup(
             instance_id,
             UpdateInstanceInput {
                 minecraft_version: Some(mc_version),

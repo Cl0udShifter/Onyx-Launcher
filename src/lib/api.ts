@@ -11,6 +11,7 @@ import {
   type ContentInstallTarget_Deserialize,
   type ContentKind,
   type ContentQueueItem_Serialize,
+  type CreateInstanceBackupInput_Deserialize,
   type CreateInstanceInput_Deserialize,
   type CurseforgeApiKeyStatus,
   type CurseforgeBlockedFile_Deserialize,
@@ -36,6 +37,7 @@ import {
   type InstalledMod_Serialize,
   type InstalledModVersionsResponse_Serialize,
   type InstanceArchiveInspectResult_Serialize,
+  type InstanceBackupEntry_Serialize,
   type InstanceDependencyReport_Serialize,
   type InstanceExportZipInput_Deserialize,
   type InstanceExportZipResult,
@@ -84,7 +86,10 @@ import {
   type PackUpdateApplyInput,
   type PackUpdateCheckResponse_Serialize,
   type PlayerSkinLookupResult_Serialize,
+  type PruneBackupsResult,
   type ReleaseChannel,
+  type RestoreInstanceBackupInput_Deserialize,
+  type RestoreInstanceBackupResult_Serialize,
   type SavedServer_Serialize,
   type SavedServerInput,
   type ScreenshotEntry_Serialize,
@@ -97,7 +102,10 @@ import {
   type UpdateCheckResult_Serialize,
   type UpdateInstanceInput_Deserialize,
   type UpdateReleaseInfo_Deserialize,
+  type WorldBackupEntry,
   type WorldBackupResult,
+  type WorldRestoreInput_Deserialize,
+  type WorldRestoreResult_Serialize,
   type WorldSummary_Serialize,
 } from "./bindings";
 
@@ -344,6 +352,14 @@ let mockSettings: GlobalSettings_Serialize = {
     includePrerelease: false,
     skippedVersion: null,
     lastCheckedAtUtc: null,
+  },
+  backups: {
+    autoBackupBeforeModpackUpdate: true,
+    autoBackupBeforeVersionChange: true,
+    maxSnapshotsPerInstance: 5,
+    maxWorldBackupsPerWorld: 10,
+    maxTotalSizeMb: null,
+    includeSavesInAutoBackup: false,
   },
 };
 
@@ -928,6 +944,16 @@ export const api = {
             lastCheckedAtUtc: settings.updates.lastCheckedAtUtc ?? null,
           }
         : mockSettings.updates,
+      backups: settings.backups
+        ? {
+            autoBackupBeforeModpackUpdate: settings.backups.autoBackupBeforeModpackUpdate,
+            autoBackupBeforeVersionChange: settings.backups.autoBackupBeforeVersionChange,
+            maxSnapshotsPerInstance: settings.backups.maxSnapshotsPerInstance,
+            maxWorldBackupsPerWorld: settings.backups.maxWorldBackupsPerWorld,
+            maxTotalSizeMb: settings.backups.maxTotalSizeMb ?? null,
+            includeSavesInAutoBackup: settings.backups.includeSavesInAutoBackup,
+          }
+        : mockSettings.backups,
     };
     return structuredClone(mockSettings);
   },
@@ -4173,6 +4199,145 @@ export const api = {
       totalBytesCopied: 4_800_000,
       skippedLockedFiles: 0,
     };
+  },
+
+  async worldListBackups(
+    instanceId: string,
+    folderName: string | null = null,
+  ): Promise<WorldBackupEntry[]> {
+    if (isTauriRuntime()) return commands.worldListBackups(instanceId, folderName);
+    return [];
+  },
+
+  async worldDeleteBackup(
+    instanceId: string,
+    backupFileName: string,
+    moveToTrash = true,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.worldDeleteBackup(instanceId, backupFileName, moveToTrash);
+    }
+  },
+
+  async worldRestoreBackup(
+    instanceId: string,
+    input: WorldRestoreInput_Deserialize,
+  ): Promise<WorldRestoreResult_Serialize> {
+    if (isTauriRuntime()) return commands.worldRestoreBackup(instanceId, input);
+    const worlds = mockWorldsByInstance[instanceId] ?? [];
+    const fallbackWorld = worlds[0] ?? {
+      folderName: input.targetFolderName ?? "RestoredWorld",
+      name: input.targetFolderName ?? "Restored World",
+      gameMode: "survival" as const,
+      hardcore: false,
+      allowCommands: false,
+      lastPlayedAtUtc: new Date().toISOString(),
+      minecraftVersion: "1.21.4",
+      seed: null,
+      sizeBytes: 12_000_000,
+      iconBase64: null,
+      corrupted: false,
+      supportsQuickPlay: true,
+    };
+    return {
+      world: structuredClone(fallbackWorld),
+      backupFileName: input.backupFileName,
+      mode: input.mode,
+    };
+  },
+
+  async instanceBackupCreate(
+    instanceId: string,
+    input: CreateInstanceBackupInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<InstanceBackupEntry_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.instanceBackupCreate(instanceId, input, taskId, ch);
+    }
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    if (!inst) throw { code: "NOT_FOUND", details: { entity: "instance", id: instanceId } };
+    const id = `01JONYXSNAP${Date.now().toString(36).toUpperCase()}`;
+    onProgress({
+      taskId,
+      kind: "instance_backup",
+      step: "done",
+      state: "succeeded",
+      current: 1,
+      total: 1,
+      bytesPerSec: null,
+      message: `Snapshot da instancia '${inst.name}' concluido.`,
+    });
+    return {
+      id,
+      instanceId,
+      instanceName: inst.name,
+      fileName: `${id}.zip`,
+      backupPath: `backups/${instanceId}/${id}.zip`,
+      reason: "manual",
+      note: input.note ?? null,
+      minecraftVersion: inst.minecraftVersion,
+      loader: inst.loader,
+      loaderVersion: inst.loaderVersion,
+      includesSaves: input.includeSaves ?? true,
+      includesScreenshots: input.includeScreenshots ?? false,
+      filesCount: 24,
+      sizeBytes: 18_500_000,
+      createdAtUtc: new Date().toISOString(),
+    };
+  },
+
+  async instanceBackupList(instanceId: string | null = null): Promise<InstanceBackupEntry_Serialize[]> {
+    if (isTauriRuntime()) return commands.instanceBackupList(instanceId);
+    return [];
+  },
+
+  async instanceBackupDelete(
+    instanceId: string,
+    backupId: string,
+    moveToTrash = true,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      await commands.instanceBackupDelete(instanceId, backupId, moveToTrash);
+    }
+  },
+
+  async instanceBackupRestore(
+    instanceId: string,
+    input: RestoreInstanceBackupInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<RestoreInstanceBackupResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (msg) => onProgress(msg as TaskProgressEvent_Serialize);
+      return commands.instanceBackupRestore(instanceId, input, taskId, ch);
+    }
+    const inst = mockInstances.find((i) => i.id === instanceId);
+    if (!inst) throw { code: "NOT_FOUND", details: { entity: "instance", id: instanceId } };
+    onProgress({
+      taskId,
+      kind: "instance_restore",
+      step: "done",
+      state: "succeeded",
+      current: 1,
+      total: 1,
+      bytesPerSec: null,
+      message: `Instancia '${inst.name}' restaurada com sucesso.`,
+    });
+    return {
+      manifest: structuredClone(inst) as unknown as InstanceManifest_Serialize,
+      backupId: input.backupId,
+      mode: input.mode,
+      filesRestored: 24,
+    };
+  },
+
+  async instanceBackupPrune(instanceId: string | null = null): Promise<PruneBackupsResult> {
+    if (isTauriRuntime()) return commands.instanceBackupPrune(instanceId);
+    return { removedSnapshots: 0, freedBytes: 0 };
   },
 
   async curseforgeSetApiKey(apiKey: string | null): Promise<CurseforgeApiKeyStatus> {

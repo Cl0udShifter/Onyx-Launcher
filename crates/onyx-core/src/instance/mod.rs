@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod backups;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,11 @@ use crate::storage::{
 pub use assets::{
     InstanceLogFile, LogFileKind, SavedServer, SavedServerInput, ScreenshotEntry,
     ServerResourcePackPolicy, WorldBackupResult, WorldGameMode, WorldSummary,
+};
+pub use backups::{
+    CreateInstanceBackupInput, InstanceBackupEntry, InstanceBackupReason, InstanceRestoreMode,
+    PruneBackupsResult, RestoreInstanceBackupInput, RestoreInstanceBackupResult, WorldBackupEntry,
+    WorldRestoreInput, WorldRestoreMode, WorldRestoreResult,
 };
 
 pub const INSTANCE_SCHEMA_VERSION: u32 = 1;
@@ -617,7 +623,27 @@ impl InstanceService {
     }
 
     pub fn update(&self, id: &str, patch: UpdateInstanceInput) -> CoreResult<InstanceManifest> {
+        self.update_internal(id, patch, true)
+    }
+
+    pub(crate) fn update_without_auto_backup(
+        &self,
+        id: &str,
+        patch: UpdateInstanceInput,
+    ) -> CoreResult<InstanceManifest> {
+        self.update_internal(id, patch, false)
+    }
+
+    fn update_internal(
+        &self,
+        id: &str,
+        patch: UpdateInstanceInput,
+        allow_auto_backup: bool,
+    ) -> CoreResult<InstanceManifest> {
         let mut manifest = self.get(id)?;
+        let prev_mc = manifest.minecraft_version.clone();
+        let prev_loader = manifest.loader;
+        let prev_loader_ver = manifest.loader_version.clone();
         if let Some(name) = patch.name {
             let trimmed = name.trim();
             if trimmed.is_empty() {
@@ -693,6 +719,19 @@ impl InstanceService {
                 });
             }
             manifest.components = components;
+            let version_or_loader_changed = manifest.minecraft_version != prev_mc
+                || manifest.loader != prev_loader
+                || manifest.loader_version != prev_loader_ver;
+            if allow_auto_backup && version_or_loader_changed {
+                let _ = self.maybe_create_auto_backup(
+                    id,
+                    InstanceBackupReason::BeforeVersionChange,
+                    format!(
+                        "Auto-backup antes de alterar {prev_mc}/{prev_loader:?} -> {}/{:?}",
+                        manifest.minecraft_version, manifest.loader
+                    ),
+                );
+            }
         }
         if let Some(overrides) = patch.overrides {
             if let Some(mem) = &overrides.memory
@@ -1074,7 +1113,7 @@ fn count_pack_entries(dir: &std::path::Path) -> u32 {
         .unwrap_or(0)
 }
 
-const CLONE_EXCLUDED_TOP_ENTRIES: &[&str] = &[
+pub(super) const CLONE_EXCLUDED_TOP_ENTRIES: &[&str] = &[
     "logs",
     "crash-reports",
     "natives",

@@ -7080,3 +7080,257 @@ async fn instance_clone_granular_filters_playtime_metadata_and_running_instance(
     ));
     assert_eq!(core.instances.list().unwrap().len(), count_before);
 }
+
+#[tokio::test]
+async fn backups_world_restore_instance_snapshots_auto_triggers_and_retention() {
+    use onyx_core::instance::{
+        CreateInstanceBackupInput, InstanceBackupReason, InstanceRestoreMode, InstanceRunState,
+        RestoreInstanceBackupInput, UpdateInstanceInput, WorldRestoreInput, WorldRestoreMode,
+    };
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let (_dir, core) = setup_test_core();
+
+    // Configure strict retention policy for testing
+    let mut settings = core.get_settings().unwrap();
+    settings.backups.max_world_backups_per_world = 2;
+    settings.backups.max_snapshots_per_instance = 2;
+    settings.backups.auto_backup_before_version_change = true;
+    settings.backups.include_saves_in_auto_backup = false;
+    core.update_settings(settings).unwrap();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "BackupTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            icon_key: None,
+            group_id: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let game_root = core.paths.instance_game_root(&inst.id);
+    let world_dir = game_root.join("saves").join("MyWorld");
+    std::fs::create_dir_all(&world_dir).unwrap();
+    std::fs::write(world_dir.join("level.dat"), b"original-world-v1").unwrap();
+    std::fs::write(world_dir.join("marker.txt"), b"v1").unwrap();
+    std::fs::create_dir_all(game_root.join("mods")).unwrap();
+    std::fs::write(game_root.join("mods").join("sodium.jar"), b"sodium-v1").unwrap();
+    std::fs::create_dir_all(game_root.join("logs")).unwrap();
+    std::fs::write(game_root.join("logs").join("latest.log"), b"log").unwrap();
+
+    // 1. World backup + retention pruning (3 backups created, max_world_backups_per_world == 2)
+    let _b1 = core.instances.backup_world(&inst.id, "MyWorld").unwrap();
+    let _b2 = core.instances.backup_world(&inst.id, "MyWorld").unwrap();
+    let b3 = core.instances.backup_world(&inst.id, "MyWorld").unwrap();
+    let world_backups = core
+        .instances
+        .list_world_backups(&inst.id, Some("MyWorld"))
+        .unwrap();
+    assert_eq!(world_backups.len(), 2);
+    let latest_backup_name = std::path::Path::new(&b3.backup_path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    assert!(world_backups.iter().any(|e| e.file_name == latest_backup_name));
+
+    // Mutate world on disk, then restore in NewFolder mode (original untouched)
+    std::fs::write(world_dir.join("marker.txt"), b"v2-mutated").unwrap();
+    let restored_new = core
+        .instances
+        .restore_world_backup(
+            &inst.id,
+            WorldRestoreInput {
+                backup_file_name: latest_backup_name.clone(),
+                mode: WorldRestoreMode::NewFolder,
+                target_folder_name: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(restored_new.world.folder_name, "MyWorld (Restored)");
+    assert_eq!(
+        std::fs::read(game_root.join("saves/MyWorld (Restored)/marker.txt")).unwrap(),
+        b"v1"
+    );
+    assert_eq!(std::fs::read(world_dir.join("marker.txt")).unwrap(), b"v2-mutated");
+
+    // Running guard blocks world restore
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Running);
+    assert!(matches!(
+        core.instances.restore_world_backup(
+            &inst.id,
+            WorldRestoreInput {
+                backup_file_name: latest_backup_name.clone(),
+                mode: WorldRestoreMode::Overwrite,
+                target_folder_name: None,
+            },
+        ),
+        Err(CoreError::Conflict { .. })
+    ));
+    core.instances
+        .set_run_state(&inst.id, InstanceRunState::Idle);
+
+    // Overwrite mode restores MyWorld back to v1
+    let restored_ov = core
+        .instances
+        .restore_world_backup(
+            &inst.id,
+            WorldRestoreInput {
+                backup_file_name: latest_backup_name.clone(),
+                mode: WorldRestoreMode::Overwrite,
+                target_folder_name: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(restored_ov.world.folder_name, "MyWorld");
+    assert_eq!(std::fs::read(world_dir.join("marker.txt")).unwrap(), b"v1");
+
+    // Path traversal zip in backups/ is rejected cleanly
+    let evil_zip_path = core.paths.instance_backups_dir(&inst.id).join("evil.zip");
+    {
+        let f = std::fs::File::create(&evil_zip_path).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        z.start_file("../escape.txt", SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"boom").unwrap();
+        z.finish().unwrap();
+    }
+    assert!(matches!(
+        core.instances.restore_world_backup(
+            &inst.id,
+            WorldRestoreInput {
+                backup_file_name: "evil.zip".to_string(),
+                mode: WorldRestoreMode::NewFolder,
+                target_folder_name: Some("EvilTarget".to_string()),
+            },
+        ),
+        Err(CoreError::Validation { .. })
+    ));
+    core.instances
+        .delete_world_backup(&inst.id, "evil.zip", false)
+        .unwrap();
+
+    // 2. Manual instance snapshot (with saves) + AsNewInstance restore
+    let snap_manual = core
+        .instances
+        .create_instance_backup(
+            &inst.id,
+            CreateInstanceBackupInput {
+                note: Some("Antes de testar shaders".to_string()),
+                include_saves: true,
+                include_screenshots: false,
+            },
+            InstanceBackupReason::Manual,
+            "t-snap-1",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(snap_manual.reason, InstanceBackupReason::Manual);
+    assert!(snap_manual.includes_saves);
+    assert!(std::path::Path::new(&snap_manual.backup_path).is_file());
+
+    let as_new = core
+        .instances
+        .restore_instance_backup(
+            &inst.id,
+            RestoreInstanceBackupInput {
+                backup_id: snap_manual.id.clone(),
+                mode: InstanceRestoreMode::AsNewInstance,
+                new_name: Some("Restored Copy".to_string()),
+                group_id: None,
+            },
+            "t-restore-new",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .unwrap();
+    assert_ne!(as_new.manifest.id, inst.id);
+    assert_eq!(as_new.manifest.name, "Restored Copy");
+    assert!(
+        core.paths
+            .instance_game_root(&as_new.manifest.id)
+            .join("mods/sodium.jar")
+            .is_file()
+    );
+
+    // 3. Auto-backup triggered before changing MC version/loader (include_saves_in_auto_backup == false)
+    core.instances
+        .update(
+            &inst.id,
+            UpdateInstanceInput {
+                minecraft_version: Some("1.21.5".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let snaps = core.instances.list_instance_backups(Some(&inst.id)).unwrap();
+    assert_eq!(snaps.len(), 2);
+    let auto_snap = snaps
+        .iter()
+        .find(|s| s.reason == InstanceBackupReason::BeforeVersionChange)
+        .expect("auto backup before version change should exist");
+    assert_eq!(auto_snap.minecraft_version, "1.21.4");
+    assert!(!auto_snap.includes_saves);
+
+    // Mutate world + remove mod, then restore auto_snap InPlace:
+    // MC version returns to 1.21.4, mod returns, AND current world marker is preserved because auto_snap had includes_saves == false!
+    std::fs::write(world_dir.join("marker.txt"), b"progress-after-update").unwrap();
+    std::fs::remove_file(game_root.join("mods/sodium.jar")).unwrap();
+    let restored_in_place = core
+        .instances
+        .restore_instance_backup(
+            &inst.id,
+            RestoreInstanceBackupInput {
+                backup_id: auto_snap.id.clone(),
+                mode: InstanceRestoreMode::InPlace,
+                new_name: None,
+                group_id: None,
+            },
+            "t-restore-inplace",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(restored_in_place.manifest.id, inst.id);
+    assert_eq!(restored_in_place.manifest.minecraft_version, "1.21.4");
+    assert!(game_root.join("mods/sodium.jar").is_file());
+    assert_eq!(
+        std::fs::read(world_dir.join("marker.txt")).unwrap(),
+        b"progress-after-update"
+    );
+
+    // 4. Retention pruning on 3rd snapshot keeps max_snapshots_per_instance == 2
+    let _snap3 = core
+        .instances
+        .create_instance_backup(
+            &inst.id,
+            CreateInstanceBackupInput::default(),
+            InstanceBackupReason::Manual,
+            "t-snap-3",
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .unwrap();
+    let snaps_after = core.instances.list_instance_backups(Some(&inst.id)).unwrap();
+    assert_eq!(snaps_after.len(), 2);
+
+    // Delete one snapshot cleanly
+    core.instances
+        .delete_instance_backup(&inst.id, &snaps_after[0].id, false)
+        .unwrap();
+    assert_eq!(
+        core.instances
+            .list_instance_backups(Some(&inst.id))
+            .unwrap()
+            .len(),
+        1
+    );
+}

@@ -163,6 +163,30 @@ impl Default for UpdateSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct BackupSettings {
+    pub auto_backup_before_modpack_update: bool,
+    pub auto_backup_before_version_change: bool,
+    pub max_snapshots_per_instance: u32,
+    pub max_world_backups_per_world: u32,
+    pub max_total_size_mb: Option<u32>,
+    pub include_saves_in_auto_backup: bool,
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self {
+            auto_backup_before_modpack_update: true,
+            auto_backup_before_version_change: true,
+            max_snapshots_per_instance: 5,
+            max_world_backups_per_world: 10,
+            max_total_size_mb: None,
+            include_saves_in_auto_backup: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct GlobalSettings {
     pub schema_version: u32,
     pub memory: MemorySettings,
@@ -173,6 +197,8 @@ pub struct GlobalSettings {
     pub proxy: ProxySettings,
     #[serde(default)]
     pub updates: UpdateSettings,
+    #[serde(default)]
+    pub backups: BackupSettings,
 }
 
 impl Default for GlobalSettings {
@@ -186,6 +212,7 @@ impl Default for GlobalSettings {
             network: NetworkSettings::default(),
             proxy: ProxySettings::default(),
             updates: UpdateSettings::default(),
+            backups: BackupSettings::default(),
         }
     }
 }
@@ -227,6 +254,12 @@ impl GlobalSettings {
             return Err(CoreError::validation(
                 Some("updates.checkIntervalHours".to_string()),
                 "checkIntervalHours must be greater than zero",
+            ));
+        }
+        if self.backups.max_total_size_mb == Some(0) {
+            return Err(CoreError::validation(
+                Some("backups.maxTotalSizeMb".to_string()),
+                "maxTotalSizeMb must be greater than zero when set",
             ));
         }
         if matches!(self.proxy.kind, ProxyKind::Http | ProxyKind::Socks5)

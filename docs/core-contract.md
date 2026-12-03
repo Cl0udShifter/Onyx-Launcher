@@ -69,6 +69,7 @@ Subtipos de erro:
 - `network`: `{ maxConcurrentDownloads: u8, requestTimeoutSecs: u64, retryLimit: u8 }`
 - `proxy`: `{ kind: "none" | "system" | "http" | "socks5", host: Option<String>, port: Option<u16>, username: Option<String>, passwordSecretKey: Option<String>, passToJvm: bool }`
 - `updates`: `{ autoCheck: bool, checkIntervalHours: u32, includePrerelease: bool, skippedVersion: Option<String>, lastCheckedAtUtc: Option<String> }`
+- `backups`: `{ autoBackupBeforeModpackUpdate: bool, autoBackupBeforeVersionChange: bool, maxSnapshotsPerInstance: u32, maxWorldBackupsPerWorld: u32, maxTotalSizeMb: Option<u32>, includeSavesInAutoBackup: bool }` (padrões: `true`, `true`, `5`, `10`, `null`, `false`; `0` em `maxSnapshotsPerInstance`/`maxWorldBackupsPerWorld` significa ilimitado)
 
 ### 4.2 Autenticação, Contas, Skins e Capes
 - `AccountCape`: `{ id: String, alias: String, url: String, active: bool, texturePath: Option<String> }`
@@ -250,6 +251,18 @@ Subtipos de erro:
 - `WorldGameMode`: `"survival" | "creative" | "adventure" | "spectator" | "unknown"`
 - `WorldSummary`: `{ folderName: String, name: String, gameMode: WorldGameMode, hardcore: bool, allowCommands: bool, lastPlayedAtUtc: Option<String>, minecraftVersion: Option<String>, seed: Option<String>, sizeBytes: u64, iconBase64: Option<String>, corrupted: bool, supportsQuickPlay: bool }`
 - `WorldBackupResult`: `{ folderName: String, backupPath: String, sizeBytes: u64, createdAtUtc: String }`
+- `WorldBackupEntry`: `{ fileName: String, folderName: String, backupPath: String, sizeBytes: u64, createdAtUtc: String }`
+- `WorldRestoreMode`: `"overwrite" | "newFolder"`
+- `WorldRestoreInput`: `{ backupFileName: String, mode: WorldRestoreMode, targetFolderName?: Option<String> }`
+- `WorldRestoreResult`: `{ world: WorldSummary, backupFileName: String, mode: WorldRestoreMode }`
+- **Snapshots de Instância (`<dataDir>/backups/<instanceId>/`)**:
+  - `InstanceBackupReason`: `"manual" | "beforeModpackUpdate" | "beforeVersionChange"`
+  - `InstanceBackupEntry`: `{ id: String, instanceId: String, instanceName: String, fileName: String, backupPath: String, reason: InstanceBackupReason, note: Option<String>, minecraftVersion: String, loader: LoaderKind, loaderVersion: Option<String>, includesSaves: bool, includesScreenshots: bool, filesCount: u32, sizeBytes: u64, createdAtUtc: String }`
+  - `CreateInstanceBackupInput`: `{ note?: Option<String>, includeSaves?: bool, includeScreenshots?: bool }` (padrões: `includeSaves: true`, `includeScreenshots: false`)
+  - `InstanceRestoreMode`: `"inPlace" | "asNewInstance"`
+  - `RestoreInstanceBackupInput`: `{ backupId: String, mode: InstanceRestoreMode, newName?: Option<String>, groupId?: Option<String> }`
+  - `RestoreInstanceBackupResult`: `{ manifest: InstanceManifest, backupId: String, mode: InstanceRestoreMode, filesRestored: u32 }`
+  - `PruneBackupsResult`: `{ removedSnapshots: u32, freedBytes: u64 }`
 - `ServerResourcePackPolicy`: `"prompt" | "enabled" | "disabled"`
 - `SavedServer`: `{ index: u32, name: String, ip: String, iconBase64: Option<String>, resourcePackPolicy: ServerResourcePackPolicy }`
 - `SavedServerInput`: `{ name: String, ip: String, resourcePackPolicy: ServerResourcePackPolicy }`
@@ -311,6 +324,11 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 - `instance_delete(id: String, move_to_trash: bool) -> ()`
 - `instance_open_folder(id: String) -> ()`
 - `instance_clone(source_id: String, input: CloneInstanceInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> CloneInstanceResult` (duplica a instância com seleção granular de pastas/arquivos, preserva overrides, `managedPack` + pastas `mrpack/`/`flame/`, histórico de playtime (`totalPlaytimeSecs`, `lastLaunchedAtUtc` e `playtime_sessions`) e registros `content_index` no SQLite dos tipos incluídos; permitido mesmo com a instância de origem rodando ignorando `session.lock` e arquivos bloqueados em `skippedLockedFiles`; suporta `task_cancel` com rollback automático)
+- `instance_backup_create(instance_id: String, input: CreateInstanceBackupInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceBackupEntry` (gera snapshot `.zip` atômico em `<dataDir>/backups/<instanceId>/<id>.zip` + `<id>.meta.json` com `instance.json`, `mrpack/`/`flame/` e `minecraft/` excluindo caches/logs/`session.lock`, e aplica política de retenção preservando o snapshot recém-criado; também é disparado automaticamente antes de alterar versão MC/loader ou atualizar modpack quando habilitado em `settings.backups`)
+- `instance_backup_list(instance_id: Option<String>) -> Vec<InstanceBackupEntry>` (lista snapshots ordenados do mais recente para o mais antigo, de uma instância específica ou de todas quando `null`)
+- `instance_backup_delete(instance_id: String, backup_id: String, move_to_trash: bool) -> ()` (remove `.zip` e `.meta.json` do snapshot)
+- `instance_backup_restore(instance_id: String, input: RestoreInstanceBackupInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> RestoreInstanceBackupResult` (valida path traversal no `.zip`; em `"inPlace"`, bloqueia se a instância estiver rodando, faz rollback automático em erro/cancelamento e preserva `saves/`/`screenshots/` atuais quando o snapshot não os incluiu; em `"asNewInstance"`, cria nova instância com novo ULID sem tocar na original)
+- `instance_backup_prune(instance_id: Option<String>) -> PruneBackupsResult` (executa poda manual segundo `settings.backups.maxSnapshotsPerInstance` e `maxTotalSizeMb`)
 - `instance_inspect_archive(archive_path: String) -> InstanceArchiveInspectResult` (detecta automaticamente `.zip` Onyx `instance.json`, Prism/MultiMC `instance.cfg` + `mmc-pack.json`, Modrinth `modrinth.index.json` ou CurseForge `manifest.json`, inclusive em subpasta raiz, validando contra path traversal; para CurseForge, retorna `supported: true` quando há API key configurada)
 - `instance_import_archive(archive_path: String, input: InstanceImportArchiveInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceImportArchiveResult` (importa `.zip` Onyx, Prism/MultiMC convertendo overrides portáveis e normalizando `.minecraft/` legado para `minecraft/`, delega `.mrpack` para o motor Modrinth e delega `.zip` CurseForge para `curseforge_import_modpack` retornando `blockedFiles` se houver arquivos bloqueados; sempre gera novo ULID, zera playtime e sanitiza `javaPath`/`accountId`; rollback automático em falha/cancelamento)
 - `instance_export_zip(instance_id: String, input: InstanceExportZipInput, task_id: String, on_progress: Channel<TaskProgressEvent>) -> InstanceExportZipResult` (exporta `.zip` Onyx com filtros booleanos de pastas/arquivos + `excludePaths`, sanitizando playtime, `javaPath` e `accountId`, escrita atômica `.onyx.tmp`; bloqueia com `CoreError::Conflict` se a instância estiver rodando)
@@ -330,7 +348,10 @@ Todos retornam `CoreResult<T>` e são exportados automaticamente em `src/lib/bin
 ### Mundos, Servidores e Capturas de Tela
 - `world_list(instance_id: String) -> Vec<WorldSummary>` (lê `saves/*/level.dat` via NBT gzip + `icon.png`; mundos corrompidos retornam `corrupted: true` com fallback seguro)
 - `world_open_folder(instance_id: String, folder_name: String) -> ()`
-- `world_backup(instance_id: String, folder_name: String) -> WorldBackupResult` (gera backup `.zip` atômico em `<instanceDir>/backups/`)
+- `world_backup(instance_id: String, folder_name: String) -> WorldBackupResult` (gera backup `.zip` atômico em `<instanceDir>/backups/` e aplica retenção `settings.backups.maxWorldBackupsPerWorld`)
+- `world_list_backups(instance_id: String, folder_name: Option<String>) -> Vec<WorldBackupEntry>` (lista backups `.zip` em `<instanceDir>/backups/` ordenados do mais recente para o mais antigo, opcionalmente filtrados por mundo)
+- `world_delete_backup(instance_id: String, backup_file_name: String, move_to_trash: bool) -> ()`
+- `world_restore_backup(instance_id: String, input: WorldRestoreInput) -> WorldRestoreResult` (restaura backup `.zip` de mundo em modo `"overwrite"` com rollback automático em erro ou `"newFolder"` sem tocar no mundo atual; valida path traversal no `.zip` e bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `world_duplicate(instance_id: String, folder_name: String, new_folder_name: String) -> WorldSummary` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `world_delete(instance_id: String, folder_name: String, move_to_trash: bool) -> ()` (bloqueia com `CoreError::Conflict` se a instância estiver rodando)
 - `server_list(instance_id: String) -> Vec<SavedServer>` (lê `servers.dat` NBT)
