@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  Copy,
   FileArchive,
   Loader2,
   RotateCcw,
@@ -19,6 +20,7 @@ import type {
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { INSTANCE_ICON_KEYS, InstanceCrestIcon } from "../../components/BrandIcons";
+import { CloneInstanceModal } from "../../components/CloneInstanceModal";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ExportInstanceModal } from "../../components/ExportInstanceModal";
 
@@ -26,6 +28,7 @@ interface InstanceSettingsViewProps {
   instance: InstanceSummary_Serialize;
   globalSettings: GlobalSettings_Serialize | null;
   onUpdated: () => void;
+  onOpenCloned?: (manifest: InstanceManifest_Serialize) => void;
   onDeleted: (id: string) => void;
   onNotify: (
     title: string,
@@ -49,6 +52,7 @@ export function InstanceSettingsView({
   instance,
   globalSettings,
   onUpdated,
+  onOpenCloned,
   onDeleted,
   onNotify,
 }: InstanceSettingsViewProps) {
@@ -91,6 +95,7 @@ export function InstanceSettingsView({
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [cloneModalOpen, setCloneModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
@@ -651,6 +656,41 @@ export function InstanceSettingsView({
           </div>
         </div>
       </section>
+
+      {/* Clone Instance */}
+      <section className="onyx-facet rounded-xl border border-onyx-border bg-onyx-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Copy size={16} className="mt-0.5 shrink-0 text-onyx-accent" />
+            <div>
+              <h3 className="text-xs font-semibold text-onyx-ink">Clonar Instancia</h3>
+              <p className="text-xs text-onyx-secondary">
+                Crie uma copia desta instancia escolhendo exatamente quais pastas e arquivos incluir.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setCloneModalOpen(true)}
+            className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent"
+          >
+            <Copy size={13} />
+            <span>Clonar Instancia</span>
+          </button>
+        </div>
+      </section>
+
+      <CloneInstanceModal
+        open={cloneModalOpen}
+        instanceId={instance.id}
+        instanceName={name.trim() || instance.name}
+        instanceIconKey={iconKey}
+        isRunning={isRunning}
+        onClose={() => setCloneModalOpen(false)}
+        onCloned={() => onUpdated()}
+        onOpenCloned={(m) => onOpenCloned?.(m)}
+      />
 
       {/* Export Instance */}
       <section className="onyx-facet rounded-xl border border-onyx-border bg-onyx-surface p-5">

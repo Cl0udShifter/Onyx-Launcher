@@ -1,6 +1,7 @@
 import type {
   ContentQueueItem_Serialize,
   GlobalSettings_Serialize,
+  InstanceManifest_Serialize,
   InstanceSummary_Serialize,
   LaunchMode,
   LogEntry_Serialize,
@@ -37,6 +38,7 @@ interface InstancePageProps {
   onCancelQueueItem: (taskId: string) => void;
   onClearFinishedQueue: (instanceId: string | null) => void;
   onUpdated: () => void;
+  onOpenCloned?: (manifest: InstanceManifest_Serialize) => void;
   onDeleted: (id: string) => void;
   onNotify: (
     title: string,
@@ -68,6 +70,7 @@ export function InstancePage({
   onCancelQueueItem,
   onClearFinishedQueue,
   onUpdated,
+  onOpenCloned,
   onDeleted,
   onNotify,
 }: InstancePageProps) {
@@ -180,6 +183,7 @@ export function InstancePage({
           instance={instance}
           globalSettings={globalSettings}
           onUpdated={onUpdated}
+          onOpenCloned={onOpenCloned}
           onDeleted={onDeleted}
           onNotify={onNotify}
         />

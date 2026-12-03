@@ -746,6 +746,12 @@ export function App() {
                 }
               }}
               onUpdated={refreshInstances}
+              onOpenCloned={(manifest) => {
+                refreshInstances();
+                setActiveInstanceId(manifest.id);
+                setInstanceTab("overview");
+                setBrowsingModrinth(false);
+              }}
               onDeleted={(id) => {
                 const removed = instances.find((i) => i.id === id);
                 setInstances((prev) => prev.filter((i) => i.id !== id));
