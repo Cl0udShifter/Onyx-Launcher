@@ -51,10 +51,10 @@ const SkinsScreen = lazy(() =>
 );
 
 const ROUTE_TITLES: Record<AppRoute, { title: string; subtitle: string }> = {
-  library: { title: "Biblioteca", subtitle: "Instancias e lancamento rapido" },
+  library: { title: "Biblioteca", subtitle: "Instâncias e lançamento rápido" },
   skins: { title: "Skins e Capes", subtitle: "Visualizador 3D, biblioteca local e perfil" },
-  java: { title: "Java Runtimes", subtitle: "Deteccao local e instalacao Temurin" },
-  settings: { title: "Configuracoes", subtitle: "Preferencias globais, rede e contas" },
+  java: { title: "Java Runtimes", subtitle: "Detecção local e instalação Temurin" },
+  settings: { title: "Configurações", subtitle: "Preferências globais, rede e contas" },
 };
 
 const INSTANCE_TAB_TITLES: Record<InstanceTab, string> = {
@@ -67,7 +67,7 @@ const INSTANCE_TAB_TITLES: Record<InstanceTab, string> = {
   shaders: "Shaders",
   datapacks: "Data Packs",
   screenshots: "Capturas de Tela",
-  settings: "Configuracoes",
+  settings: "Configurações",
 };
 
 export function App() {
@@ -193,6 +193,13 @@ export function App() {
     },
     [finalizeToast],
   );
+
+  const flushPendingToastCommits = useCallback(() => {
+    const pendingIds = Object.keys(toastCommitsRef.current);
+    for (const id of pendingIds) {
+      finalizeToast(id, true);
+    }
+  }, [finalizeToast]);
 
   const undoToast = useCallback((id: string) => {
     const timer = toastTimersRef.current[id];
@@ -535,7 +542,7 @@ export function App() {
               pushToast(
                 "warn",
                 "Conta iniciada em modo offline",
-                `${updatedAcc.username} entrou em fallback offline por falha temporaria de autenticacao.`,
+                `${updatedAcc.username} entrou em fallback offline por falha temporária de autenticação.`,
                 { type: "open_accounts", label: "Abrir Contas" },
               );
             }
@@ -571,8 +578,8 @@ export function App() {
       if (!target) {
         pushToast(
           "warn",
-          "Instancia nao encontrada",
-          `Nenhuma instancia correspondente a "${targetKey}".`,
+          "Instância não encontrada",
+          `Nenhuma instância correspondente a "${targetKey}".`,
         );
         return;
       }
@@ -876,7 +883,7 @@ export function App() {
               </h1>
               <span className="hidden text-xs text-onyx-muted md:inline">
                 {route === "library"
-                  ? `${instances.length} ${instances.length === 1 ? "instancia" : "instancias"}`
+                  ? `${instances.length} ${instances.length === 1 ? "instância" : "instâncias"}`
                   : headerInfo.subtitle}
               </span>
             </div>
@@ -900,7 +907,7 @@ export function App() {
               className="anim-btn flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
             >
               <Search size={13} className="text-onyx-accent" />
-              <span className="hidden lg:inline">Comandos rapidos...</span>
+              <span className="hidden lg:inline">Comandos rápidos...</span>
               <kbd className="font-mono-tech rounded border border-onyx-border bg-onyx-canvas px-1.5 py-0.5 text-[10px] text-onyx-muted">
                 Ctrl+K
               </kbd>
@@ -911,7 +918,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => handleOpenFolder(activeInstance.id)}
-                  title="Abrir pasta da instancia"
+                  title="Abrir pasta da instância"
                   className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
                 >
                   <FolderOpen size={14} />
@@ -932,7 +939,7 @@ export function App() {
                 className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
               >
                 <Plus size={14} strokeWidth={2.2} />
-                <span>Nova Instancia</span>
+                <span>Nova Instância</span>
               </button>
             )}
           </div>
@@ -953,7 +960,10 @@ export function App() {
               tab={instanceTab}
               initialDataPackWorld={dataPackWorldFolder}
               browsingModrinth={browsingModrinth}
-              onSetBrowsingModrinth={setBrowsingModrinth}
+              onSetBrowsingModrinth={(open) => {
+                if (open) flushPendingToastCommits();
+                setBrowsingModrinth(open);
+              }}
               onOpenWorldDataPacks={(worldFolder) => {
                 setBrowsingModrinth(false);
                 setDataPackWorldFolder(worldFolder);
@@ -1004,7 +1014,7 @@ export function App() {
                 setInstances((prev) => prev.filter((i) => i.id !== id));
                 setActiveInstanceId(null);
                 setRoute("library");
-                notifyAction("Instancia removida", removed?.name, {
+                notifyAction("Instância removida", removed?.name, {
                   onUndo: () => {
                     if (removed) {
                       setInstances((prev) => [removed, ...prev]);

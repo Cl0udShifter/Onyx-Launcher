@@ -232,21 +232,21 @@ export function PackVersionSwitchModal({
           {loading ? (
             <div className="flex h-44 items-center justify-center text-xs text-onyx-muted">
               <Loader2 size={16} className="spin-fast mr-2 text-onyx-accent" />
-              Buscando versoes compativeis no Modrinth...
+              Buscando versões compatíveis no Modrinth...
             </div>
           ) : data && !data.recognized ? (
             <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-onyx-border bg-onyx-surface/60 py-10 text-center">
               <HelpCircle size={22} className="text-onyx-muted" />
               <p className="text-xs font-semibold text-onyx-ink">
-                Arquivo nao encontrado no Modrinth
+                Arquivo não encontrado no Modrinth
               </p>
               <p className="max-w-sm text-xs text-onyx-muted">
-                O hash SHA-512 deste pacote nao corresponde a nenhuma versao publicada no Modrinth.
+                O hash SHA-512 deste pacote não corresponde a nenhuma versão publicada no Modrinth.
               </p>
             </div>
           ) : data && data.versions.length === 0 ? (
             <div className="flex h-40 items-center justify-center text-xs text-onyx-muted">
-              Nenhuma versao compativel encontrada para esta versao do Minecraft.
+              Nenhuma versão compatível encontrada para esta versão do Minecraft.
             </div>
           ) : (
             (data?.versions ?? []).map((ver) => {
@@ -336,7 +336,7 @@ export function PackVersionSwitchModal({
         {/* Footer */}
         <div className="flex items-center justify-between gap-2 border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3">
           <span className="text-[11px] text-onyx-muted">
-            {isRunning ? "Feche a instancia para trocar a versao." : ""}
+            {isRunning ? "Feche a instância para trocar a versão." : ""}
           </span>
           <button
             type="button"

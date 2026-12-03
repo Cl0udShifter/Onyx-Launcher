@@ -32,7 +32,7 @@ interface CommandPaletteProps {
 
 interface PaletteItem {
   id: string;
-  group: "Instancias" | "Acoes" | "Contas";
+  group: "Instâncias" | "Ações" | "Contas";
   label: string;
   meta: string;
   icon: typeof Play;
@@ -86,7 +86,7 @@ export function CommandPalette({
       ) {
         list.push({
           id: `inst_${inst.id}`,
-          group: "Instancias",
+          group: "Instâncias",
           label: inst.name,
           meta: `${inst.minecraftVersion} · ${loader}`,
           icon: inst.runState === "running" ? Terminal : Play,
@@ -104,8 +104,8 @@ export function CommandPalette({
     const actions: PaletteItem[] = [
       {
         id: "act_new",
-        group: "Acoes",
-        label: "Criar nova instancia",
+        group: "Ações",
+        label: "Criar nova instância",
         meta: "Minecraft 1.6+ / Fabric / NeoForge / Forge / Quilt",
         icon: Plus,
         onSelect: () => {
@@ -115,9 +115,9 @@ export function CommandPalette({
       },
       {
         id: "act_lib",
-        group: "Acoes",
-        label: "Ir para Biblioteca de Instancias",
-        meta: "Navegacao",
+        group: "Ações",
+        label: "Ir para Biblioteca de Instâncias",
+        meta: "Navegação",
         icon: LayoutGrid,
         onSelect: () => {
           onClose();
@@ -126,7 +126,7 @@ export function CommandPalette({
       },
       {
         id: "act_java",
-        group: "Acoes",
+        group: "Ações",
         label: "Gerenciar Java Runtimes",
         meta: "Detectar ou baixar Temurin 8 / 17 / 21",
         icon: Cpu,
@@ -137,10 +137,10 @@ export function CommandPalette({
       },
       {
         id: "act_updates",
-        group: "Acoes",
+        group: "Ações",
         label: updateAvailableVersion
           ? `Atualizar Onyx Launcher para v${updateAvailableVersion}`
-          : "Verificar atualizacoes do Onyx Launcher",
+          : "Verificar atualizações do Onyx Launcher",
         meta: "GitHub Releases",
         icon: ArrowUpCircle,
         onSelect: () => {
@@ -150,9 +150,9 @@ export function CommandPalette({
       },
       {
         id: "act_settings",
-        group: "Acoes",
-        label: "Abrir Configuracoes Globais",
-        meta: "Memoria, rede, proxy e contas",
+        group: "Ações",
+        label: "Abrir Configurações Globais",
+        meta: "Memória, rede, proxy e contas",
         icon: SlidersHorizontal,
         onSelect: () => {
           onClose();
@@ -247,7 +247,7 @@ export function CommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Iniciar instancia, abrir tela ou trocar conta..."
+            placeholder="Iniciar instância, abrir tela ou trocar conta..."
             className="w-full bg-transparent text-[13px] text-onyx-ink placeholder:text-onyx-muted focus:outline-none"
           />
           <button

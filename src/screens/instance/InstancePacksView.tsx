@@ -372,7 +372,7 @@ export function InstancePacksView({
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
           >
             <ArrowUpCircle size={14} />
-            <span>Verificar atualizacoes</span>
+            <span>Verificar atualizações</span>
           </button>
           <button
             type="button"
@@ -485,10 +485,10 @@ export function InstancePacksView({
                     ? sortState.dir === "desc"
                       ? "Mais recentes primeiro (clique para mais antigos)"
                       : "Mais antigos primeiro (clique para mais recentes)"
-                    : "Ordenar por ultimo instalado"
+                    : "Ordenar por último instalado"
                 }
               >
-                <span>Ultimo instalado</span>
+                <span>Último instalado</span>
                 {sortState.key === "installedAt" ? (
                   sortState.dir === "asc" ? (
                     <ArrowUp size={11} aria-hidden="true" />
@@ -595,7 +595,7 @@ export function InstancePacksView({
                     type="button"
                     disabled={busyFile === pack.fileName}
                     onClick={() => setVersionSwitchPack(pack)}
-                    title="Trocar versao"
+                    title="Trocar versão"
                     className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
                   >
                     <History size={14} />
@@ -648,7 +648,7 @@ export function InstancePacksView({
         onClose={() => setUpdatesOpen(false)}
         onEnqueued={(count) => {
           onNotify(
-            "Atualizacoes na fila",
+            "Atualizações na fila",
             `${count} ${isShader ? "shader(s)" : "resourcepack(s)"} enfileirado(s) para atualizar.`,
           );
         }}
@@ -664,9 +664,9 @@ export function InstancePacksView({
         onSwitched={(res) => {
           loadPacks();
           onNotify(
-            "Versao alterada",
+            "Versão alterada",
             res.shaderConfigPreserved
-              ? `${res.packItem.name} · Configuracoes .txt preservadas`
+              ? `${res.packItem.name} · Configurações .txt preservadas`
               : res.packItem.name,
           );
         }}

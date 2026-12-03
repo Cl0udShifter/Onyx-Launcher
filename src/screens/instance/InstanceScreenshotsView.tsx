@@ -195,7 +195,7 @@ export function InstanceScreenshotsView({
           <div className="space-y-1">
             <p className="text-sm font-semibold text-onyx-ink">Nenhuma captura de tela</p>
             <p className="text-xs text-onyx-muted">
-              Pressione F2 dentro do Minecraft para registrar capturas nesta instancia.
+              Pressione F2 dentro do Minecraft para registrar capturas nesta instância.
             </p>
           </div>
         </div>
@@ -379,7 +379,7 @@ export function InstanceScreenshotsView({
                     onClick={() =>
                       setLightboxIdx((prev) => (prev === null ? 0 : (prev + 1) % items.length))
                     }
-                    aria-label="Proxima"
+                    aria-label="Próxima"
                     className="anim-btn absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-xl border border-onyx-border bg-onyx-dock/90 p-2 text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent"
                   >
                     <ChevronRight size={18} />

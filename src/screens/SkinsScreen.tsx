@@ -487,7 +487,7 @@ export function SkinsScreen({
             ) : (
               <RotateCcw size={12} />
             )}
-            {currentAccount.kind === "msa" ? "Resetar para Skin Padrao" : "Limpar Skin Local"}
+            {currentAccount.kind === "msa" ? "Resetar para Skin Padrão" : "Limpar Skin Local"}
           </button>
         </div>
       </aside>
@@ -735,7 +735,7 @@ export function SkinsScreen({
 
           {currentAccount.kind !== "msa" ? (
             <div className="rounded-xl border border-onyx-border bg-onyx-surface/50 px-4 py-5 text-xs text-onyx-muted">
-              Capes sao vinculadas ao perfil Microsoft/Mojang e ficam disponiveis ao selecionar uma conta MSA.
+              Capes são vinculadas ao perfil Microsoft/Mojang e ficam disponíveis ao selecionar uma conta MSA.
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">

@@ -253,7 +253,7 @@ export function CurseforgeModpackPane({
         <select
           value={mcFilter}
           onChange={(e) => setMcFilter(e.target.value)}
-          aria-label="Versao do Minecraft"
+          aria-label="Versão do Minecraft"
           className="font-mono-tech h-8 rounded-lg border border-onyx-border bg-onyx-surface px-2 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
         >
           <option value="" className="bg-onyx-dock">
@@ -282,7 +282,7 @@ export function CurseforgeModpackPane({
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value as CurseforgeSearchSort)}
-          aria-label="Ordenacao"
+          aria-label="Ordenação"
           className="h-8 rounded-lg border border-onyx-border bg-onyx-surface px-2 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
         >
           {CF_SORT_OPTIONS.map((o) => (
@@ -402,7 +402,7 @@ export function CurseforgeModpackPane({
                   {loadingDetail ? (
                     <div className="flex h-20 items-center justify-center text-xs text-onyx-muted">
                       <Loader2 size={14} className="spin-fast mr-2 text-onyx-accent" />
-                      Carregando descricao...
+                      Carregando descrição...
                     </div>
                   ) : (
                     <SanitizedHtmlBody html={detail?.descriptionHtml ?? ""} />
@@ -416,15 +416,15 @@ export function CurseforgeModpackPane({
                   value={selectedFileId}
                   onChange={(e) => setSelectedFileId(e.target.value)}
                   disabled={loadingDetail || files.length === 0}
-                  aria-label="Versao do modpack"
+                  aria-label="Versão do modpack"
                   className="font-mono-tech h-8 w-full rounded-lg border border-onyx-border bg-onyx-surface px-2.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none disabled:opacity-50"
                 >
                   <option value="auto" className="bg-onyx-dock">
                     {files.length > 0
-                      ? `Ultima versao (${files[0].displayName})`
+                      ? `Última versão (${files[0].displayName})`
                       : loadingDetail
-                        ? "Carregando versoes..."
-                        : "Nenhuma versao listada"}
+                        ? "Carregando versões..."
+                        : "Nenhuma versão listada"}
                   </option>
                   {files.map((f) => (
                     <option key={f.fileId} value={String(f.fileId)} className="bg-onyx-dock">

@@ -160,7 +160,7 @@ export function ModUpdatesModal({
   return (
     <dialog
       ref={dialogRef}
-      aria-label="Verificar atualizacoes de mods"
+      aria-label="Verificar atualizações de mods"
       onClose={() => {
         if (!checking && !applying) onClose();
       }}
@@ -182,7 +182,7 @@ export function ModUpdatesModal({
                 </span>
               </div>
               <p className="text-[11px] text-onyx-muted">
-                Verifica hashes SHA-512 e novas versoes compativeis no Modrinth.
+                Verifica hashes SHA-512 e novas versões compatíveis no Modrinth.
               </p>
             </div>
           </div>
@@ -276,7 +276,7 @@ export function ModUpdatesModal({
                   : "text-onyx-secondary hover:text-onyx-ink"
               }`}
             >
-              <span>Nao Reconhecidos</span>
+              <span>Não Reconhecidos</span>
               <span className="font-mono-tech rounded bg-onyx-surface px-1.5 py-0.5 text-[10px]">
                 {unrecognizedItems.length}
               </span>
@@ -306,7 +306,7 @@ export function ModUpdatesModal({
                   Todos os {upToDateItems.length} mod(s) reconhecidos ja estao na versao mais
                   recente para o canal <span className="font-mono-tech uppercase">{channel}</span>.
                   {unrecognizedItems.length > 0
-                    ? ` (${unrecognizedItems.length} arquivo(s) manual(is) nao encontrado(s) no Modrinth).`
+                    ? ` (${unrecognizedItems.length} arquivo(s) manual(is) não encontrado(s) no Modrinth).`
                     : ""}
                 </p>
               </div>
@@ -429,7 +429,7 @@ export function ModUpdatesModal({
                         <MarkdownBody markdown={focusedUpdate.latestVersion.changelog} />
                       ) : (
                         <div className="flex h-full items-center justify-center text-xs text-onyx-muted">
-                          Nenhum changelog informado para esta versao no Modrinth.
+                          Nenhum changelog informado para esta versão no Modrinth.
                         </div>
                       )}
                     </div>
@@ -515,7 +515,7 @@ export function ModUpdatesModal({
             ) : null}
             {instanceRunning ? (
               <span className="text-status-warn">
-                Feche a instancia em execucao para aplicar atualizacoes.
+                Feche a instância em execução para aplicar atualizações.
               </span>
             ) : (
               <span className="text-onyx-muted">

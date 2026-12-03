@@ -168,7 +168,7 @@ export function CurseforgeBlockedFilesModal({
               </h2>
               <p className="text-xs text-onyx-muted">
                 {allDone
-                  ? "Todos os arquivos foram detectados e instalados na instancia."
+                  ? "Todos os arquivos foram detectados e instalados na instância."
                   : "Estes arquivos bloqueiam download direto. Baixe pelo navegador e o Onyx move automaticamente."}
               </p>
             </div>
@@ -201,7 +201,7 @@ export function CurseforgeBlockedFilesModal({
             )}
             <span>
               {allDone
-                ? "Todos os downloads manuais concluidos"
+                ? "Todos os downloads manuais concluídos"
                 : progress?.message ?? "Monitorando pasta Downloads..."}
             </span>
           </div>
@@ -268,7 +268,7 @@ export function CurseforgeBlockedFilesModal({
                     }`}
                   >
                     <ExternalLink size={12} />
-                    <span>{isOpened ? "Abrir novamente" : "Abrir pagina"}</span>
+                    <span>{isOpened ? "Abrir novamente" : "Abrir página"}</span>
                   </button>
                 )}
               </div>

@@ -871,9 +871,13 @@ fn inspect_resourcepack_meta(path: &Path, is_dir: bool) -> (Option<String>, Opti
             f.take(64 * 1024).read_to_end(&mut buf).ok()?;
             Some(buf)
         });
-        let icon = archive.by_name("pack.png").ok().and_then(|f| {
-            let mut buf = Vec::new();
-            f.take(256 * 1024).read_to_end(&mut buf).ok()?;
+        const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
+        let icon = archive.by_name("pack.png").ok().and_then(|mut f| {
+            if f.size() == 0 || f.size() > MAX_ICON_BYTES {
+                return None;
+            }
+            let mut buf = Vec::with_capacity(f.size() as usize);
+            f.read_to_end(&mut buf).ok()?;
             Some(buf)
         });
         (mcmeta, icon)

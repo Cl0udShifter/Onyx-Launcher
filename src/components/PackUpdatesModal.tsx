@@ -200,7 +200,7 @@ export function PackUpdatesModal({
               Atualizacoes de {labelPlural}
             </h2>
             <p className="text-xs text-onyx-muted">
-              Consulta versoes compativeis no Modrinth via SHA-512.
+              Consulta versões compatíveis no Modrinth via SHA-512.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -275,7 +275,7 @@ export function PackUpdatesModal({
           {loading ? (
             <div className="flex h-44 items-center justify-center text-xs text-onyx-muted">
               <Loader2 size={16} className="spin-fast mr-2 text-onyx-accent" />
-              Verificando atualizacoes no Modrinth...
+              Verificando atualizações no Modrinth...
             </div>
           ) : !report || report.checkedCount === 0 ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2 text-center text-xs text-onyx-muted">
@@ -311,7 +311,7 @@ export function PackUpdatesModal({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-onyx-secondary">
-                      Disponiveis para atualizar
+                      Disponíveis para atualizar
                     </span>
                     <div className="flex items-center gap-3">
                       <button
@@ -428,7 +428,7 @@ export function PackUpdatesModal({
         <div className="flex items-center justify-between gap-2 border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3">
           <span className="text-[11px] text-onyx-muted">
             {isRunning
-              ? "Feche a instancia para aplicar atualizacoes."
+              ? "Feche a instância para aplicar atualizações."
               : `${selectedFiles.size} selecionado(s)`}
           </span>
           <div className="flex items-center gap-2">

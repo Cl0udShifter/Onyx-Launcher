@@ -29,19 +29,19 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
       case "VALIDATION":
         return {
           code: "VALIDATION",
-          title: err.details.field ? `Campo invalido: ${err.details.field}` : "Dados invalidos",
+          title: err.details.field ? `Campo inválido: ${err.details.field}` : "Dados inválidos",
           message: err.details.message,
         };
       case "NOT_FOUND":
         return {
           code: "NOT_FOUND",
-          title: `${err.details.entity} nao encontrado`,
-          message: `Registro "${err.details.id}" nao foi localizado no disco ou banco local.`,
+          title: `${err.details.entity} não encontrado`,
+          message: `Registro "${err.details.id}" não foi localizado no disco ou banco local.`,
         };
       case "CONFLICT":
         return {
           code: "CONFLICT",
-          title: "Conflito de operacao",
+          title: "Conflito de operação",
           message: err.details.message,
         };
       case "AUTH": {
@@ -51,19 +51,19 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
             return {
               code: "AUTH",
               title: "Login Microsoft cancelado",
-              message: "A autenticacao foi interrompida antes de concluir.",
+              message: "A autenticação foi interrompida antes de concluir.",
             };
           case "deviceCodeExpired":
             return {
               code: "AUTH",
-              title: "Codigo de dispositivo expirado",
-              message: "O tempo limite do codigo expirou. Gere um novo codigo para continuar.",
+              title: "Código de dispositivo expirado",
+              message: "O tempo limite do código expirou. Gere um novo código para continuar.",
               recovery: { type: "open_accounts", label: "Tentar novamente" },
             };
           case "invalidGrant":
             return {
               code: "AUTH",
-              title: "Sessao Microsoft expirada",
+              title: "Sessão Microsoft expirada",
               message: "Reautentique sua conta Microsoft para renovar o token.",
               recovery: { type: "open_accounts", label: "Abrir Contas" },
             };
@@ -77,8 +77,8 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
           case "noEntitlement":
             return {
               code: "AUTH",
-              title: "Licenca de Minecraft nao encontrada",
-              message: "Esta conta Microsoft nao possui Minecraft Java Edition. Voce pode usar modo Offline ou Demo.",
+              title: "Licença de Minecraft não encontrada",
+              message: "Esta conta Microsoft não possui Minecraft Java Edition. Você pode usar modo Offline ou Demo.",
               recovery: { type: "open_accounts", label: "Gerenciar Contas" },
             };
           case "profileNotFound":
@@ -90,7 +90,7 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
           case "offlineFallback":
             return {
               code: "AUTH",
-              title: "Modo offline necessario",
+              title: "Modo offline necessário",
               message: err.details.message,
             };
         }
@@ -99,7 +99,7 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
       case "NETWORK":
         return {
           code: "NETWORK",
-          title: err.details.status ? `Erro de rede (HTTP ${err.details.status})` : "Falha de conexao",
+          title: err.details.status ? `Erro de rede (HTTP ${err.details.status})` : "Falha de conexão",
           message: err.details.message,
           detail: err.details.retryAfterSecs
             ? `Tente novamente em ${err.details.retryAfterSecs}s.`
@@ -109,8 +109,8 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
       case "CHECKSUM_MISMATCH":
         return {
           code: "CHECKSUM_MISMATCH",
-          title: "Integridade de arquivo invalida",
-          message: `O hash SHA do arquivo "${err.details.path}" nao confere com o manifesto oficial.`,
+          title: "Integridade de arquivo inválida",
+          message: `O hash SHA do arquivo "${err.details.path}" não confere com o manifesto oficial.`,
           detail: `Esperado: ${err.details.expected.slice(0, 12)}... | Obtido: ${err.details.actual.slice(0, 12)}...`,
           recovery: { type: "retry", label: "Baixar novamente" },
         };
@@ -126,7 +126,7 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
           case "notFound":
             return {
               code: "JAVA",
-              title: "Runtime Java nao encontrado",
+              title: "Runtime Java não encontrado",
               message: err.details.message,
               recovery: { type: "install_java", major: 21, label: "Instalar Java 21" },
             };
@@ -134,8 +134,8 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
             const req = k.data.required[0] ?? 21;
             return {
               code: "JAVA",
-              title: `Java incompativel (encontrado Java ${k.data.found})`,
-              message: `Esta versao requer Java ${k.data.required.join(" ou ")}.`,
+              title: `Java incompatível (encontrado Java ${k.data.found})`,
+              message: `Esta versão requer Java ${k.data.required.join(" ou ")}.`,
               recovery: { type: "install_java", major: req, label: `Instalar Java ${req}` },
             };
           }
@@ -149,7 +149,7 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
           case "invalidBinary":
             return {
               code: "JAVA",
-              title: "Binario Java invalido",
+              title: "Binário Java inválido",
               message: err.details.message,
               recovery: { type: "open_java", label: "Configurar Java" },
             };
@@ -169,8 +169,8 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
       case "CANCELLED":
         return {
           code: "CANCELLED",
-          title: "Operacao cancelada",
-          message: "A tarefa foi interrompida pelo usuario.",
+          title: "Operação cancelada",
+          message: "A tarefa foi interrompida pelo usuário.",
         };
     }
   }
@@ -186,6 +186,6 @@ export function normalizeCoreError(err: unknown): ParsedCoreError {
   return {
     code: "UNKNOWN",
     title: "Erro inesperado",
-    message: typeof err === "string" ? err : "Nao foi possivel completar a operacao.",
+    message: typeof err === "string" ? err : "Não foi possível completar a operação.",
   };
 }

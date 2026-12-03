@@ -142,7 +142,7 @@ export function RenameWorldModal({
                 />
                 <div className="space-y-1">
                   <span className="block text-xs font-medium text-onyx-ink">
-                    Renomear pasta fisica em saves/
+                    Renomear pasta física em saves/
                   </span>
                   <span className="block text-[11px] leading-relaxed text-onyx-muted">
                     Atualiza <span className="font-mono-tech">Data.LevelName</span> em{" "}

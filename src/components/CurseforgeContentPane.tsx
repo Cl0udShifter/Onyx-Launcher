@@ -270,8 +270,8 @@ export function CurseforgeContentPane({
           if (list.length === 0) {
             setError({
               code: "NOT_FOUND",
-              title: "Nenhuma versao compativel",
-              message: `Nenhum arquivo compativel encontrado para ${project.name} (${instance.minecraftVersion}).`,
+              title: "Nenhuma versão compatível",
+              message: `Nenhum arquivo compatível encontrado para ${project.name} (${instance.minecraftVersion}).`,
             });
             return;
           }
@@ -434,7 +434,7 @@ export function CurseforgeContentPane({
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value as CurseforgeSearchSort)}
-              aria-label="Ordenacao"
+              aria-label="Ordenação"
               className="h-8 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
             >
               {CF_SORT_OPTIONS.map((o) => (
@@ -601,14 +601,14 @@ export function CurseforgeContentPane({
 
         {/* Right Pane (identical layout and sticky footer to ModrinthBrowser) */}
         <section
-          aria-label="Pagina do projeto"
+          aria-label="Página do projeto"
           className="flex min-w-0 flex-1 flex-col bg-onyx-canvas"
         >
           {!selectedHit ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <Package size={28} className="text-onyx-muted" />
               <p className="mt-2 text-xs font-medium text-onyx-secondary">
-                Selecione um item a esquerda para visualizar a pagina completa.
+                Selecione um item a esquerda para visualizar a página completa.
               </p>
             </div>
           ) : (
@@ -705,7 +705,7 @@ export function CurseforgeContentPane({
                       value={selectedFileId}
                       onChange={(e) => setSelectedFileId(e.target.value)}
                       disabled={loadingDetail || files.length === 0}
-                      aria-label="Versao"
+                      aria-label="Versão"
                       className="font-mono-tech h-8 max-w-[220px] rounded-lg border border-onyx-border bg-onyx-surface px-2 text-[11px] text-onyx-ink focus:border-onyx-accent focus:outline-none disabled:opacity-50"
                     >
                       <option value="auto" className="bg-onyx-dock">
@@ -713,7 +713,7 @@ export function CurseforgeContentPane({
                           ? `Auto (${files[0].displayName})`
                           : loadingDetail
                             ? "Carregando..."
-                            : "Sem versoes"}
+                            : "Sem versões"}
                       </option>
                       {files.map((f) => (
                         <option key={f.fileId} value={String(f.fileId)} className="bg-onyx-dock">
@@ -754,8 +754,8 @@ export function CurseforgeContentPane({
           onModsChanged?.();
           if (res.resolvedFiles.length > 0) {
             onNotify(
-              "Downloads manuais concluidos",
-              `${res.resolvedFiles.length} arquivo(s) movido(s) para a instancia.`,
+              "Downloads manuais concluídos",
+              `${res.resolvedFiles.length} arquivo(s) movido(s) para a instância.`,
             );
           }
         }}

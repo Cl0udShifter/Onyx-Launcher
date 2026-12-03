@@ -42,7 +42,7 @@ export function CloneInstanceModal({
 }: CloneInstanceModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  const [cloneName, setCloneName] = useState(`${instanceName} (Copia)`);
+  const [cloneName, setCloneName] = useState(`${instanceName} (Cópia)`);
   const [iconKey, setIconKey] = useState(instanceIconKey);
 
   // 9 granular filters (all true by default per Core contract)
@@ -69,7 +69,7 @@ export function CloneInstanceModal({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open) {
-      setCloneName(`${instanceName} (Copia)`);
+      setCloneName(`${instanceName} (Cópia)`);
       setIconKey(instanceIconKey);
       setIncludeMods(true);
       setIncludeConfig(true);
@@ -148,7 +148,7 @@ export function CloneInstanceModal({
       current: 0,
       total: 1,
       bytesPerSec: null,
-      message: "Preparando clonagem da instancia...",
+      message: "Preparando clonagem da instância...",
     });
 
     try {
@@ -236,7 +236,7 @@ export function CloneInstanceModal({
             </span>
             <div>
               <h2 id="clone-instance-title" className="text-sm font-semibold text-onyx-ink">
-                Clonar Instancia
+                Clonar Instância
               </h2>
               <p className="text-xs text-onyx-muted">Origem: {instanceName}</p>
             </div>
@@ -304,7 +304,7 @@ export function CloneInstanceModal({
                 <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-onyx-accent" />
                 <div className="min-w-0 flex-1 space-y-2">
                   <h3 className="text-sm font-semibold text-onyx-ink">
-                    Instancia clonada com sucesso
+                    Instância clonada com sucesso
                   </h3>
                   <p className="text-xs text-onyx-secondary">{result.manifest.name}</p>
                   <div className="font-mono-tech flex flex-wrap items-center gap-2 text-[11px] text-onyx-secondary">
@@ -331,7 +331,7 @@ export function CloneInstanceModal({
             <div className="space-y-3">
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-onyx-secondary">
-                  Nome da copia
+                  Nome da cópia
                 </span>
                 <input
                   type="text"
@@ -339,7 +339,7 @@ export function CloneInstanceModal({
                   autoFocus
                   value={cloneName}
                   onChange={(e) => setCloneName(e.target.value)}
-                  placeholder="Nome da nova instancia"
+                  placeholder="Nome da nova instância"
                   className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
                 />
               </label>
@@ -370,7 +370,7 @@ export function CloneInstanceModal({
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-medium text-onyx-secondary">
-                  O que copiar para a nova instancia
+                  O que copiar para a nova instância
                 </p>
                 <div className="flex items-center gap-3 text-[11px]">
                   <button
@@ -458,7 +458,7 @@ export function CloneInstanceModal({
                 }}
                 className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
               >
-                <span>Abrir copia</span>
+                <span>Abrir cópia</span>
                 <ArrowRight size={13} />
               </button>
             </>
@@ -478,7 +478,7 @@ export function CloneInstanceModal({
                 className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
               >
                 <Copy size={13} />
-                <span>Clonar Instancia</span>
+                <span>Clonar Instância</span>
               </button>
             </>
           )}

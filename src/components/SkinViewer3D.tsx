@@ -141,7 +141,7 @@ export function SkinViewer3D({
   if (webglError) {
     return (
       <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-xl border border-onyx-border bg-onyx-canvas/70 p-6 text-center text-xs text-onyx-muted">
-        Visualizador 3D indisponivel neste ambiente WebGL.
+        Visualizador 3D indisponível neste ambiente WebGL.
       </div>
     );
   }

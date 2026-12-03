@@ -184,7 +184,7 @@ export function InstanceServersView({
 
       {isRunning ? (
         <div className="rounded-xl border border-status-warn/35 bg-status-warn/10 px-4 py-3 text-xs text-onyx-ink">
-          A instancia esta em execucao. Feche o jogo antes de editar, reordenar ou excluir
+          A instância está em execução. Feche o jogo antes de editar, reordenar ou excluir
           servidores em <span className="font-mono-tech">servers.dat</span>.
         </div>
       ) : null}
@@ -224,7 +224,7 @@ export function InstanceServersView({
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-onyx-secondary">Endereco / IP</label>
+              <label className="text-[11px] font-medium text-onyx-secondary">Endereço / IP</label>
               <input
                 type="text"
                 required

@@ -54,7 +54,7 @@ export function LowMemoryConfirmModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-onyx-ink">
-                Memoria disponivel baixa
+                Memória disponível baixa
               </h2>
               <p className="truncate text-xs text-onyx-muted">{instanceName}</p>
             </div>
@@ -78,7 +78,7 @@ export function LowMemoryConfirmModal({
               </div>
             </div>
             <div className="rounded-lg border border-status-warn/35 bg-status-warn/10 px-3 py-2">
-              <div className="text-[10px] text-status-warn">Disponivel</div>
+              <div className="text-[10px] text-status-warn">Disponível</div>
               <div className="font-mono-tech mt-0.5 text-xs font-semibold text-status-warn tabular-nums">
                 {formatMb(check.availableSystemMb)}
               </div>
@@ -93,7 +93,7 @@ export function LowMemoryConfirmModal({
 
           <div className="rounded-xl border border-status-warn/30 bg-status-warn/8 px-3.5 py-2.5 text-xs leading-relaxed text-onyx-secondary">
             {check.message ??
-              `A memoria maxima configurada (${check.configuredMaxMb} MB) esta acima do limite seguro para a RAM livre atual.`}
+              `A memória máxima configurada (${check.configuredMaxMb} MB) está acima do limite seguro para a RAM livre atual.`}
           </div>
         </div>
 
@@ -104,7 +104,7 @@ export function LowMemoryConfirmModal({
             className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent"
           >
             <SlidersHorizontal size={13} />
-            <span>Ajustar memoria</span>
+            <span>Ajustar memória</span>
           </button>
 
           <div className="flex items-center gap-2">

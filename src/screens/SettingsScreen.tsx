@@ -133,7 +133,7 @@ export function SettingsScreen({
         freed > 0
           ? `${formatBytes(freed)} liberados (${res.removedItems} item(ns))`
           : `${res.removedItems} item(ns) removido(s)`;
-      onNotify(`${label} concluida`, freedText);
+      onNotify(`${label} concluída`, freedText);
       await refreshStorageUsage();
     } catch (err) {
       setError(normalizeCoreError(err));
@@ -180,7 +180,7 @@ export function SettingsScreen({
         setShowProxyPassword(false);
       }
       onSettingsSaved(updated);
-      onNotify("Configuracoes globais alteradas", undefined, {
+      onNotify("Configurações globais alteradas", undefined, {
         onUndo: previous
           ? async () => {
               const reverted = await api.settingsUpdate(previous);
@@ -304,11 +304,11 @@ export function SettingsScreen({
       <div className="inline-flex items-center gap-1 rounded-xl border border-onyx-border bg-onyx-surface p-1">
         {(
           [
-            { id: "general", label: "Memoria, Java & Console", icon: MemoryStick },
+            { id: "general", label: "Memória, Java & Console", icon: MemoryStick },
             { id: "network", label: "Rede & Proxy", icon: Globe },
             { id: "accounts", label: `Contas (${accounts.length})`, icon: UserRound },
             { id: "storage", label: "Armazenamento", icon: HardDrive },
-            { id: "updates", label: "Atualizacoes", icon: ArrowUpCircle },
+            { id: "updates", label: "Atualizações", icon: ArrowUpCircle },
           ] as { id: SettingsTab; label: string; icon: typeof MemoryStick }[]
         ).map((t) => {
           const Icon = t.icon;
@@ -346,7 +346,7 @@ export function SettingsScreen({
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div className="flex items-center gap-2 text-xs font-semibold text-onyx-ink">
               <MemoryStick size={15} className="text-onyx-accent" />
-              Memoria JVM e Janela Padrao
+              Memória JVM e Janela Padrão
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <label className="space-y-1">
@@ -422,7 +422,7 @@ export function SettingsScreen({
                     })
                   }
                 />
-                Avisar quando memoria livre estiver baixa
+                Avisar quando memória livre estiver baixa
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -442,7 +442,7 @@ export function SettingsScreen({
 
           {/* Java Defaults */}
           <div className="onyx-facet space-y-3 rounded-xl border border-onyx-border bg-onyx-surface p-4">
-            <div className="text-xs font-semibold text-onyx-ink">Java Padrao</div>
+            <div className="text-xs font-semibold text-onyx-ink">Java Padrão</div>
             <label className="block space-y-1">
               <span className="text-[11px] text-onyx-muted">Argumentos JVM globais</span>
               <input
@@ -464,7 +464,7 @@ export function SettingsScreen({
                     })
                   }
                 />
-                Auto-switch de major Java por versao do Minecraft
+                Auto-switch de major Java por versão do Minecraft
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -516,7 +516,7 @@ export function SettingsScreen({
                 Abrir Console em caso de crash
               </label>
               <label className="flex items-center gap-2">
-                <span>Buffer maximo:</span>
+                <span>Buffer máximo:</span>
                 <input
                   type="number"
                   min={500}
@@ -537,7 +537,7 @@ export function SettingsScreen({
 
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div>
-              <div className="text-xs font-semibold text-onyx-ink">Backups e Retencao</div>
+              <div className="text-xs font-semibold text-onyx-ink">Backups e Retenção</div>
               <p className="mt-0.5 text-[11px] text-onyx-muted">
                 Politica de snapshots automaticos e limites de armazenamento (0 = ilimitado).
               </p>
@@ -575,7 +575,7 @@ export function SettingsScreen({
                     })
                   }
                 />
-                Auto-backup antes de mudar versao/loader
+                Auto-backup antes de mudar versão/loader
               </label>
 
               <label className="flex cursor-pointer items-center gap-2">
@@ -592,13 +592,13 @@ export function SettingsScreen({
                     })
                   }
                 />
-                Incluir mundos nos backups automaticos
+                Incluir mundos nos backups automáticos
               </label>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="space-y-1">
-                <span className="text-[11px] text-onyx-muted">Max. snapshots / instancia</span>
+                <span className="text-[11px] text-onyx-muted">Max. snapshots / instância</span>
                 <input
                   type="number"
                   min={0}
@@ -667,7 +667,7 @@ export function SettingsScreen({
             className="anim-btn inline-flex cursor-pointer items-center gap-2 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
           >
             {saving ? <Loader2 size={14} className="spin-fast" /> : <Save size={14} />}
-            Salvar Configuracoes
+            Salvar Configurações
           </button>
         </form>
       ) : null}
@@ -678,7 +678,7 @@ export function SettingsScreen({
             <div className="text-xs font-semibold text-onyx-ink">Downloads Paralelos e Retries</div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="space-y-1">
-                <span className="text-[11px] text-onyx-muted">Downloads simultaneos</span>
+                <span className="text-[11px] text-onyx-muted">Downloads simultâneos</span>
                 <input
                   type="number"
                   min={1}
@@ -793,7 +793,7 @@ export function SettingsScreen({
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1">
-                <span className="text-[11px] text-onyx-muted">Usuario (opcional)</span>
+                <span className="text-[11px] text-onyx-muted">Usuário (opcional)</span>
                 <input
                   type="text"
                   disabled={draft.proxy.kind === "none" || draft.proxy.kind === "system"}
@@ -804,7 +804,7 @@ export function SettingsScreen({
                       proxy: { ...draft.proxy, username: e.target.value || null },
                     })
                   }
-                  placeholder="usuario"
+                  placeholder="usuário"
                   autoComplete="off"
                   className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 py-1.5 text-xs text-onyx-ink disabled:opacity-40"
                 />
@@ -868,7 +868,7 @@ export function SettingsScreen({
                   })
                 }
               />
-              Repassar configuracao de proxy para a JVM
+              Repassar configuração de proxy para a JVM
             </label>
           </div>
 
@@ -1141,7 +1141,7 @@ export function SettingsScreen({
                       onClick={onOpenUpdateModal}
                       className="anim-btn cursor-pointer rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1 text-xs text-onyx-secondary hover:text-onyx-ink"
                     >
-                      Notas da versao
+                      Notas da versão
                     </button>
                     <a
                       href={updateCheck.release.htmlUrl}
@@ -1217,7 +1217,7 @@ export function SettingsScreen({
                           className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 py-1.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
                         >
                           <Download size={13} />
-                          Baixar Atualizacao
+                          Baixar Atualização
                         </button>
                       )}
                       {!downloadedUpdate ? (
@@ -1227,7 +1227,7 @@ export function SettingsScreen({
                           className="anim-btn inline-flex cursor-pointer items-center gap-1 rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1.5 text-xs text-onyx-secondary hover:text-onyx-ink"
                         >
                           <SkipForward size={12} />
-                          Pular versao
+                          Pular versão
                         </button>
                       ) : null}
                     </div>
@@ -1245,7 +1245,7 @@ export function SettingsScreen({
                 <CheckCircle2 size={15} className="shrink-0 text-onyx-accent" />
                 <span>
                   {updateCheck
-                    ? "Onyx Launcher esta na versao mais recente disponivel."
+                    ? "Onyx Launcher está na versão mais recente disponível."
                     : "Clique em Verificar agora para consultar o GitHub Releases."}
                 </span>
               </div>
@@ -1256,7 +1256,7 @@ export function SettingsScreen({
           <form onSubmit={handleSaveSettings} className="space-y-4">
             <div className="onyx-facet space-y-3.5 rounded-xl border border-onyx-border bg-onyx-surface p-4">
               <div className="text-xs font-semibold text-onyx-ink">
-                Preferencias de Atualizacao
+                Preferências de Atualização
               </div>
               <div className="space-y-2.5 text-xs text-onyx-secondary">
                 <label className="flex cursor-pointer items-center gap-2">
@@ -1270,7 +1270,7 @@ export function SettingsScreen({
                       })
                     }
                   />
-                  Verificar atualizacoes automaticamente ao abrir o launcher
+                  Verificar atualizações automaticamente ao abrir o launcher
                 </label>
                 <label className="flex cursor-pointer items-center gap-2">
                   <input
@@ -1288,7 +1288,7 @@ export function SettingsScreen({
               </div>
               <label className="block max-w-xs space-y-1 pt-1">
                 <span className="text-[11px] text-onyx-muted">
-                  Intervalo minimo entre verificacoes automaticas
+                  Intervalo mínimo entre verificacoes automáticas
                 </span>
                 <select
                   value={draft.updates.checkIntervalHours}
@@ -1318,7 +1318,7 @@ export function SettingsScreen({
               className="anim-btn inline-flex cursor-pointer items-center gap-2 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
             >
               {saving ? <Loader2 size={14} className="spin-fast" /> : <Save size={14} />}
-              Salvar Preferencias de Atualizacao
+              Salvar Preferências de Atualização
             </button>
           </form>
         </div>
@@ -1403,8 +1403,8 @@ export function SettingsScreen({
               <div>
                 <div className="text-xs font-semibold text-onyx-ink">Limpeza Segura de Cache</div>
                 <div className="mt-0.5 text-[11px] text-onyx-muted">
-                  Remove apenas arquivos temporarios, instaladores antigos ou runtimes sem uso.
-                  Suas instancias, mundos e skins salvas nao sao alterados.
+                  Remove apenas arquivos temporários, instaladores antigos ou runtimes sem uso.
+                  Suas instâncias, mundos e skins salvas não são alterados.
                 </div>
               </div>
 
@@ -1424,8 +1424,8 @@ export function SettingsScreen({
                 }[] = [
                   {
                     target: "updates",
-                    title: "Instaladores antigos de atualizacao",
-                    desc: "Apaga binarios e instaladores baixados em updates/.",
+                    title: "Instaladores antigos de atualização",
+                    desc: "Apaga binários e instaladores baixados em updates/.",
                     badge: formatBytes(updatesCat?.cleanableBytes ?? 0),
                     disabled: (updatesCat?.cleanableBytes ?? 0) === 0,
                   },
@@ -1439,19 +1439,19 @@ export function SettingsScreen({
                   {
                     target: "skinOnlineCache",
                     title: "Cache de skins online",
-                    desc: "Limpa previews temporarios em skins/online-cache/ mantendo sua biblioteca local.",
+                    desc: "Limpa previews temporários em skins/online-cache/ mantendo sua biblioteca local.",
                     badge: formatBytes(skinsCat?.cleanableBytes ?? 0),
                     disabled: (skinsCat?.cleanableBytes ?? 0) === 0,
                   },
                   {
                     target: "unusedJava",
-                    title: "Runtimes Java gerenciados nao utilizados",
+                    title: "Runtimes Java gerenciados não utilizados",
                     desc:
                       storageReport.unusedJavaRuntimes.length > 0
                         ? `Sem uso: ${storageReport.unusedJavaRuntimes
                             .map((r) => `${r.folderName} (${formatBytes(r.sizeBytes)})`)
                             .join(", ")}`
-                        : "Todos os runtimes gerenciados estao em uso por alguma instancia ou configuracao.",
+                        : "Todos os runtimes gerenciados estão em uso por alguma instância ou configuração.",
                     badge: formatBytes(unusedJavaBytes),
                     disabled: storageReport.unusedJavaRuntimes.length === 0 || runningCount > 0,
                   },

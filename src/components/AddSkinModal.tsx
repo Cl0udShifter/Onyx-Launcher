@@ -101,7 +101,7 @@ export function AddSkinModal({
           } else {
             setError({
               code: "VALIDATION",
-              title: "Arquivo invalido",
+              title: "Arquivo inválido",
               message: "Selecione ou arraste uma imagem PNG de skin (64x64 ou 64x32).",
             });
           }
@@ -252,7 +252,7 @@ export function AddSkinModal({
                     : "Arraste um arquivo .png ou clique para escolher"}
               </p>
               <p className="mt-1 text-xs text-onyx-muted">
-                Skins antigas 64x32 sao convertidas automaticamente para 64x64.
+                Skins antigas 64x32 são convertidas automaticamente para 64x64.
               </p>
               <span className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-dock px-3 py-1.5 text-xs font-medium text-onyx-ink">
                 <FolderOpen size={13} />
@@ -265,7 +265,7 @@ export function AddSkinModal({
               <div className="flex flex-col items-center justify-between rounded-xl border border-onyx-border bg-onyx-canvas/70 p-4 sm:col-span-5">
                 <div className="flex w-full items-center justify-between">
                   <span className="text-[11px] font-medium text-onyx-muted">
-                    Pre-visualizacao 2D
+                    Pré-visualização 2D
                   </span>
                   {avatarSrc ? (
                     <img

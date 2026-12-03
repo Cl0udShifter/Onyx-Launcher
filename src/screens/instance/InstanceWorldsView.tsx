@@ -40,7 +40,7 @@ interface InstanceWorldsViewProps {
 }
 
 const GAME_MODE_LABELS: Record<WorldSummary_Serialize["gameMode"], string> = {
-  survival: "Sobrevivencia",
+  survival: "Sobrevivência",
   creative: "Criativo",
   adventure: "Aventura",
   spectator: "Espectador",
@@ -192,7 +192,7 @@ export function InstanceWorldsView({
             type="button"
             disabled={importing || isRunning}
             onClick={handleImportZip}
-            title={isRunning ? "Feche a instancia para importar um mundo" : "Importar mapa .zip"}
+            title={isRunning ? "Feche a instância para importar um mundo" : "Importar mapa .zip"}
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-45"
           >
             {importing ? <Loader2 size={14} className="spin-fast" /> : <Upload size={14} />}
@@ -236,7 +236,7 @@ export function InstanceWorldsView({
           <div className="space-y-1">
             <p className="text-sm font-semibold text-onyx-ink">Nenhum mundo salvo ainda</p>
             <p className="text-xs text-onyx-muted">
-              Crie um mundo no jogo ou importe um mapa .zip para comecar.
+              Crie um mundo no jogo ou importe um mapa .zip para começar.
             </p>
           </div>
           <button
@@ -343,7 +343,7 @@ export function InstanceWorldsView({
                       onClick={() => onQuickPlayWorld(world.folderName)}
                       title={
                         !world.supportsQuickPlay
-                          ? "QuickPlay disponivel apenas no Minecraft 1.20+"
+                          ? "QuickPlay disponível apenas no Minecraft 1.20+"
                           : world.corrupted
                             ? "Mundo com level.dat corrompido"
                             : "Abrir mundo direto"
@@ -385,7 +385,7 @@ export function InstanceWorldsView({
                       onClick={() => setRenamingWorld(world)}
                       title={
                         isRunning
-                          ? "Feche a instancia para renomear este mundo"
+                          ? "Feche a instância para renomear este mundo"
                           : world.corrupted
                             ? "Mundo com level.dat corrompido"
                             : "Renomear mundo"
@@ -401,7 +401,7 @@ export function InstanceWorldsView({
                       onClick={() => handleExportZip(world)}
                       title={
                         isRunning
-                          ? "Feche a instancia para exportar este mundo"
+                          ? "Feche a instância para exportar este mundo"
                           : "Exportar mundo (.zip)"
                       }
                       className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
@@ -463,7 +463,7 @@ export function InstanceWorldsView({
                       onClick={() => handleDuplicate(world)}
                       className="anim-btn h-8 cursor-pointer rounded-lg bg-onyx-accent px-3 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-45"
                     >
-                      Confirmar copia
+                      Confirmar cópia
                     </button>
                     <button
                       type="button"

@@ -83,7 +83,7 @@ export function ToastHost({ toasts, onDismiss, onUndo, onRecover }: ToastHostPro
           <button
             type="button"
             onClick={() => onDismiss(toast.id)}
-            aria-label="Fechar notificacao"
+            aria-label="Fechar notificação"
             className="cursor-pointer rounded p-0.5 text-onyx-muted hover:text-onyx-ink"
           >
             <X size={13} />

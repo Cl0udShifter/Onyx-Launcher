@@ -40,7 +40,7 @@ function getReasonLabel(reason: InstanceBackupReason): string {
     case "beforeModpackUpdate":
       return "Pre-Update";
     case "beforeVersionChange":
-      return "Pre-Versao";
+      return "Pre-Versão";
   }
 }
 
@@ -124,7 +124,7 @@ export function InstanceBackupsModal({
       current: 0,
       total: 1,
       bytesPerSec: null,
-      message: "Criando snapshot da instancia...",
+      message: "Criando snapshot da instância...",
     });
     try {
       const created = await api.instanceBackupCreate(
@@ -184,11 +184,11 @@ export function InstanceBackupsModal({
       setRestoreTargetId(null);
       onUpdated();
       if (res.mode === "asNewInstance") {
-        onNotify("Snapshot restaurado como nova instancia", res.manifest.name);
+        onNotify("Snapshot restaurado como nova instância", res.manifest.name);
         onOpenRestored?.(res.manifest);
         onClose();
       } else {
-        onNotify("Instancia restaurada", `${res.filesRestored} arquivo(s) restaurado(s).`);
+        onNotify("Instância restaurada", `${res.filesRestored} arquivo(s) restaurado(s).`);
       }
     } catch (err) {
       const parsed = normalizeCoreError(err);
@@ -282,7 +282,7 @@ export function InstanceBackupsModal({
             </span>
             <div>
               <h2 id="instance-backups-title" className="text-sm font-semibold text-onyx-ink">
-                Backups da Instancia
+                Backups da Instância
               </h2>
               <p className="text-xs text-onyx-muted">{instanceName}</p>
             </div>
@@ -383,7 +383,7 @@ export function InstanceBackupsModal({
 
             {isRunning ? (
               <span className="text-status-warn">
-                Feche a instancia para criar snapshot ou restaurar no local.
+                Feche a instância para criar snapshot ou restaurar no local.
               </span>
             ) : null}
           </div>
@@ -429,7 +429,7 @@ export function InstanceBackupsModal({
           ) : snapshots.length === 0 ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2 text-center text-xs text-onyx-muted">
               <History size={22} className="text-onyx-muted/60" />
-              <span>Nenhum snapshot criado para esta instancia.</span>
+              <span>Nenhum snapshot criado para esta instância.</span>
             </div>
           ) : (
             snapshots.map((snap) => {
@@ -535,7 +535,7 @@ export function InstanceBackupsModal({
                               : "border-onyx-border bg-onyx-canvas text-onyx-secondary hover:text-onyx-ink"
                           }`}
                         >
-                          Restaurar como nova instancia
+                          Restaurar como nova instância
                         </button>
                       </div>
 
@@ -544,12 +544,12 @@ export function InstanceBackupsModal({
                           type="text"
                           value={restoreNewName}
                           onChange={(e) => setRestoreNewName(e.target.value)}
-                          placeholder="Nome da nova instancia"
+                          placeholder="Nome da nova instância"
                           className="h-8 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
                         />
                       ) : (
                         <p className="text-[11px] text-onyx-muted">
-                          Substitui os arquivos da instancia atual pelo estado salvo neste snapshot.
+                          Substitui os arquivos da instância atual pelo estado salvo neste snapshot.
                         </p>
                       )}
 
@@ -571,7 +571,7 @@ export function InstanceBackupsModal({
                           onClick={() => handleRestore(snap)}
                           className="anim-btn h-8 cursor-pointer rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
                         >
-                          Confirmar restauracao
+                          Confirmar restauração
                         </button>
                       </div>
                     </div>

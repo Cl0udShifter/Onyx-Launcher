@@ -204,7 +204,7 @@ export function JavaScreen({
           type="text"
           value={customPath}
           onChange={(e) => setCustomPath(e.target.value)}
-          placeholder="Validar binario manual (ex.: C:\Program Files\Java\jdk-21\bin\javaw.exe)"
+          placeholder="Validar binário manual (ex.: C:\Program Files\Java\jdk-21\bin\javaw.exe)"
           className="font-mono-tech min-w-[240px] flex-1 rounded-lg border border-onyx-border bg-onyx-canvas px-3 py-1.5 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
         />
         <button
@@ -238,7 +238,7 @@ export function JavaScreen({
               Nenhum runtime Java detectado no sistema
             </p>
             <p className="mt-1 text-[11px] text-onyx-muted">
-              Use os botoes acima para instalar Eclipse Temurin 21, 17 ou 8 automaticamente.
+              Use os botões acima para instalar Eclipse Temurin 21, 17 ou 8 automaticamente.
             </p>
           </div>
         ) : (
@@ -272,12 +272,12 @@ export function JavaScreen({
                 {j.isValid ? (
                   <span className="inline-flex items-center gap-1 rounded-md border border-onyx-accent/35 bg-onyx-accent/14 px-2 py-1 text-[11px] font-medium text-onyx-accent">
                     <CheckCircle2 size={12} />
-                    Valido
+                    Válido
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-md border border-status-danger/35 bg-status-danger/14 px-2 py-1 text-[11px] font-medium text-status-danger">
                     <ShieldAlert size={12} />
-                    Invalido
+                    Inválido
                   </span>
                 )}
               </div>

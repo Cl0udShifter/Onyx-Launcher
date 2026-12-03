@@ -152,7 +152,7 @@ export function InstanceOverviewView({
       current: 0,
       total: 1,
       bytesPerSec: null,
-      message: "Preparando atualizacao incremental...",
+      message: "Preparando atualização incremental...",
     });
     try {
       const result = await api.mrpackUpdateInstance(
@@ -197,7 +197,7 @@ export function InstanceOverviewView({
     return (
       <div className="flex h-64 items-center justify-center text-xs text-onyx-muted">
         <Loader2 size={16} className="spin-fast mr-2 text-onyx-accent" />
-        Carregando resumo da instancia...
+        Carregando resumo da instância...
       </div>
     );
   }
@@ -255,7 +255,7 @@ export function InstanceOverviewView({
       <section className="onyx-facet rounded-2xl border border-onyx-border bg-onyx-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-onyx-ink">Painel de Lancamento</h2>
+            <h2 className="text-sm font-semibold text-onyx-ink">Painel de Lançamento</h2>
             <p className="text-xs text-onyx-secondary">
               Ultimo acesso:{" "}
               <span className="font-mono-tech text-onyx-ink">
@@ -347,7 +347,7 @@ export function InstanceOverviewView({
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-2 text-xs font-semibold text-onyx-ink">
               <MemoryStick size={14} className="text-onyx-accent" />
-              Memoria Efetiva
+              Memória Efetiva
             </span>
             <span
               className={`font-mono-tech rounded border px-1.5 py-0.5 text-[10px] ${
@@ -369,7 +369,7 @@ export function InstanceOverviewView({
             onClick={() => onSelectTab("settings")}
             className="mt-2 cursor-pointer text-[11px] text-onyx-accent hover:underline"
           >
-            Ajustar em Configuracoes
+            Ajustar em Configurações
           </button>
         </div>
 
@@ -392,10 +392,10 @@ export function InstanceOverviewView({
           <div className="font-mono-tech mt-3 truncate text-sm font-bold text-onyx-ink">
             {overview?.effectiveJava
               ? `Java ${overview.effectiveJava.major} (${overview.effectiveJava.vendor})`
-              : "Auto-selecao no lancamento"}
+              : "Auto-seleção no lançamento"}
           </div>
           <p className="font-mono-tech mt-1 truncate text-[11px] text-onyx-muted">
-            {overview?.effectiveJava?.path ?? "Detectado automaticamente para esta versao"}
+            {overview?.effectiveJava?.path ?? "Detectado automaticamente para esta versão"}
           </p>
         </div>
 
@@ -437,7 +437,7 @@ export function InstanceOverviewView({
                   </span>
                 </div>
                 <p className="text-[11px] text-onyx-muted">
-                  Atualizacao incremental por diff de hash preservando mods manuais.
+                  Atualização incremental por diff de hash preservando mods manuais.
                 </p>
               </div>
             </div>
@@ -449,7 +449,7 @@ export function InstanceOverviewView({
                     value={packChannel}
                     onChange={(e) => setPackChannel(e.target.value as ReleaseChannel)}
                     disabled={checkingPackUpdate || Boolean(updatingPackTaskId)}
-                    aria-label="Canal de atualizacao do modpack"
+                    aria-label="Canal de atualização do modpack"
                     className="h-8 rounded-lg border border-onyx-border bg-onyx-canvas px-2 text-[11px] text-onyx-secondary focus:border-onyx-accent focus:outline-none"
                   >
                     <option value="release" className="bg-onyx-dock">
@@ -473,7 +473,7 @@ export function InstanceOverviewView({
                     ) : (
                       <ArrowUpCircle size={13} className="text-onyx-accent" />
                     )}
-                    <span>Verificar Atualizacao</span>
+                    <span>Verificar Atualização</span>
                   </button>
                 </>
               ) : null}
@@ -557,7 +557,7 @@ export function InstanceOverviewView({
                       className="anim-btn inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-onyx-accent px-3 text-[11px] font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
                     >
                       <ArrowUpCircle size={12} />
-                      <span>Aplicar Atualizacao</span>
+                      <span>Aplicar Atualização</span>
                     </button>
                   </div>
                 </div>
@@ -570,7 +570,7 @@ export function InstanceOverviewView({
             ) : (
               <div className="mt-3 flex items-center gap-1.5 text-xs text-onyx-secondary">
                 <Check size={13} className="text-onyx-accent" />
-                <span>Modpack ja esta na versao mais recente deste canal.</span>
+                <span>Modpack já está na versão mais recente deste canal.</span>
               </div>
             )
           ) : null}
@@ -594,7 +594,7 @@ export function InstanceOverviewView({
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-2 text-xs font-semibold text-onyx-ink">
               <Clock size={14} className="text-onyx-accent" />
-              Sessoes Recentes
+              Sessões Recentes
             </span>
             <span className="font-mono-tech text-[11px] text-onyx-muted">
               {overview?.recentSessions.length ?? 0} registros
@@ -617,7 +617,7 @@ export function InstanceOverviewView({
               ))
             ) : (
               <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-onyx-border text-xs text-onyx-muted">
-                Nenhuma sessao registrada ainda.
+                Nenhuma sessão registrada ainda.
               </div>
             )}
           </div>
@@ -625,7 +625,7 @@ export function InstanceOverviewView({
 
         <div className="onyx-facet flex flex-col rounded-xl border border-onyx-border bg-onyx-surface p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-onyx-ink">Notas da Instancia</span>
+            <span className="text-xs font-semibold text-onyx-ink">Notas da Instância</span>
             {notesDirty ? (
               <button
                 type="button"
@@ -645,7 +645,7 @@ export function InstanceOverviewView({
               setNotesDirty(true);
             }}
             rows={5}
-            placeholder="Anote seeds, mods pendentes, configuracoes de shader ou regras do servidor..."
+            placeholder="Anote seeds, mods pendentes, configurações de shader ou regras do servidor..."
             className="mt-3 w-full flex-1 resize-none rounded-lg border border-onyx-border bg-onyx-canvas p-3 text-xs leading-relaxed text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
           />
         </div>

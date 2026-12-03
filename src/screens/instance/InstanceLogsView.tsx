@@ -233,7 +233,7 @@ export function InstanceLogsView({
             }`}
           >
             <History size={13} />
-            <span>Historico em Disco</span>
+            <span>Histórico em Disco</span>
           </button>
         </div>
 
@@ -356,11 +356,11 @@ export function InstanceLogsView({
                 <Terminal size={24} className="text-onyx-muted" />
                 <p className="font-sans text-xs font-medium text-onyx-secondary">
                   {logs.length === 0
-                    ? "Nenhum log ao vivo nesta sessao ainda."
+                    ? "Nenhum log ao vivo nesta sessão ainda."
                     : "Nenhuma linha corresponde aos filtros ativos."}
                 </p>
                 <p className="font-sans text-[11px] text-onyx-muted">
-                  Inicie a instancia ou consulte a aba Historico em Disco para logs anteriores.
+                  Inicie a instância ou consulte a aba Histórico em Disco para logs anteriores.
                 </p>
               </div>
             ) : (

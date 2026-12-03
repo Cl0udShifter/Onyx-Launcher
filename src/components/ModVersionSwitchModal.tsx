@@ -185,7 +185,7 @@ export function ModVersionSwitchModal({
   return (
     <dialog
       ref={dialogRef}
-      aria-label={`Alterar versao de ${activeMod.name}`}
+      aria-label={`Alterar versão de ${activeMod.name}`}
       onClose={onClose}
       onClick={handleBackdropClick}
       className="m-0 mx-auto mt-[7vh] w-[min(860px,94vw)] overflow-visible"
@@ -248,7 +248,7 @@ export function ModVersionSwitchModal({
         {loading ? (
           <div className="flex h-[380px] flex-col items-center justify-center gap-2.5 text-xs text-onyx-muted">
             <Loader2 size={18} className="spin-fast text-onyx-accent" />
-            <span>Consultando versoes compativeis e changelogs no Modrinth...</span>
+            <span>Consultando versões compatíveis e changelogs no Modrinth...</span>
           </div>
         ) : !recognized ? (
           <div className="flex h-[340px] flex-col items-center justify-center gap-3 px-8 text-center">
@@ -257,11 +257,11 @@ export function ModVersionSwitchModal({
             </div>
             <div className="max-w-md space-y-1">
               <p className="text-sm font-semibold text-onyx-ink">
-                Mod manual nao encontrado no Modrinth
+                Mod manual não encontrado no Modrinth
               </p>
               <p className="text-xs leading-relaxed text-onyx-secondary">
                 O arquivo <span className="font-mono-tech text-onyx-ink">{activeMod.fileName}</span>{" "}
-                foi inserido manualmente e seu hash SHA-512 nao corresponde a nenhum projeto
+                foi inserido manualmente e seu hash SHA-512 não corresponde a nenhum projeto
                 publicado no Modrinth.
               </p>
             </div>
@@ -270,10 +270,10 @@ export function ModVersionSwitchModal({
           <div className="flex h-[340px] flex-col items-center justify-center gap-2 px-8 text-center">
             <Package size={22} className="text-onyx-muted" />
             <p className="text-sm font-semibold text-onyx-ink">
-              Nenhuma versao compativel encontrada
+              Nenhuma versão compatível encontrada
             </p>
             <p className="text-xs text-onyx-muted">
-              Nao ha builds publicados para a combinacao de Minecraft e loader desta instancia.
+              Não há builds publicados para a combinacao de Minecraft e loader desta instância.
             </p>
           </div>
         ) : (
@@ -290,7 +290,7 @@ export function ModVersionSwitchModal({
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filtrar versao..."
+                    placeholder="Filtrar versão..."
                     className="font-mono-tech h-8 w-full rounded-lg border border-onyx-border bg-onyx-surface pl-8 pr-2.5 text-xs text-onyx-ink placeholder:font-sans placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
                   />
                 </div>
@@ -315,7 +315,7 @@ export function ModVersionSwitchModal({
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
                 {filteredVersions.length === 0 ? (
                   <div className="py-10 text-center text-xs text-onyx-muted">
-                    Nenhuma versao corresponde ao filtro.
+                    Nenhuma versão corresponde ao filtro.
                   </div>
                 ) : (
                   filteredVersions.map((ver) => {
@@ -393,14 +393,14 @@ export function ModVersionSwitchModal({
                       <MarkdownBody markdown={selectedVersion.changelog} />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-onyx-muted">
-                        Nenhum changelog informado para esta versao no Modrinth.
+                        Nenhum changelog informado para esta versão no Modrinth.
                       </div>
                     )}
                   </div>
                 </>
               ) : (
                 <div className="flex h-full items-center justify-center text-xs text-onyx-muted">
-                  Selecione uma versao a esquerda para inspecionar o changelog.
+                  Selecione uma versão a esquerda para inspecionar o changelog.
                 </div>
               )}
             </div>
@@ -412,7 +412,7 @@ export function ModVersionSwitchModal({
           <div className="min-w-0 flex-1">
             {instanceRunning ? (
               <span className="text-xs text-status-warn">
-                Feche a instancia em execucao para alterar a versao deste mod.
+                Feche a instância em execução para alterar a versão deste mod.
               </span>
             ) : !activeMod.enabled ? (
               <span className="text-xs text-onyx-muted">
@@ -420,7 +420,7 @@ export function ModVersionSwitchModal({
               </span>
             ) : (
               <span className="text-xs text-onyx-muted">
-                O download sera feito em segundo plano junto com dependencias obrigatorias.
+                O download será feito em segundo plano junto com dependências obrigatórias.
               </span>
             )}
           </div>
@@ -452,12 +452,12 @@ export function ModVersionSwitchModal({
                 ) : selectedIsCurrent ? (
                   <>
                     <Check size={13} className="text-onyx-accent" />
-                    <span>Versao Atual</span>
+                    <span>Versão Atual</span>
                   </>
                 ) : (
                   <>
                     <ArrowRightLeft size={13} />
-                    <span>Aplicar versao</span>
+                    <span>Aplicar versão</span>
                   </>
                 )}
               </button>

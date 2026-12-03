@@ -174,7 +174,7 @@ export function WorldBackupsModal({
                 Backups de Mundos
               </h2>
               <p className="text-xs text-onyx-muted">
-                {filterFolder ? `Filtrado: ${filterFolder}` : "Todos os mundos desta instancia"}
+                {filterFolder ? `Filtrado: ${filterFolder}` : "Todos os mundos desta instância"}
               </p>
             </div>
           </div>
@@ -225,7 +225,7 @@ export function WorldBackupsModal({
 
         {isRunning ? (
           <div className="border-b border-onyx-border bg-status-warn/10 px-5 py-2 text-xs text-status-warn">
-            Feche a instancia antes de restaurar um backup de mundo.
+            Feche a instância antes de restaurar um backup de mundo.
           </div>
         ) : null}
 
@@ -365,7 +365,7 @@ export function WorldBackupsModal({
                           className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
                         >
                           {isRowBusy ? <Loader2 size={12} className="spin-fast" /> : null}
-                          <span>Confirmar restauracao</span>
+                          <span>Confirmar restauração</span>
                         </button>
                       </div>
                     </div>

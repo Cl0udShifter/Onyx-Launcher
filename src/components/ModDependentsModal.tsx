@@ -192,7 +192,7 @@ export function ModDependentsModal({
                       <span className="block truncate text-[11px] text-onyx-secondary">
                         {dep.direct
                           ? `Depende diretamente de ${dep.viaName}`
-                          : `Dependencia indireta via ${dep.viaName}`}
+                          : `Dependência indireta via ${dep.viaName}`}
                       </span>
                     </span>
                   </span>

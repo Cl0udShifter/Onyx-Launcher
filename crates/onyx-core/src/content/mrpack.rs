@@ -1477,7 +1477,12 @@ impl ContentService {
 
         let channel = channel.unwrap_or(ReleaseChannel::Release);
         let versions = self
-            .mrpack_list_modpack_versions(project_id, None, None, cancel)
+            .mrpack_list_modpack_versions(
+                project_id,
+                Some(&manifest.minecraft_version),
+                Some(manifest.loader),
+                cancel,
+            )
             .await?;
 
         let latest = versions
@@ -2190,5 +2195,69 @@ impl ContentService {
             overrides_files_count,
             total_size_bytes,
         })
+    }
+}
+
+#[cfg(test)]
+mod update_filter_tests {
+    use super::*;
+    use crate::OnyxCore;
+    use crate::instance::{CreateInstanceInput, ManagedPackMetadata};
+    use crate::storage::{DataPaths, write_json_atomic};
+    use tempfile::TempDir;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn mrpack_check_update_filters_by_instance_mc_version_and_prevents_downgrade() {
+        let server = MockServer::start().await;
+        // Modrinth returns empty list when filtered to game_versions=["26.3"] & loaders=["fabric"]
+        // (i.e. only 26.2 has a Release, so 26.3 must NOT downgrade to 26.2).
+        Mock::given(method("GET"))
+            .and(path("/v2/project/pack_proj/version"))
+            .and(query_param("game_versions", "[\"26.3\"]"))
+            .and(query_param("loaders", "[\"fabric\"]"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(&server)
+            .await;
+
+        let tmp = TempDir::new().expect("tempdir");
+        let core = OnyxCore::from_paths(
+            DataPaths::from_root(tmp.path().to_path_buf()).expect("paths"),
+        )
+        .expect("core init");
+        let mut inst = core
+            .instances
+            .create(CreateInstanceInput {
+                name: "Pack263".to_string(),
+                minecraft_version: "26.3".to_string(),
+                loader: LoaderKind::Fabric,
+                loader_version: Some("0.16.10".to_string()),
+                icon_key: None,
+                group_id: None,
+                notes: None,
+            })
+            .expect("create instance");
+
+        inst.managed_pack = Some(ManagedPackMetadata {
+            provider: "modrinth".to_string(),
+            project_id: Some("pack_proj".to_string()),
+            version_id: Some("ver_263_beta".to_string()),
+            name: "Pack 26.3".to_string(),
+            version_number: "2.0.0-beta".to_string(),
+            summary: None,
+        });
+        write_json_atomic(&core.paths.instance_manifest_file(&inst.id), &inst)
+            .expect("save manifest");
+
+        let mut content = core.content.clone();
+        content.modrinth_base_url = format!("{}/v2", server.uri());
+        let check = content
+            .mrpack_check_update(&inst.id, Some(ReleaseChannel::Release), &CancellationToken::new())
+            .await
+            .expect("check update");
+
+        assert!(!check.update_available);
+        assert!(check.latest_version.is_none());
     }
 }

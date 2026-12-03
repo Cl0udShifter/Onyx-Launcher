@@ -102,7 +102,7 @@ export function UpdateModal({
             <div>
               <div className="flex items-center gap-2">
                 <h1 id="update-modal-title" className="text-sm font-semibold text-onyx-ink">
-                  {release ? release.name : "Atualizacao do Onyx Launcher"}
+                  {release ? release.name : "Atualização do Onyx Launcher"}
                 </h1>
                 {release?.isPrerelease ? (
                   <span className="font-mono-tech rounded border border-status-warn/40 bg-status-warn/14 px-1.5 py-0.5 text-[10px] font-medium text-status-warn">
@@ -171,7 +171,7 @@ export function UpdateModal({
 
               {/* Release Notes */}
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-onyx-secondary">Notas da versao</div>
+                <div className="text-xs font-semibold text-onyx-secondary">Notas da versão</div>
                 <div className="max-h-52 overflow-y-auto whitespace-pre-wrap rounded-xl border border-onyx-border bg-onyx-canvas p-3.5 text-xs leading-relaxed text-onyx-ink">
                   {release.notes.trim() || "Sem notas adicionais publicadas nesta release."}
                 </div>
@@ -183,7 +183,7 @@ export function UpdateModal({
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-2 font-medium text-onyx-ink">
                       <Loader2 size={14} className="spin-fast text-onyx-accent" />
-                      {progress?.message ?? (isInPlace ? "Baixando atualizacao..." : "Baixando instalador...")}
+                      {progress?.message ?? (isInPlace ? "Baixando atualização..." : "Baixando instalador...")}
                     </span>
                     <span className="font-mono-tech text-[11px] text-onyx-accent">
                       {pct}%
@@ -206,16 +206,16 @@ export function UpdateModal({
                   <div className="min-w-0 space-y-0.5">
                     <div className="font-semibold text-onyx-ink">
                       {isInPlace
-                        ? "Atualizacao pronta para reiniciar"
+                        ? "Atualização pronta para reiniciar"
                         : "Instalador pronto para aplicar"}
                     </div>
                     <div className="text-onyx-secondary">
                       {downloaded.sha256Verified
                         ? isInPlace
-                          ? "Integridade verificada via SHA-256. O launcher sera reiniciado na nova versao sem reinstalar."
+                          ? "Integridade verificada via SHA-256. O launcher será reiniciado na nova versão sem reinstalar."
                           : "Integridade verificada via SHA-256."
                         : isInPlace
-                          ? "Executavel baixado localmente. Clique para reiniciar na nova versao."
+                          ? "Executavel baixado localmente. Clique para reiniciar na nova versão."
                           : "Instalador baixado localmente."}
                     </div>
                   </div>
@@ -227,14 +227,14 @@ export function UpdateModal({
                 <div className="flex items-start gap-2.5 rounded-xl border border-status-warn/40 bg-status-warn/10 p-3 text-xs">
                   <AlertTriangle size={15} className="mt-0.5 shrink-0 text-status-warn" />
                   <p className="text-onyx-secondary">
-                    Ha {runningCount} {runningCount === 1 ? "instancia" : "instancias"} em execucao.
-                    Voce ja pode baixar a atualizacao agora, mas encerre o jogo antes de instalar.
+                    Ha {runningCount} {runningCount === 1 ? "instância" : "instâncias"} em execucao.
+                    Você ja pode baixar a atualização agora, mas encerre o jogo antes de instalar.
                   </p>
                 </div>
               ) : null}
             </>
           ) : (
-            <p className="text-xs text-onyx-secondary">Nenhuma atualizacao disponivel no momento.</p>
+            <p className="text-xs text-onyx-secondary">Nenhuma atualização disponível no momento.</p>
           )}
         </div>
 
@@ -248,7 +248,7 @@ export function UpdateModal({
               className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-onyx-muted hover:text-onyx-ink disabled:opacity-40"
             >
               <SkipForward size={13} />
-              Pular esta versao
+              Pular esta versão
             </button>
           ) : (
             <span />
@@ -293,7 +293,7 @@ export function UpdateModal({
                     className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
                   >
                     <Download size={13} />
-                    Baixar Atualizacao
+                    Baixar Atualização
                   </button>
                 ) : null}
               </>

@@ -114,6 +114,7 @@ export function InstanceModsView({
   // Desktop multi-selection state (Click, Ctrl+Click, Shift+Click, Ctrl+A, Esc)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const anchorIdRef = useRef<string | null>(null);
+  const pendingRemovedIdsRef = useRef<Set<string>>(new Set());
 
   // Version switch modal state
   const [switchModalMod, setSwitchModalMod] = useState<InstalledMod_Serialize | null>(null);
@@ -139,10 +140,12 @@ export function InstanceModsView({
     setError(null);
     try {
       const list = await api.contentListInstalledMods(instance.id);
-      setMods(list);
+      const pending = pendingRemovedIdsRef.current;
+      const visible = pending.size > 0 ? list.filter((m) => !pending.has(m.id)) : list;
+      setMods(visible);
       setSelectedIds((prev) => {
         if (prev.size === 0) return prev;
-        const valid = new Set(list.map((m) => m.id));
+        const valid = new Set(visible.map((m) => m.id));
         const next = new Set<string>();
         for (const id of prev) {
           if (valid.has(id)) next.add(id);
@@ -337,6 +340,7 @@ export function InstanceModsView({
     const removedItems = mods.filter((m) => removedSet.has(m.id));
     if (removedItems.length === 0) return;
     setError(null);
+    for (const id of ids) pendingRemovedIdsRef.current.add(id);
     setMods((prev) => prev.filter((m) => !removedSet.has(m.id)));
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -348,6 +352,7 @@ export function InstanceModsView({
       removedItems.length === 1 ? removedItems[0].name : `${removedItems.length} mod(s)`;
     onNotify(title, msg, {
       onUndo: () => {
+        for (const id of ids) pendingRemovedIdsRef.current.delete(id);
         setMods((prev) => {
           const existing = new Set(prev.map((m) => m.id));
           return [...removedItems.filter((m) => !existing.has(m.id)), ...prev];
@@ -360,7 +365,9 @@ export function InstanceModsView({
           } else {
             await api.contentBatchRemoveMods(instance.id, ids, true);
           }
+          for (const id of ids) pendingRemovedIdsRef.current.delete(id);
         } catch (err) {
+          for (const id of ids) pendingRemovedIdsRef.current.delete(id);
           setError(normalizeCoreError(err));
           loadMods();
         }
@@ -623,7 +630,7 @@ export function InstanceModsView({
               type="button"
               disabled={instance.loader === "vanilla" || mods.length === 0}
               onClick={() => setConflictsOpen(true)}
-              title="Auditar conflitos incompativeis e dependencias faltantes"
+              title="Auditar conflitos incompatíveis e dependências faltantes"
               className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:opacity-45"
             >
               <ShieldAlert size={14} />
@@ -696,7 +703,7 @@ export function InstanceModsView({
                   className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-2.5 text-xs font-medium text-onyx-ink hover:border-onyx-accent/45 hover:text-onyx-accent disabled:opacity-45"
                 >
                   <ArrowRightLeft size={13} />
-                  <span>Alterar versao</span>
+                  <span>Alterar versão</span>
                 </button>
               ) : null}
 
@@ -747,13 +754,13 @@ export function InstanceModsView({
           <div className="rounded-xl border border-status-warn/35 bg-status-warn/10 px-4 py-3 text-xs text-onyx-ink">
             Esta instancia usa <span className="font-mono-tech font-semibold">Vanilla</span>. Para
             carregar mods ou procurar updates, altere o loader (Fabric, NeoForge, Forge ou Quilt) na
-            aba Configuracoes.
+            aba Configurações.
           </div>
         ) : null}
 
         {isRunning ? (
           <div className="rounded-xl border border-status-warn/35 bg-status-warn/10 px-4 py-3 text-xs text-onyx-ink">
-            A instancia esta em execucao. Feche o jogo para ativar, desativar, alterar versao ou
+            A instância está em execução. Feche o jogo para ativar, desativar, alterar versão ou
             remover mods.
           </div>
         ) : null}
@@ -840,10 +847,10 @@ export function InstanceModsView({
                       ? sortState.dir === "desc"
                         ? "Mais recentes primeiro (clique para mais antigos)"
                         : "Mais antigos primeiro (clique para mais recentes)"
-                      : "Ordenar por ultimo instalado"
+                      : "Ordenar por último instalado"
                   }
                 >
-                  <span>Ultimo instalado</span>
+                  <span>Último instalado</span>
                   {sortState.key === "installedAt" ? (
                     sortState.dir === "asc" ? (
                       <ArrowUp size={11} aria-hidden="true" />
@@ -969,12 +976,12 @@ export function InstanceModsView({
                       type="button"
                       disabled={busyId === mod.id || batchBusy}
                       onClick={() => setSwitchModalMod(mod)}
-                      title="Alterar versao e ver changelog"
-                      aria-label={`Alterar versao de ${mod.name}`}
+                      title="Alterar versão e ver changelog"
+                      aria-label={`Alterar versão de ${mod.name}`}
                       className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:opacity-45"
                     >
                       <ArrowRightLeft size={13} />
-                      <span className="hidden sm:inline">Versao</span>
+                      <span className="hidden sm:inline">Versão</span>
                     </button>
 
                     <button

@@ -32,12 +32,12 @@ export function formatRelativeUtc(iso: string | null | undefined): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso;
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "Agora ha pouco";
-  if (diffSec < 3600) return `Ha ${Math.floor(diffSec / 60)} min`;
-  if (diffSec < 86400) return `Ha ${Math.floor(diffSec / 3600)}h`;
+  if (diffSec < 60) return "Agora há pouco";
+  if (diffSec < 3600) return `Há ${Math.floor(diffSec / 60)} min`;
+  if (diffSec < 86400) return `Há ${Math.floor(diffSec / 3600)}h`;
   const days = Math.floor(diffSec / 86400);
   if (days === 1) return "Ontem";
-  if (days < 30) return `Ha ${days} dias`;
+  if (days < 30) return `Há ${days} dias`;
   return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
 }
 

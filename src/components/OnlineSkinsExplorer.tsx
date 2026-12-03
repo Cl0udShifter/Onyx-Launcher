@@ -417,7 +417,7 @@ export function OnlineSkinsExplorer({
         <div className="inline-flex items-center gap-1 rounded-xl border border-onyx-border bg-onyx-surface p-1">
           {(
             [
-              { id: "catalog", label: "Catalogo", icon: Compass },
+              { id: "catalog", label: "Catálogo", icon: Compass },
               { id: "player", label: "Por Jogador", icon: UserSearch },
               { id: "url", label: "URL direta", icon: Link2 },
             ] as const
@@ -541,7 +541,7 @@ export function OnlineSkinsExplorer({
                 onChange={(e) => setSaveCopyOnApply(e.target.checked)}
                 className="accent-onyx-accent"
               />
-              <span>Salvar copia na biblioteca ao aplicar</span>
+              <span>Salvar cópia na biblioteca ao aplicar</span>
             </label>
 
             {statusFeedback ? (
@@ -567,7 +567,7 @@ export function OnlineSkinsExplorer({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Buscar skins no catalogo MineSkin..."
+                placeholder="Buscar skins no catálogo MineSkin..."
                 className="w-full rounded-lg border border-onyx-border bg-onyx-surface py-1.5 pl-8 pr-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
               />
             </div>
@@ -598,7 +598,7 @@ export function OnlineSkinsExplorer({
           {loadingList ? (
             <div className="flex h-44 items-center justify-center text-xs text-onyx-muted">
               <Loader2 size={15} className="spin-fast mr-2 text-onyx-accent" />
-              Carregando catalogo MineSkin...
+              Carregando catálogo MineSkin...
             </div>
           ) : skins.length === 0 ? (
             <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-onyx-border bg-onyx-surface/40 px-4 text-center text-xs text-onyx-muted">

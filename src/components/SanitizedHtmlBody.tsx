@@ -95,7 +95,7 @@ export function SanitizedHtmlBody({ html }: SanitizedHtmlBodyProps) {
   const clean = useMemo(() => sanitizeHtml(html), [html]);
 
   if (!clean) {
-    return <p className="text-xs text-onyx-muted">Sem descricao disponivel.</p>;
+    return <p className="text-xs text-onyx-muted">Sem descrição disponível.</p>;
   }
 
   return (

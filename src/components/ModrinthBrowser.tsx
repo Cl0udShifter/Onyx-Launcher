@@ -65,7 +65,7 @@ interface ModrinthBrowserProps {
 }
 
 const SORT_OPTIONS: { id: ModSearchSort; label: string }[] = [
-  { id: "relevance", label: "Relevancia" },
+  { id: "relevance", label: "Relevância" },
   { id: "downloads", label: "Downloads" },
   { id: "follows", label: "Seguidores" },
   { id: "updated", label: "Atualizados" },
@@ -569,7 +569,7 @@ export function ModrinthBrowser({
   const providerSwitcher = (
     <div
       role="group"
-      aria-label="Provedor de conteudo"
+      aria-label="Provedor de conteúdo"
       className="inline-flex h-8 items-center rounded-lg border border-onyx-border bg-onyx-canvas p-0.5"
     >
       {(
@@ -633,7 +633,7 @@ export function ModrinthBrowser({
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value as ModSearchSort)}
-              aria-label="Ordenacao"
+              aria-label="Ordenação"
               className="h-8 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
             >
               {SORT_OPTIONS.map((o) => (
@@ -891,7 +891,7 @@ export function ModrinthBrowser({
                       title={
                         isQueued || analyzingProjectIds.has(mod.projectId)
                           ? "Na fila de download"
-                          : `Baixar melhor versao (${preferredChannel})`
+                          : `Baixar melhor versão (${preferredChannel})`
                       }
                       aria-label={`Baixar ${mod.title}`}
                       className={`anim-btn flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border disabled:cursor-default ${
@@ -935,14 +935,14 @@ export function ModrinthBrowser({
 
         {/* Right Pane */}
         <section
-          aria-label="Pagina do projeto"
+          aria-label="Página do projeto"
           className="flex min-w-0 flex-1 flex-col bg-onyx-canvas"
         >
           {!selectedItem ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <Package size={28} className="text-onyx-muted" />
               <p className="mt-2 text-xs font-medium text-onyx-secondary">
-                Selecione um item a esquerda para visualizar a pagina completa.
+                Selecione um item a esquerda para visualizar a página completa.
               </p>
             </div>
           ) : (
@@ -1132,7 +1132,7 @@ export function ModrinthBrowser({
                     <select
                       value={selectedVersionId}
                       onChange={(e) => setSelectedVersionId(e.target.value)}
-                      aria-label="Versao"
+                      aria-label="Versão"
                       className="font-mono-tech h-8 max-w-[200px] rounded-lg border border-onyx-border bg-onyx-surface px-2 text-[11px] text-onyx-ink focus:border-onyx-accent focus:outline-none"
                     >
                       <option value="auto" className="bg-onyx-dock">
@@ -1170,7 +1170,7 @@ export function ModrinthBrowser({
                       ) : isDifferentVersionSelected ? (
                         <>
                           <RefreshCw size={13} />
-                          <span>Alterar versao</span>
+                          <span>Alterar versão</span>
                         </>
                       ) : (
                         <>

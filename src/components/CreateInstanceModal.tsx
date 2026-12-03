@@ -80,7 +80,7 @@ const MODPACK_LOADERS: { id: LoaderKind | "all"; label: string }[] = [
 
 const SORT_OPTIONS: { id: ModSearchSort; label: string }[] = [
   { id: "downloads", label: "Downloads" },
-  { id: "relevance", label: "Relevancia" },
+  { id: "relevance", label: "Relevância" },
   { id: "follows", label: "Seguidores" },
   { id: "updated", label: "Atualizados" },
   { id: "newest", label: "Recentes" },
@@ -449,7 +449,7 @@ export function CreateInstanceModal({
           } else {
             setError({
               code: "VALIDATION",
-              title: "Arquivo invalido",
+              title: "Arquivo inválido",
               message: "Selecione ou arraste um arquivo com extensao .zip ou .mrpack.",
             });
           }
@@ -524,7 +524,7 @@ export function CreateInstanceModal({
       current: 0,
       total: 1,
       bytesPerSec: null,
-      message: "Preparando instalacao do modpack...",
+      message: "Preparando instalação do modpack...",
     });
     setCancellingTask(false);
 
@@ -572,7 +572,7 @@ export function CreateInstanceModal({
       current: 0,
       total: 1,
       bytesPerSec: null,
-      message: "Iniciando importacao do arquivo...",
+      message: "Iniciando importação do arquivo...",
     });
     setCancellingTask(false);
 
@@ -685,7 +685,7 @@ export function CreateInstanceModal({
             </span>
             <div>
               <h1 id="create-instance-title" className="text-sm font-semibold text-onyx-ink">
-                Nova Instancia
+                Nova Instância
               </h1>
               <p className="text-xs text-onyx-muted">
                 Crie do zero, instale modpacks ou importe .zip e .mrpack
@@ -751,7 +751,7 @@ export function CreateInstanceModal({
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium uppercase tracking-wider text-onyx-muted">
                       {taskProgress?.kind === "instance_import"
-                        ? "Importando instancia"
+                        ? "Importando instância"
                         : "Instalando modpack"}
                     </p>
                     <h2 className="mt-0.5 truncate text-base font-semibold text-onyx-ink">
@@ -811,7 +811,7 @@ export function CreateInstanceModal({
                 ) : (
                   <X size={13} />
                 )}
-                {cancellingTask ? "Cancelando e revertendo..." : "Cancelar instalacao"}
+                {cancellingTask ? "Cancelando e revertendo..." : "Cancelar instalação"}
               </button>
             </div>
           </div>
@@ -823,7 +823,7 @@ export function CreateInstanceModal({
               <div className="space-y-4 md:col-span-7">
                 <label className="block space-y-1.5">
                   <span className="text-xs font-medium text-onyx-secondary">
-                    Nome da instancia
+                    Nome da instância
                   </span>
                   <input
                     type="text"
@@ -868,7 +868,7 @@ export function CreateInstanceModal({
                   <label className="block space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-medium text-onyx-secondary">
-                        Versao Minecraft
+                        Versão Minecraft
                       </span>
                       <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-onyx-muted">
                         <input
@@ -896,7 +896,7 @@ export function CreateInstanceModal({
 
                   <label className="block space-y-1.5">
                     <span className="text-xs font-medium text-onyx-secondary">
-                      Versao do Loader
+                      Versão do Loader
                     </span>
                     <select
                       value={loaderVersion}
@@ -905,7 +905,7 @@ export function CreateInstanceModal({
                       className="font-mono-tech w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink disabled:opacity-50 focus:border-onyx-accent focus:outline-none"
                     >
                       {loader === "vanilla" ? (
-                        <option value="">Nao aplicavel (Vanilla)</option>
+                        <option value="">Não aplicavel (Vanilla)</option>
                       ) : loaderVersions.length === 0 ? (
                         <option value="">Carregando...</option>
                       ) : (
@@ -952,7 +952,7 @@ export function CreateInstanceModal({
                     rows={4}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Servidor, shaderpack, configuracoes importantes..."
+                    placeholder="Servidor, shaderpack, configurações importantes..."
                     className="w-full flex-1 resize-none rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
                   />
                 </label>
@@ -977,7 +977,7 @@ export function CreateInstanceModal({
                 ) : (
                   <Plus size={14} />
                 )}
-                Criar Instancia
+                Criar Instância
               </button>
             </div>
           </form>
@@ -1062,7 +1062,7 @@ export function CreateInstanceModal({
               <select
                 value={mpSort}
                 onChange={(e) => setMpSort(e.target.value as ModSearchSort)}
-                aria-label="Ordenacao"
+                aria-label="Ordenação"
                 className="rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
               >
                 {SORT_OPTIONS.map((opt) => (
@@ -1075,7 +1075,7 @@ export function CreateInstanceModal({
               <select
                 value={mpMcFilter}
                 onChange={(e) => setMpMcFilter(e.target.value)}
-                aria-label="Versao Minecraft"
+                aria-label="Versão Minecraft"
                 className="font-mono-tech rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
               >
                 {releaseVersions.map((v) => (
@@ -1316,7 +1316,7 @@ export function CreateInstanceModal({
                       {mpLoadingDetail ? (
                         <div className="flex h-32 items-center justify-center text-xs text-onyx-muted">
                           <Loader2 size={14} className="spin-fast mr-2 text-onyx-accent" />
-                          Carregando descricao...
+                          Carregando descrição...
                         </div>
                       ) : mpDetail?.body ? (
                         <div className="rounded-xl border border-onyx-border/80 bg-onyx-surface/60 p-4">
@@ -1332,14 +1332,14 @@ export function CreateInstanceModal({
                           type="text"
                           value={mpInstanceName}
                           onChange={(e) => setMpInstanceName(e.target.value)}
-                          placeholder="Nome da instancia"
-                          aria-label="Nome da instancia"
+                          placeholder="Nome da instância"
+                          aria-label="Nome da instância"
                           className="rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1.5 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
                         />
                         <select
                           value={mpSelectedVersionId}
                           onChange={(e) => setMpSelectedVersionId(e.target.value)}
-                          aria-label="Versao do modpack"
+                          aria-label="Versão do modpack"
                           className="font-mono-tech rounded-lg border border-onyx-border bg-onyx-surface px-2.5 py-1.5 text-xs text-onyx-ink focus:border-onyx-accent focus:outline-none"
                         >
                           <option value="auto" className="bg-onyx-dock">
@@ -1361,7 +1361,7 @@ export function CreateInstanceModal({
                             onChange={(e) =>
                               setMpOptionalPolicy(e.target.value as MrpackOptionalPolicy)
                             }
-                            aria-label="Politica de arquivos opcionais"
+                            aria-label="Política de arquivos opcionais"
                             className="rounded-md border border-onyx-border bg-onyx-surface px-2 py-1 text-[11px] text-onyx-secondary focus:border-onyx-accent focus:outline-none"
                           >
                             {OPTIONAL_POLICY_OPTIONS.map((opt) => (
@@ -1451,7 +1451,7 @@ export function CreateInstanceModal({
 
                   <div className="flex flex-col justify-center rounded-xl border border-onyx-border bg-onyx-surface/50 p-5 md:col-span-5">
                     <h2 className="text-xs font-semibold text-onyx-ink">
-                      Instancias suportadas
+                      Instâncias suportadas
                     </h2>
                     <ul className="mt-3 space-y-2.5 text-xs text-onyx-secondary">
                       <li className="flex items-center justify-between gap-2 rounded-lg border border-onyx-border/70 bg-onyx-canvas/50 px-3 py-2">
@@ -1557,11 +1557,11 @@ export function CreateInstanceModal({
                           />
                           <div className="space-y-1">
                             <h3 className="text-xs font-semibold text-onyx-ink">
-                              Formato nao suportado para importacao automatica
+                              Formato não suportado para importação automática
                             </h3>
                             <p className="text-xs text-onyx-secondary">
                               {archiveInfo.unsupportedReason ??
-                                "Este formato de arquivo nao pode ser importado diretamente."}
+                                "Este formato de arquivo não pode ser importado diretamente."}
                             </p>
                           </div>
                         </div>
@@ -1570,14 +1570,14 @@ export function CreateInstanceModal({
                       <>
                         <label className="block space-y-1.5">
                           <span className="text-xs font-medium text-onyx-secondary">
-                            Nome da instancia
+                            Nome da instância
                           </span>
                           <input
                             type="text"
                             required
                             value={importName}
                             onChange={(e) => setImportName(e.target.value)}
-                            placeholder="Nome da instancia"
+                            placeholder="Nome da instância"
                             className="w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 py-2 text-[13px] text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
                           />
                         </label>
@@ -1617,11 +1617,11 @@ export function CreateInstanceModal({
                         <ul className="mt-2.5 space-y-2">
                           <li className="flex items-start gap-2">
                             <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                            <span>Busque a versao do projeto na aba Modrinth deste modal.</span>
+                            <span>Busque a versão do projeto na aba Modrinth deste modal.</span>
                           </li>
                           <li className="flex items-start gap-2">
                             <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                            <span>Ou exporte a instancia como .zip no Prism Launcher ou Onyx Launcher.</span>
+                            <span>Ou exporte a instância como .zip no Prism Launcher ou Onyx Launcher.</span>
                           </li>
                         </ul>
                       </div>
@@ -1737,7 +1737,7 @@ export function CreateInstanceModal({
                       ) : (
                         <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-onyx-border bg-onyx-surface/40 p-6 text-center text-xs text-onyx-muted">
                           <Layers size={20} className="mb-2 text-onyx-muted/60" />
-                          Este modpack nao possui arquivos opcionais.
+                          Este modpack não possui arquivos opcionais.
                         </div>
                       )
                     ) : (
@@ -1748,16 +1748,16 @@ export function CreateInstanceModal({
                         <ul className="mt-3 space-y-2.5 text-xs text-onyx-secondary">
                           <li className="flex items-start gap-2">
                             <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                            <span>Novo ID unico gerado e tempo de jogo zerado automaticamente.</span>
+                            <span>Novo ID único gerado e tempo de jogo zerado automaticamente.</span>
                           </li>
                           <li className="flex items-start gap-2">
                             <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                            <span>Caminhos locais de Java e conta sao removidos para portabilidade.</span>
+                            <span>Caminhos locais de Java e conta são removidos para portabilidade.</span>
                           </li>
                           {archiveInfo.format === "prism" ? (
                             <li className="flex items-start gap-2">
                               <Check size={13} className="mt-0.5 shrink-0 text-onyx-accent" />
-                              <span>Pasta .minecraft/ legada e overrides de memoria/janela serao convertidos para o padrao Onyx.</span>
+                              <span>Pasta .minecraft/ legada e overrides de memória/janela serão convertidos para o padrão Onyx.</span>
                             </li>
                           ) : null}
                           {archiveInfo.rootPrefix ? (
@@ -1794,7 +1794,7 @@ export function CreateInstanceModal({
                 className="anim-btn inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:opacity-50"
               >
                 <Download size={14} />
-                Importar Instancia
+                Importar Instância
               </button>
             </div>
           </div>

@@ -310,7 +310,7 @@ export function InstanceDataPacksView({
 
         <span className="font-mono-tech text-[11px] text-onyx-muted">
           {scope.kind === "global"
-            ? "Escopo: Pasta global da instancia"
+            ? "Escopo: Pasta global da instância"
             : `Escopo: saves/${scope.worldFolder}/datapacks/`}
         </span>
       </div>
@@ -362,7 +362,7 @@ export function InstanceDataPacksView({
           ) : worlds.length > 0 && packs.length > 0 ? (
             <div className="inline-flex h-9 items-center overflow-hidden rounded-lg border border-onyx-border bg-onyx-surface">
               <select
-                aria-label="Mundo destino para copia"
+                aria-label="Mundo destino para cópia"
                 value={syncTargetWorld}
                 onChange={(e) => setSyncTargetWorld(e.target.value)}
                 className="h-full bg-transparent px-2 text-xs text-onyx-secondary focus:outline-none"
@@ -461,7 +461,7 @@ export function InstanceDataPacksView({
 
       {isRunning ? (
         <div className="rounded-xl border border-status-warn/35 bg-status-warn/10 px-4 py-3 text-xs text-onyx-ink">
-          A instancia esta em execucao. Feche o jogo para ativar, desativar, importar ou remover data packs.
+          A instância está em execução. Feche o jogo para ativar, desativar, importar ou remover data packs.
         </div>
       ) : null}
 

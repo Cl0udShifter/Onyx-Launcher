@@ -51,10 +51,10 @@ interface KineticDockProps {
 }
 
 const GLOBAL_ITEMS: { id: AppRoute; label: string; icon: typeof LayoutGrid }[] = [
-  { id: "library", label: "Instancias", icon: LayoutGrid },
+  { id: "library", label: "Instâncias", icon: LayoutGrid },
   { id: "skins", label: "Skins", icon: Shirt },
   { id: "java", label: "Java Runtimes", icon: Cpu },
-  { id: "settings", label: "Configuracoes", icon: SlidersHorizontal },
+  { id: "settings", label: "Configurações", icon: SlidersHorizontal },
 ];
 
 const INSTANCE_ITEMS: { id: InstanceTab; label: string; icon: typeof Terminal }[] = [
@@ -67,7 +67,7 @@ const INSTANCE_ITEMS: { id: InstanceTab; label: string; icon: typeof Terminal }[
   { id: "worlds", label: "Mundos Salvos", icon: Globe },
   { id: "servers", label: "Servidores Salvos", icon: Server },
   { id: "screenshots", label: "Capturas de Tela", icon: Image },
-  { id: "settings", label: "Configuracoes", icon: Settings2 },
+  { id: "settings", label: "Configurações", icon: Settings2 },
 ];
 
 export function KineticDock({
@@ -125,7 +125,7 @@ export function KineticDock({
 
   return (
     <aside
-      aria-label={inInstance ? "Navegacao da instancia" : "Navegacao principal"}
+      aria-label={inInstance ? "Navegação da instância" : "Navegação principal"}
       className="z-20 flex w-16 shrink-0 select-none flex-col items-center justify-between border-r border-onyx-border bg-onyx-dock py-3"
     >
       {/* Top Action (Onyx Cube OR Back Button in Instance Context) + Nav Icons */}
@@ -225,7 +225,7 @@ export function KineticDock({
                       <Icon size={19} strokeWidth={1.75} />
                       {item.id === "settings" && updateAvailable ? (
                         <span
-                          aria-label="Atualizacao disponivel"
+                          aria-label="Atualização disponível"
                           className="font-mono-tech absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-md border border-onyx-dock bg-onyx-accent px-1 text-[10px] font-bold text-onyx-on-accent"
                         >
                           !

@@ -2538,14 +2538,18 @@ fn extract_mod_jar_icon_base64(jar_path: &std::path::Path) -> Option<String> {
     candidate_paths.push("icon.png".to_string());
     candidate_paths.push("logo.png".to_string());
 
+    const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
     for raw_path in candidate_paths {
-        let normalized = raw_path.trim().trim_start_matches('/');
+        let normalized = raw_path.trim().trim_start_matches('/').trim_start_matches("./");
         if normalized.is_empty() {
             continue;
         }
-        if let Ok(entry) = archive.by_name(normalized) {
-            let mut buf = Vec::new();
-            if entry.take(256 * 1024).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+        if let Ok(mut entry) = archive.by_name(normalized) {
+            if entry.size() == 0 || entry.size() > MAX_ICON_BYTES {
+                continue;
+            }
+            let mut buf = Vec::with_capacity(entry.size() as usize);
+            if entry.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
                 return Some(base64::engine::general_purpose::STANDARD.encode(buf));
             }
         }
@@ -2621,5 +2625,40 @@ fn record_to_installed_mod(r: ContentIndexRecord, icon_base64: Option<String>) -
         enabled: r.enabled,
         installed_at_utc: r.installed_at,
         icon_base64,
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+    use base64::Engine;
+    use std::io::Write;
+    use tempfile::TempDir;
+
+    #[test]
+    fn extract_mod_jar_icon_reads_full_png_above_256kb() {
+        let tmp = TempDir::new().expect("tempdir");
+        let jar_path = tmp.path().join("atmospherics.jar");
+        let large_icon: Vec<u8> = (0..(380 * 1024)).map(|i| (i % 251) as u8).collect();
+
+        {
+            let file = std::fs::File::create(&jar_path).expect("create jar");
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("fabric.mod.json", opts).unwrap();
+            zip.write_all(br#"{"id":"atmospherics","icon":"assets/atmospherics/icon.png"}"#)
+                .unwrap();
+            zip.start_file("assets/atmospherics/icon.png", opts).unwrap();
+            zip.write_all(&large_icon).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let b64 = extract_mod_jar_icon_base64(&jar_path).expect("icon should be extracted");
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .expect("valid base64");
+        assert_eq!(decoded.len(), large_icon.len());
+        assert_eq!(decoded, large_icon);
     }
 }

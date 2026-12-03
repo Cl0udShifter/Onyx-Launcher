@@ -178,7 +178,7 @@ export function ExportInstanceModal({
           (ev) => setProgress(ev),
         );
         setZipResult(res);
-        onNotify("Instancia exportada", `${res.filesPacked} arquivo(s) empacotado(s).`);
+        onNotify("Instância exportada", `${res.filesPacked} arquivo(s) empacotado(s).`);
       } catch (err) {
         const parsed = normalizeCoreError(err);
         if (parsed.code !== "CANCELLED") {
@@ -336,7 +336,7 @@ export function ExportInstanceModal({
             </span>
             <div>
               <h2 id="export-instance-title" className="text-sm font-semibold text-onyx-ink">
-                Exportar Instancia
+                Exportar Instância
               </h2>
               <p className="text-xs text-onyx-muted">{instanceName}</p>
             </div>
@@ -401,7 +401,7 @@ export function ExportInstanceModal({
                 <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-onyx-accent" />
                 <div className="min-w-0 flex-1 space-y-2">
                   <h3 className="text-sm font-semibold text-onyx-ink">
-                    Exportacao concluida
+                    Exportação concluída
                   </h3>
                   <p className="font-mono-tech break-all rounded-lg border border-onyx-border bg-onyx-canvas px-3 py-2 text-[11px] text-onyx-ink">
                     {zipResult?.outputPath ?? mrpackResult?.outputPath ?? cfResult?.outputPath}
@@ -440,7 +440,7 @@ export function ExportInstanceModal({
           <div className="space-y-5 p-5">
             {/* Format choice */}
             <div className="space-y-2">
-              <p className="text-xs font-medium text-onyx-secondary">Formato de exportacao</p>
+              <p className="text-xs font-medium text-onyx-secondary">Formato de exportação</p>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <button
                   type="button"
@@ -460,7 +460,7 @@ export function ExportInstanceModal({
                   <div>
                     <p className="text-xs font-semibold text-onyx-ink">Onyx (.zip)</p>
                     <p className="mt-0.5 text-[11px] text-onyx-muted">
-                      Backup portavel com filtro de pastas.
+                      Backup portável com filtro de pastas.
                     </p>
                   </div>
                 </button>
@@ -525,7 +525,7 @@ export function ExportInstanceModal({
                       onClick={applyDefaultFilters}
                       className="cursor-pointer text-onyx-secondary hover:text-onyx-accent"
                     >
-                      Padrao
+                      Padrão
                     </button>
                     <button
                       type="button"
@@ -539,7 +539,7 @@ export function ExportInstanceModal({
 
                 {isRunning ? (
                   <p className="text-xs text-status-warn">
-                    Feche a instancia antes de exportar um arquivo .zip.
+                    Feche a instância antes de exportar um arquivo .zip.
                   </p>
                 ) : null}
 
@@ -577,12 +577,12 @@ export function ExportInstanceModal({
               <div className="space-y-3">
                 {isRunning ? (
                   <p className="text-xs text-status-warn">
-                    Feche a instancia antes de exportar um modpack CurseForge.
+                    Feche a instância antes de exportar um modpack CurseForge.
                   </p>
                 ) : null}
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-onyx-secondary">
-                    Versao do modpack
+                    Versão do modpack
                   </label>
                   <input
                     type="text"
@@ -609,7 +609,7 @@ export function ExportInstanceModal({
               <div className="space-y-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-onyx-secondary">
-                    Versao do modpack
+                    Versão do modpack
                   </label>
                   <input
                     type="text"
@@ -627,7 +627,7 @@ export function ExportInstanceModal({
                     type="text"
                     value={mrpackSummary}
                     onChange={(e) => setMrpackSummary(e.target.value)}
-                    placeholder="Descricao curta do pacote"
+                    placeholder="Descrição curta do pacote"
                     className="h-9 w-full rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none"
                   />
                 </div>

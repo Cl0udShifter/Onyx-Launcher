@@ -658,9 +658,13 @@ fn inspect_datapack_meta(path: &Path, is_dir: bool) -> (Option<String>, Option<i
         .map(parse_pack_mcmeta)
         .unwrap_or((None, None));
 
-    let icon = archive.by_name("pack.png").ok().and_then(|entry| {
-        let mut buf = Vec::new();
-        entry.take(256 * 1024).read_to_end(&mut buf).ok()?;
+    const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
+    let icon = archive.by_name("pack.png").ok().and_then(|mut entry| {
+        if entry.size() == 0 || entry.size() > MAX_ICON_BYTES {
+            return None;
+        }
+        let mut buf = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut buf).ok()?;
         if buf.is_empty() {
             return None;
         }

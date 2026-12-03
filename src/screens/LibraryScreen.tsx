@@ -106,10 +106,10 @@ export function LibraryScreen({
             <Layers size={26} strokeWidth={1.75} />
           </div>
           <h2 className="mt-4 text-base font-semibold text-onyx-ink">
-            Nenhuma instancia criada
+            Nenhuma instância criada
           </h2>
           <p className="mt-1.5 text-xs text-onyx-secondary">
-            Crie sua primeira instancia Vanilla, Fabric, NeoForge, Forge ou Quilt com diretorio e
+            Crie sua primeira instância Vanilla, Fabric, NeoForge, Forge ou Quilt com diretório e
             nativos isolados.
           </p>
           <button
@@ -118,7 +118,7 @@ export function LibraryScreen({
             className="anim-btn mt-5 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-onyx-accent px-4 py-2 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
           >
             <Plus size={15} />
-            Criar primeira instancia
+            Criar primeira instância
           </button>
         </div>
       </div>
@@ -135,7 +135,7 @@ export function LibraryScreen({
               Voltar a jogar
             </h2>
             <span className="font-mono-tech text-[11px] text-onyx-muted">
-              Acesso rapido em 1 clique
+              Acesso rápido em 1 clique
             </span>
           </div>
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
@@ -221,7 +221,7 @@ export function LibraryScreen({
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-onyx-border bg-onyx-surface p-8 text-center">
           <p className="text-xs font-medium text-onyx-ink">
-            Nenhuma instancia corresponde aos filtros atuais.
+            Nenhuma instância corresponde aos filtros atuais.
           </p>
           <button
             type="button"
@@ -282,7 +282,7 @@ export function LibraryScreen({
                           <div className="flex items-center gap-2">
                             <span className="inline-flex items-center gap-1.5 rounded-md border border-status-running/35 bg-status-running/12 px-2 py-0.5 text-[11px] font-medium text-status-running">
                               <Play size={10} fill="currentColor" strokeWidth={0} />
-                              Em execucao
+                              Em execução
                             </span>
                           </div>
                         ) : null}
@@ -327,7 +327,7 @@ export function LibraryScreen({
                                 e.stopPropagation();
                                 onInspect(inst.id);
                               }}
-                              title="Ajustes da instancia"
+                              title="Ajustes da instância"
                               aria-label={`Configurar ${inst.name}`}
                               className="anim-btn cursor-pointer rounded-md p-1.5 text-onyx-secondary hover:bg-onyx-raised hover:text-onyx-ink"
                             >

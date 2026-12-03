@@ -31,7 +31,7 @@ interface ModConflictsModalProps {
 
 const DIRECTION_LABELS: Record<ModConflictDirection, string> = {
   incomingDeclaresIncompatible: "Declara incompatibilidade com",
-  installedDeclaresIncompatible: "Declarado incompativel por",
+  installedDeclaresIncompatible: "Declarado incompatível por",
   mutual: "Incompatibilidade mutua com",
 };
 
@@ -183,12 +183,12 @@ export function ModConflictsModal({
             </span>
             <div>
               <h1 id="conflicts-modal-title" className="text-sm font-semibold text-onyx-ink">
-                Auditoria de Conflitos e Dependencias
+                Auditoria de Conflitos e Dependências
               </h1>
               <p className="font-mono-tech text-[11px] text-onyx-muted">
                 {report
                   ? `${report.checkedModsCount} mods analisados`
-                  : "Verificando incompatibilidades e dependencias obrigatorias..."}
+                  : "Verificando incompatibilidades e dependências obrigatórias..."}
               </p>
             </div>
           </div>
@@ -211,7 +211,7 @@ export function ModConflictsModal({
               onChange={(e) => setIncludeDisabled(e.target.checked)}
               className="accent-onyx-accent"
             />
-            <span>Incluir mods desativados na verificacao</span>
+            <span>Incluir mods desativados na verificação</span>
           </label>
 
           <button
@@ -232,7 +232,7 @@ export function ModConflictsModal({
           {loading && !report ? (
             <div className="flex h-44 items-center justify-center text-xs text-onyx-muted">
               <Loader2 size={16} className="spin-fast mr-2 text-onyx-accent" />
-              Analisando dependencias e conflitos da instancia...
+              Analisando dependências e conflitos da instância...
             </div>
           ) : report && !report.hasIssues ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-onyx-border bg-onyx-surface/60 px-6 py-10 text-center">
@@ -240,7 +240,7 @@ export function ModConflictsModal({
                 <ShieldCheck size={22} />
               </span>
               <h2 className="text-sm font-semibold text-onyx-ink">
-                Nenhum conflito ou dependencia faltante
+                Nenhum conflito ou dependência faltante
               </h2>
               <p className="mt-1 text-xs text-onyx-secondary">
                 Todos os {report.checkedModsCount} mods verificados estao compativeis entre si.
@@ -274,7 +274,7 @@ export function ModConflictsModal({
                               {conflict.targetName}
                             </div>
                             <div className="font-mono-tech mt-0.5 text-[10px] text-onyx-muted">
-                              {conflict.targetEnabled ? "Ativo na instancia" : "Desativado"}
+                              {conflict.targetEnabled ? "Ativo na instância" : "Desativado"}
                             </div>
                           </div>
 
@@ -396,7 +396,7 @@ export function ModConflictsModal({
                             </button>
                           ) : (
                             <span className="font-mono-tech text-[10px] text-onyx-muted">
-                              Sem versao compativel
+                              Sem versão compatível
                             </span>
                           )}
                         </div>
@@ -413,8 +413,8 @@ export function ModConflictsModal({
         <div className="flex items-center justify-between border-t border-onyx-border bg-onyx-canvas/70 px-5 py-3">
           <span className="text-[11px] text-onyx-muted">
             {instanceRunning
-              ? "Pare a instancia para aplicar correcoes nos mods."
-              : "Mods manuais sao identificados automaticamente via SHA-512."}
+              ? "Pare a instância para aplicar correcoes nos mods."
+              : "Mods manuais são identificados automaticamente via SHA-512."}
           </span>
           <button
             type="button"

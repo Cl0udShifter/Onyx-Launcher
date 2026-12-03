@@ -316,7 +316,7 @@ export function InstanceSettingsView({
     return (
       <div className="flex h-64 items-center justify-center text-xs text-onyx-muted">
         <Loader2 size={16} className="spin-fast mr-2 text-onyx-accent" />
-        Carregando configuracoes...
+        Carregando configurações...
       </div>
     );
   }
@@ -325,9 +325,9 @@ export function InstanceSettingsView({
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-onyx-ink">Configuracoes da Instancia</h2>
+          <h2 className="text-sm font-semibold text-onyx-ink">Configurações da Instância</h2>
           <p className="text-xs text-onyx-muted">
-            Alteracoes sao salvas automaticamente e prevalecem sobre as configuracoes globais.
+            Alterações são salvas automaticamente e prevalecem sobre as configurações globais.
           </p>
         </div>
         {saveState === "saving" ? (
@@ -360,7 +360,7 @@ export function InstanceSettingsView({
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[11px] font-medium text-onyx-secondary">Icone da Instancia</label>
+          <label className="text-[11px] font-medium text-onyx-secondary">Ícone da Instância</label>
           <div className="flex flex-wrap gap-2">
             {INSTANCE_ICON_KEYS.map((key) => (
               <button
@@ -383,10 +383,10 @@ export function InstanceSettingsView({
       {/* Version & Loader */}
       <section className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-5">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold text-onyx-ink">Versao do Minecraft e Loader</h3>
+          <h3 className="text-xs font-semibold text-onyx-ink">Versão do Minecraft e Loader</h3>
           {isRunning ? (
             <span className="font-mono-tech text-[11px] text-status-warn">
-              Feche a instancia para alterar
+              Feche a instância para alterar
             </span>
           ) : null}
         </div>
@@ -429,7 +429,7 @@ export function InstanceSettingsView({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-onyx-secondary">Versao do Loader</label>
+            <label className="text-[11px] font-medium text-onyx-secondary">Versão do Loader</label>
             <select
               value={loaderVersion}
               disabled={isRunning || loader === "vanilla"}
@@ -437,9 +437,9 @@ export function InstanceSettingsView({
               className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink focus:border-onyx-accent/60 focus:outline-none disabled:opacity-45"
             >
               {loader === "vanilla" ? (
-                <option value="">Nao aplicavel</option>
+                <option value="">Não aplicavel</option>
               ) : loaderVersions.length === 0 ? (
-                <option value={loaderVersion}>{loaderVersion || "Padrao"}</option>
+                <option value={loaderVersion}>{loaderVersion || "Padrão"}</option>
               ) : (
                 loaderVersions.map((v) => (
                   <option key={v.version} value={v.version}>
@@ -457,7 +457,7 @@ export function InstanceSettingsView({
       <section className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <h3 className="text-xs font-semibold text-onyx-ink">Memoria RAM</h3>
+            <h3 className="text-xs font-semibold text-onyx-ink">Memória RAM</h3>
             <span
               className={`font-mono-tech rounded border px-1.5 py-0.5 text-[10px] ${
                 memOverride
@@ -481,7 +481,7 @@ export function InstanceSettingsView({
 
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-1">
-            <label className="text-[11px] text-onyx-secondary">Minimo (MB)</label>
+            <label className="text-[11px] text-onyx-secondary">Mínimo (MB)</label>
             <input
               type="number"
               min={256}
@@ -493,7 +493,7 @@ export function InstanceSettingsView({
             />
           </div>
           <div className="space-y-1">
-            <label className="text-[11px] text-onyx-secondary">Maximo (MB)</label>
+            <label className="text-[11px] text-onyx-secondary">Máximo (MB)</label>
             <input
               type="number"
               min={512}
@@ -608,7 +608,7 @@ export function InstanceSettingsView({
               onChange={(e) => setIgnoreJavaCompat(e.target.checked)}
               className="accent-onyx-accent"
             />
-            <span>Ignorar verificacao de compatibilidade de versao do Java</span>
+            <span>Ignorar verificação de compatibilidade de versão do Java</span>
           </label>
 
           <div className="space-y-1">
@@ -653,7 +653,7 @@ export function InstanceSettingsView({
               type="text"
               value={globalDataPacksPath}
               onChange={(e) => setGlobalDataPacksPath(e.target.value)}
-              placeholder="datapacks/ (padrao)"
+              placeholder="datapacks/ (padrão)"
               className="font-mono-tech h-9 w-full rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent/60 focus:outline-none"
             />
           </div>
@@ -666,9 +666,9 @@ export function InstanceSettingsView({
           <div className="flex items-start gap-2.5">
             <Archive size={16} className="mt-0.5 shrink-0 text-onyx-accent" />
             <div>
-              <h3 className="text-xs font-semibold text-onyx-ink">Backups da Instancia</h3>
+              <h3 className="text-xs font-semibold text-onyx-ink">Backups da Instância</h3>
               <p className="text-xs text-onyx-secondary">
-                Crie snapshots completos, restaure versoes anteriores ou limpe backups antigos.
+                Crie snapshots completos, restaure versões anteriores ou limpe backups antigos.
               </p>
             </div>
           </div>
@@ -704,9 +704,9 @@ export function InstanceSettingsView({
           <div className="flex items-start gap-2.5">
             <Copy size={16} className="mt-0.5 shrink-0 text-onyx-accent" />
             <div>
-              <h3 className="text-xs font-semibold text-onyx-ink">Clonar Instancia</h3>
+              <h3 className="text-xs font-semibold text-onyx-ink">Clonar Instância</h3>
               <p className="text-xs text-onyx-secondary">
-                Crie uma copia desta instancia escolhendo exatamente quais pastas e arquivos incluir.
+                Crie uma cópia desta instância escolhendo exatamente quais pastas e arquivos incluir.
               </p>
             </div>
           </div>
@@ -717,7 +717,7 @@ export function InstanceSettingsView({
             className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent"
           >
             <Copy size={13} />
-            <span>Clonar Instancia</span>
+            <span>Clonar Instância</span>
           </button>
         </div>
       </section>
@@ -739,7 +739,7 @@ export function InstanceSettingsView({
           <div className="flex items-start gap-2.5">
             <FileArchive size={16} className="mt-0.5 shrink-0 text-onyx-accent" />
             <div>
-              <h3 className="text-xs font-semibold text-onyx-ink">Exportar Instancia</h3>
+              <h3 className="text-xs font-semibold text-onyx-ink">Exportar Instância</h3>
               <p className="text-xs text-onyx-secondary">
                 Exporte esta instancia como backup Onyx (.zip), Modrinth (.mrpack) ou CurseForge (.zip).
               </p>
@@ -752,7 +752,7 @@ export function InstanceSettingsView({
             className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/60 hover:text-onyx-accent"
           >
             <FileArchive size={13} />
-            <span>Exportar Instancia</span>
+            <span>Exportar Instância</span>
           </button>
         </div>
       </section>
@@ -772,7 +772,7 @@ export function InstanceSettingsView({
           <div className="flex items-start gap-2.5">
             <AlertTriangle size={16} className="mt-0.5 shrink-0 text-status-danger" />
             <div>
-              <h3 className="text-xs font-semibold text-onyx-ink">Excluir Instancia</h3>
+              <h3 className="text-xs font-semibold text-onyx-ink">Excluir Instância</h3>
               <p className="text-xs text-onyx-secondary">
                 Move a pasta inteira da instancia (mods, mundos e capturas) para a Lixeira do
                 Windows.
@@ -788,7 +788,7 @@ export function InstanceSettingsView({
               className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-status-danger/50 bg-status-danger/15 px-3 text-xs font-semibold text-status-danger hover:bg-status-danger/25 disabled:opacity-40"
             >
               <Trash2 size={13} />
-              <span>Excluir Instancia</span>
+              <span>Excluir Instância</span>
             </button>
           ) : (
             <div className="flex items-center gap-2">
@@ -805,7 +805,7 @@ export function InstanceSettingsView({
                 onClick={handleDelete}
                 className="anim-btn h-8 cursor-pointer rounded-lg bg-status-danger px-3 text-xs font-semibold text-white disabled:opacity-50"
               >
-                {deleting ? "Excluindo..." : "Confirmar Exclusao"}
+                {deleting ? "Excluindo..." : "Confirmar Exclusão"}
               </button>
             </div>
           )}
