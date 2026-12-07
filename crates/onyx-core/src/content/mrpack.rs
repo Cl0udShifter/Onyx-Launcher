@@ -54,8 +54,8 @@ const MRPACK_DOWNLOAD_CONCURRENCY: usize = 6;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MrpackOptionalPolicy {
-    #[default]
     Enable,
+    #[default]
     Disable,
     Skip,
 }

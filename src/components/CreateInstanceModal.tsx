@@ -164,7 +164,7 @@ export function CreateInstanceModal({
   const [mpSelectedVersionId, setMpSelectedVersionId] = useState<string>("auto");
   const [mpInstanceName, setMpInstanceName] = useState("");
   const [mpIconKey, setMpIconKey] = useState<InstanceIconKey>("sparkles");
-  const [mpOptionalPolicy, setMpOptionalPolicy] = useState<MrpackOptionalPolicy>("enable");
+  const [mpOptionalPolicy, setMpOptionalPolicy] = useState<MrpackOptionalPolicy>("disable");
   const mpSearchEpochRef = useRef(0);
   const mpNextOffsetRef = useRef(0);
   const mpLoadingMoreRef = useRef(false);
@@ -180,7 +180,7 @@ export function CreateInstanceModal({
   const [inspected, setInspected] = useState<MrpackInspectResult_Serialize | null>(null);
   const [importName, setImportName] = useState("");
   const [importIconKey, setImportIconKey] = useState<InstanceIconKey>("blocks");
-  const [importOptionalPolicy, setImportOptionalPolicy] = useState<MrpackOptionalPolicy>("enable");
+  const [importOptionalPolicy, setImportOptionalPolicy] = useState<MrpackOptionalPolicy>("disable");
   const [selectedOptionals, setSelectedOptionals] = useState<Set<string>>(new Set());
   const [optionalsExpanded, setOptionalsExpanded] = useState(false);
   const [dragHover, setDragHover] = useState(false);
@@ -411,8 +411,8 @@ export function CreateInstanceModal({
         try {
           const mrpackDetails = await api.mrpackInspectFile(path);
           setInspected(mrpackDetails);
-          setImportOptionalPolicy("enable");
-          setSelectedOptionals(new Set(mrpackDetails.optionalFiles.map((f) => f.path)));
+          setImportOptionalPolicy("disable");
+          setSelectedOptionals(new Set());
           setOptionalsExpanded(true);
         } catch {
           setInspected(null);
@@ -1662,7 +1662,16 @@ export function CreateInstanceModal({
                                 <button
                                   key={opt.id}
                                   type="button"
-                                  onClick={() => setImportOptionalPolicy(opt.id)}
+                                  onClick={() => {
+                                    setImportOptionalPolicy(opt.id);
+                                    if (opt.id === "enable") {
+                                      setSelectedOptionals(
+                                        new Set(inspected.optionalFiles.map((f) => f.path)),
+                                      );
+                                    } else if (opt.id === "disable") {
+                                      setSelectedOptionals(new Set());
+                                    }
+                                  }}
                                   className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium ${
                                     importOptionalPolicy === opt.id
                                       ? "border-onyx-accent/50 bg-onyx-accent/14 text-onyx-accent"

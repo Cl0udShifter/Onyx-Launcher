@@ -7959,3 +7959,11 @@ async fn test_msa_background_refresh_skips_in_use_and_offline_fallback() {
     let after = auth.get_account(acc_id).unwrap();
     assert_eq!(after.state, AccountState::Offline);
 }
+
+#[test]
+fn test_mrpack_optional_policy_defaults_to_disable() {
+    use onyx_core::content::MrpackOptionalPolicy;
+    // Prism Launcher exports disabled mods in .mrpack as env.client = "optional";
+    // defaulting to Disable prevents re-enabling disabled/incompatible mods on import.
+    assert_eq!(MrpackOptionalPolicy::default(), MrpackOptionalPolicy::Disable);
+}
