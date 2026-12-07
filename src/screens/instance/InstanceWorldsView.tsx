@@ -21,6 +21,7 @@ import { api } from "../../lib/api";
 import type { InstanceSummary_Serialize, WorldSummary_Serialize } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
+import { useWindowFocusRefresh } from "../../lib/useWindowFocusRefresh";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { RenameWorldModal } from "../../components/RenameWorldModal";
 import { WorldBackupsModal } from "../../components/WorldBackupsModal";
@@ -68,22 +69,35 @@ export function InstanceWorldsView({
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
   const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
 
-  const loadWorlds = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await api.worldList(instance.id);
-      setWorlds(list);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [instance.id]);
+  const loadWorlds = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const list = await api.worldList(instance.id);
+        setWorlds(list);
+      } catch (err) {
+        if (!options?.silent) {
+          setError(normalizeCoreError(err));
+        }
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [instance.id],
+  );
 
   useEffect(() => {
     loadWorlds();
   }, [loadWorlds]);
+
+  useWindowFocusRefresh(() => {
+    void loadWorlds({ silent: true });
+  });
 
   async function handleBackup(world: WorldSummary_Serialize) {
     setBusyFolder(world.folderName);
@@ -211,7 +225,7 @@ export function InstanceWorldsView({
           </button>
           <button
             type="button"
-            onClick={loadWorlds}
+            onClick={() => loadWorlds()}
             disabled={loading}
             className="anim-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
           >

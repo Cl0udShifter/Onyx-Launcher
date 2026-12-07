@@ -149,7 +149,7 @@ impl ContentService {
             by_file.insert(rec.filename.to_ascii_lowercase(), rec);
         }
 
-        let mut items = Vec::new();
+        let mut by_key: HashMap<String, LocalPackItem> = HashMap::new();
         for entry in std::fs::read_dir(&dir)?.flatten() {
             let path = entry.path();
             let Some(raw_name) = entry.file_name().to_str().map(str::to_string) else {
@@ -172,7 +172,17 @@ impl ContentService {
                 continue;
             }
 
-            let meta = entry.metadata()?;
+            let key = base_name.to_ascii_lowercase();
+            if let Some(prev) = by_key.get(&key)
+                && prev.enabled
+                && !enabled
+            {
+                continue;
+            }
+
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
             let size_bytes = if is_dir {
                 dir_size_bytes(&path)
             } else {
@@ -192,30 +202,34 @@ impl ContentService {
                 (None, None, None)
             };
 
-            let rec = by_file.get(&base_name.to_ascii_lowercase());
+            let rec = by_file.get(&key);
             let display_name = rec
                 .map(|r| r.name.clone())
                 .unwrap_or_else(|| strip_zip_ext(base_name));
 
-            items.push(LocalPackItem {
-                instance_id: instance_id.to_string(),
-                kind,
-                file_name: base_name.to_string(),
-                name: display_name,
-                description,
-                pack_format,
-                icon_base64,
-                size_bytes,
-                is_directory: is_dir,
-                enabled,
-                provider: rec.map(|r| r.provider.clone()).filter(|p| !p.is_empty()),
-                project_id: rec.and_then(|r| r.project_id.clone()),
-                version_id: rec.and_then(|r| r.version_id.clone()),
-                version: rec.and_then(|r| r.version.clone()),
-                modified_at_utc,
-            });
+            by_key.insert(
+                key,
+                LocalPackItem {
+                    instance_id: instance_id.to_string(),
+                    kind,
+                    file_name: base_name.to_string(),
+                    name: display_name,
+                    description,
+                    pack_format,
+                    icon_base64,
+                    size_bytes,
+                    is_directory: is_dir,
+                    enabled,
+                    provider: rec.map(|r| r.provider.clone()).filter(|p| !p.is_empty()),
+                    project_id: rec.and_then(|r| r.project_id.clone()),
+                    version_id: rec.and_then(|r| r.version_id.clone()),
+                    version: rec.and_then(|r| r.version.clone()),
+                    modified_at_utc,
+                },
+            );
         }
 
+        let mut items: Vec<LocalPackItem> = by_key.into_values().collect();
         items.sort_by_key(|a| a.name.to_lowercase());
         Ok(items)
     }

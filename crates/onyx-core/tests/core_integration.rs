@@ -8004,3 +8004,110 @@ fn test_instance_delete_handles_readonly_files_without_access_denied() {
     assert!(!core.paths.instance_dir(&inst.id).exists());
     assert!(core.instances.list().unwrap().is_empty());
 }
+
+#[test]
+fn manual_dropped_resourcepacks_shaders_datapacks_and_worlds_are_discovered() {
+    use onyx_core::content::{ContentKind, DataPackScope};
+    use std::io::Write;
+
+    let dir = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(dir.path().to_path_buf()).unwrap();
+    let core = OnyxCore::from_paths(paths).unwrap();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ManualContentTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.16.10".to_string()),
+            group_id: None,
+            icon_key: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let game_root = core.paths.instance_game_root(&inst.id);
+
+    // 1. Manually dropped resourcepacks (.zip, folder, and duplicate enabled+disabled)
+    let rp_dir = game_root.join("resourcepacks");
+    std::fs::create_dir_all(rp_dir.join("UnpackedRP")).unwrap();
+    std::fs::write(
+        rp_dir.join("UnpackedRP").join("pack.mcmeta"),
+        r#"{"pack":{"pack_format":46,"description":"Manual folder RP"}}"#,
+    )
+    .unwrap();
+    {
+        let f = std::fs::File::create(rp_dir.join("ManualRP.zip")).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        z.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(br#"{"pack":{"pack_format":46,"description":"Manual zip RP"}}"#)
+            .unwrap();
+        z.finish().unwrap();
+    }
+    // Duplicate disabled copy must be deduplicated in favor of enabled
+    std::fs::write(rp_dir.join("ManualRP.zip.disabled"), b"stale").unwrap();
+
+    let rps = core
+        .content
+        .list_local_packs(&inst.id, ContentKind::Resourcepack)
+        .unwrap();
+    assert_eq!(rps.len(), 2);
+    let zip_rp = rps.iter().find(|p| p.file_name == "ManualRP.zip").unwrap();
+    assert!(zip_rp.enabled);
+    assert_eq!(zip_rp.description.as_deref(), Some("Manual zip RP"));
+    let dir_rp = rps.iter().find(|p| p.file_name == "UnpackedRP").unwrap();
+    assert!(dir_rp.is_directory);
+    assert!(dir_rp.enabled);
+
+    // 2. Manually dropped shaders (.zip and folder)
+    let sh_dir = game_root.join("shaderpacks");
+    std::fs::create_dir_all(sh_dir.join("UnpackedShader")).unwrap();
+    std::fs::write(sh_dir.join("BSL_v8.zip"), b"shader-zip").unwrap();
+
+    let shaders = core
+        .content
+        .list_local_packs(&inst.id, ContentKind::Shader)
+        .unwrap();
+    assert_eq!(shaders.len(), 2);
+    assert!(shaders.iter().any(|s| s.file_name == "BSL_v8.zip" && s.enabled));
+    assert!(shaders.iter().any(|s| s.file_name == "UnpackedShader" && s.is_directory));
+
+    // 3. Manually dropped world folder in saves/
+    let world_dir = game_root.join("saves").join("MyManualMap");
+    std::fs::create_dir_all(&world_dir).unwrap();
+    let worlds = core.instances.list_worlds(&inst.id).unwrap();
+    assert_eq!(worlds.len(), 1);
+    assert_eq!(worlds[0].folder_name, "MyManualMap");
+
+    // 4. Manually dropped datapacks (global + world)
+    let global_dp = game_root.join("datapacks");
+    std::fs::create_dir_all(global_dp.join("CustomGlobalDP").join("data")).unwrap();
+    std::fs::write(global_dp.join("Tectonic.zip"), b"dp-zip").unwrap();
+    std::fs::write(global_dp.join("Tectonic.zip.disabled"), b"dp-zip-old").unwrap();
+
+    let world_dp = world_dir.join("datapacks");
+    std::fs::create_dir_all(&world_dp).unwrap();
+    std::fs::write(world_dp.join("Terralith.zip"), b"world-dp").unwrap();
+
+    let global_dps = core
+        .content
+        .list_datapacks(&inst.id, &DataPackScope::Global)
+        .unwrap();
+    assert_eq!(global_dps.len(), 2);
+    assert!(global_dps.iter().any(|d| d.file_name == "Tectonic.zip" && d.enabled));
+    assert!(global_dps.iter().any(|d| d.file_name == "CustomGlobalDP" && d.has_data_dir));
+
+    let world_dps = core
+        .content
+        .list_datapacks(
+            &inst.id,
+            &DataPackScope::World {
+                world_folder: "MyManualMap".to_string(),
+            },
+        )
+        .unwrap();
+    assert_eq!(world_dps.len(), 1);
+    assert_eq!(world_dps[0].file_name, "Terralith.zip");
+}

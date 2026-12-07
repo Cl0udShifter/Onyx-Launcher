@@ -21,6 +21,7 @@ import type {
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
+import { useWindowFocusRefresh } from "../../lib/useWindowFocusRefresh";
 import { DownloadQueuePopover } from "../../components/DownloadQueuePopover";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
@@ -102,7 +103,7 @@ export function InstancePacksView({
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [versionSwitchPack, setVersionSwitchPack] = useState<LocalPackItem_Serialize | null>(null);
   const [sortState, setSortState] = useState<PackSortState>(loadPackSortState);
-  const hydratedPacksRef = useRef<string | null>(null);
+  const hydratedPackKeysRef = useRef<Set<string>>(new Set());
   const requestedIconProjectsRef = useRef<Set<string>>(new Set());
 
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
@@ -111,22 +112,35 @@ export function InstancePacksView({
   const folderHint = isShader ? "shaderpacks/" : "resourcepacks/";
   const EmptyIcon = isShader ? Sparkles : Palette;
 
-  const loadPacks = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await api.contentListLocalPacks(instance.id, kind);
-      setPacks(list);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [instance.id, kind]);
+  const loadPacks = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const list = await api.contentListLocalPacks(instance.id, kind);
+        setPacks(list);
+      } catch (err) {
+        if (!options?.silent) {
+          setError(normalizeCoreError(err));
+        }
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [instance.id, kind],
+  );
 
   useEffect(() => {
     loadPacks();
   }, [loadPacks]);
+
+  useWindowFocusRefresh(() => {
+    void loadPacks({ silent: true });
+  }, !browsingModrinth);
 
   const prevBrowsingRef = useRef(browsingModrinth);
   useEffect(() => {
@@ -152,18 +166,27 @@ export function InstancePacksView({
     prevInstalledCountRef.current = installedQueueCount;
   }, [installedQueueCount, loadPacks]);
 
-  // Hydrate unlinked local/imported .zip packs once per instance+kind so Modrinth projectId & icons load
+  // Hydrate unlinked local/imported .zip packs so Modrinth projectId & icons load
   useEffect(() => {
     if (loading) return;
-    const scopeKey = `${instance.id}:${kind}`;
-    if (hydratedPacksRef.current === scopeKey) return;
-    if (!packs.some((p) => !p.iconBase64 && !p.projectId && !p.isDirectory)) return;
-    hydratedPacksRef.current = scopeKey;
+    const unhydratedFiles = packs
+      .filter(
+        (p) =>
+          !p.iconBase64 &&
+          !p.projectId &&
+          !p.isDirectory &&
+          !hydratedPackKeysRef.current.has(`${instance.id}:${kind}:${p.fileName.toLowerCase()}`),
+      )
+      .map((p) => p.fileName);
+    if (unhydratedFiles.length === 0) return;
+    for (const fileName of unhydratedFiles) {
+      hydratedPackKeysRef.current.add(`${instance.id}:${kind}:${fileName.toLowerCase()}`);
+    }
     let active = true;
     api
-      .contentCheckPackUpdates(instance.id, kind, null, "release", null)
+      .contentCheckPackUpdates(instance.id, kind, unhydratedFiles, "release", null)
       .then(() => {
-        if (active) loadPacks();
+        if (active) loadPacks({ silent: true });
       })
       .catch(() => {
         // Non-fatal if offline
@@ -376,7 +399,7 @@ export function InstancePacksView({
           </button>
           <button
             type="button"
-            onClick={loadPacks}
+            onClick={() => loadPacks()}
             disabled={loading}
             className="anim-btn inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
             title="Atualizar lista"

@@ -38,6 +38,7 @@ import {
   formatPlaytime,
   formatRelativeUtc,
 } from "../../lib/format";
+import { useWindowFocusRefresh } from "../../lib/useWindowFocusRefresh";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import type { InstanceTab } from "../../components/KineticDock";
 import { LaunchButton } from "../../components/LaunchButton";
@@ -90,24 +91,39 @@ export function InstanceOverviewView({
 
   const isRunning = instance.runState === "running" || instance.runState === "preparing";
 
-  const loadOverview = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await api.instanceGetOverview(instance.id);
-      setOverview(data);
-      setNotes(data.manifest.notes);
-      setNotesDirty(false);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [instance.id]);
+  const loadOverview = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const data = await api.instanceGetOverview(instance.id);
+        setOverview(data);
+        if (!options?.silent) {
+          setNotes(data.manifest.notes);
+          setNotesDirty(false);
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          setError(normalizeCoreError(err));
+        }
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [instance.id],
+  );
 
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
+
+  useWindowFocusRefresh(() => {
+    void loadOverview({ silent: true });
+  });
 
   async function handleSaveNotes() {
     setSavingNotes(true);
@@ -271,7 +287,7 @@ export function InstanceOverviewView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={loadOverview}
+              onClick={() => loadOverview()}
               title="Atualizar resumo"
               className="anim-btn inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
             >

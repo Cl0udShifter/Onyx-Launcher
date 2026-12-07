@@ -15,11 +15,10 @@ import type {
   UpdateCheckResult_Serialize,
 } from "./lib/bindings";
 import { normalizeCoreError, type ParsedCoreError, type RecoveryAction } from "./lib/errors";
-import { createTaskId } from "./lib/format";
+import { createTaskId, getLoaderMeta } from "./lib/format";
 import { applyAppTheme } from "./lib/themes";
 import {
   InstanceCrestIcon,
-  LoaderBadge,
   OnyxPixelWordmark,
 } from "./components/BrandIcons";
 import { KineticDock, type AppRoute, type InstanceTab } from "./components/KineticDock";
@@ -866,15 +865,14 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-tight text-onyx-ink">
                 {activeInstance.name}
               </h1>
-              <span className="font-mono-tech hidden rounded-md border border-onyx-border bg-onyx-surface px-1.5 py-0.5 text-[11px] text-onyx-secondary sm:inline">
+              <span className="font-mono-tech hidden text-xs text-onyx-secondary sm:inline">
                 {activeInstance.minecraftVersion}
               </span>
-              <span className="hidden sm:inline-flex">
-                <LoaderBadge
-                  loader={activeInstance.loader}
-                  version={activeInstance.loaderVersion}
-                  compact
-                />
+              <span
+                className="font-mono-tech hidden text-xs sm:inline"
+                style={{ color: getLoaderMeta(activeInstance.loader).color }}
+              >
+                {getLoaderMeta(activeInstance.loader).label}
               </span>
               <span className="hidden h-4 w-px bg-onyx-border md:inline-block" aria-hidden="true" />
               <span className="hidden text-xs font-medium text-onyx-muted md:inline">

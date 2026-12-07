@@ -30,6 +30,7 @@ import type {
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatRelativeUtc, toImageDataUri } from "../../lib/format";
+import { useWindowFocusRefresh } from "../../lib/useWindowFocusRefresh";
 import { DownloadQueuePopover } from "../../components/DownloadQueuePopover";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModConflictsModal } from "../../components/ModConflictsModal";
@@ -135,35 +136,48 @@ export function InstanceModsView({
     instance.runState === "preparing" ||
     instance.runState === "stopping";
 
-  const loadMods = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await api.contentListInstalledMods(instance.id);
-      const pending = pendingRemovedIdsRef.current;
-      const visible = pending.size > 0 ? list.filter((m) => !pending.has(m.id)) : list;
-      setMods(visible);
-      setSelectedIds((prev) => {
-        if (prev.size === 0) return prev;
-        const valid = new Set(visible.map((m) => m.id));
-        const next = new Set<string>();
-        for (const id of prev) {
-          if (valid.has(id)) next.add(id);
+  const loadMods = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const list = await api.contentListInstalledMods(instance.id);
+        const pending = pendingRemovedIdsRef.current;
+        const visible = pending.size > 0 ? list.filter((m) => !pending.has(m.id)) : list;
+        setMods(visible);
+        setSelectedIds((prev) => {
+          if (prev.size === 0) return prev;
+          const valid = new Set(visible.map((m) => m.id));
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (valid.has(id)) next.add(id);
+          }
+          return next.size === prev.size ? prev : next;
+        });
+      } catch (err) {
+        if (!options?.silent) {
+          setError(normalizeCoreError(err));
         }
-        return next.size === prev.size ? prev : next;
-      });
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [instance.id]);
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [instance.id],
+  );
 
   useEffect(() => {
     setSelectedIds(new Set());
     anchorIdRef.current = null;
     loadMods();
   }, [loadMods]);
+
+  useWindowFocusRefresh(() => {
+    void loadMods({ silent: true });
+  }, !browsingModrinth);
 
   // Reload when returning from Modrinth browser
   const prevBrowsingRef = useRef(browsingModrinth);
@@ -639,7 +653,7 @@ export function InstanceModsView({
 
             <button
               type="button"
-              onClick={loadMods}
+              onClick={() => loadMods()}
               disabled={loading}
               className="anim-btn inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
               title="Atualizar lista"

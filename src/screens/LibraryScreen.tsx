@@ -144,11 +144,7 @@ export function LibraryScreen({
                 key={`recent_${inst.id}`}
                 onClick={() => onInspect(inst.id)}
                 style={{ animationDelay: `${idx * 35}ms` }}
-                className={`stagger-in anim-card onyx-facet flex cursor-pointer items-center justify-between gap-3 rounded-xl border bg-onyx-surface p-3.5 ${
-                  inst.runState === "running"
-                    ? "border-status-running/45"
-                    : "border-onyx-border hover:border-onyx-border-strong"
-                }`}
+                className="stagger-in anim-card onyx-facet flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-onyx-border bg-onyx-surface p-3.5 hover:border-onyx-border-strong"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="card-icon-nudge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-onyx-border bg-onyx-raised text-onyx-accent">
@@ -241,13 +237,7 @@ export function LibraryScreen({
                         key={inst.id}
                         onClick={() => onInspect(inst.id)}
                         style={{ animationDelay: `${Math.min(idx, 7) * 35}ms` }}
-                        className={`group stagger-in anim-card onyx-facet flex cursor-pointer flex-col justify-between gap-3.5 rounded-xl border bg-onyx-surface p-4 ${
-                          inst.runState === "running"
-                            ? "border-status-running/45"
-                            : inst.runState === "preparing"
-                              ? "border-onyx-accent/50"
-                              : "border-onyx-border hover:border-onyx-border-strong"
-                        }`}
+                        className="group stagger-in anim-card onyx-facet flex cursor-pointer flex-col justify-between gap-3.5 rounded-xl border border-onyx-border bg-onyx-surface p-4 hover:border-onyx-border-strong"
                       >
                         <div className="flex items-start justify-between gap-2.5">
                           <div className="flex min-w-0 items-center gap-3">

@@ -24,6 +24,7 @@ import type {
 } from "../../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../../lib/errors";
 import { formatBytes, formatRelativeUtc, toImageDataUri } from "../../lib/format";
+import { useWindowFocusRefresh } from "../../lib/useWindowFocusRefresh";
 import { DownloadQueuePopover } from "../../components/DownloadQueuePopover";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ModrinthBrowser } from "../../components/ModrinthBrowser";
@@ -84,41 +85,52 @@ export function InstanceDataPacksView({
     }
   }, [initialWorldFolder]);
 
-  // Load worlds list for scope selector and global->world sync
-  useEffect(() => {
-    let active = true;
-    api
-      .worldList(instance.id)
-      .then((list) => {
-        if (!active) return;
-        setWorlds(list);
-        if (list.length > 0 && !syncTargetWorld) {
-          setSyncTargetWorld(list[0].folderName);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+  const loadWorlds = useCallback(async () => {
+    try {
+      const list = await api.worldList(instance.id);
+      setWorlds(list);
+      setSyncTargetWorld((prev) => prev || (list[0]?.folderName ?? ""));
+    } catch {
+      // Ignore world list error
+    }
   }, [instance.id]);
 
-  const loadPacks = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await api.datapackList(instance.id, scope);
-      setPacks(list);
-    } catch (err) {
-      setError(normalizeCoreError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [instance.id, scope]);
+  // Load worlds list for scope selector and global->world sync
+  useEffect(() => {
+    void loadWorlds();
+  }, [loadWorlds]);
+
+  const loadPacks = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const list = await api.datapackList(instance.id, scope);
+        setPacks(list);
+      } catch (err) {
+        if (!options?.silent) {
+          setError(normalizeCoreError(err));
+        }
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [instance.id, scope],
+  );
 
   useEffect(() => {
     setCopyFeedback(null);
     loadPacks();
   }, [loadPacks]);
+
+  useWindowFocusRefresh(() => {
+    void loadWorlds();
+    void loadPacks({ silent: true });
+  }, !browsing);
 
   // Reload whenever a queued datapack finishes installing
   const completedQueueCount = useMemo(
@@ -254,7 +266,8 @@ export function InstanceDataPacksView({
   }
 
   return (
-    <div className="space-y-4 p-6">
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-6">
       {/* Scope Selector Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-onyx-border bg-onyx-surface px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -405,7 +418,7 @@ export function InstanceDataPacksView({
 
           <button
             type="button"
-            onClick={loadPacks}
+            onClick={() => loadPacks()}
             disabled={loading}
             aria-label="Atualizar lista"
             className="anim-btn inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink"
@@ -440,11 +453,11 @@ export function InstanceDataPacksView({
           <span className="inline-flex items-center gap-2">
             <Check size={14} className="text-onyx-accent" />
             <span>
-              Sincronizacao com <strong className="font-mono-tech">{copyFeedback.worldFolder}</strong>:{" "}
+              Sincronização com <strong className="font-mono-tech">{copyFeedback.worldFolder}</strong>:{" "}
               <span className="font-mono-tech font-semibold">{copyFeedback.copiedCount}</span>{" "}
               copiado(s)
               {copyFeedback.skippedExisting > 0
-                ? `, ${copyFeedback.skippedExisting} ja existente(s)`
+                ? `, ${copyFeedback.skippedExisting} já existente(s)`
                 : ""}
               .
             </span>
@@ -472,20 +485,32 @@ export function InstanceDataPacksView({
           Carregando data packs...
         </div>
       ) : filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-onyx-border-strong bg-onyx-surface/40 px-6 py-12 text-center">
-          <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-onyx-border bg-onyx-raised text-onyx-accent">
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-onyx-border bg-onyx-surface/50 px-6 py-14 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-onyx-border bg-onyx-surface text-onyx-accent">
             <Database size={22} />
-          </span>
-          <h3 className="text-sm font-semibold text-onyx-ink">
-            {filter.trim()
-              ? "Nenhum data pack corresponde a busca"
-              : scope.kind === "global"
-                ? "Nenhum data pack global instalado"
-                : `Nenhum data pack em ${selectedWorldObj?.name ?? scope.worldFolder}`}
-          </h3>
-          <p className="mt-1 max-w-md text-xs text-onyx-muted">
-            Baixe diretamente do Modrinth, importe um arquivo .zip local ou copie da Pasta Global.
-          </p>
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-onyx-ink">
+              {filter.trim()
+                ? "Nenhum data pack corresponde à busca"
+                : scope.kind === "global"
+                  ? "Nenhum data pack global instalado"
+                  : `Nenhum data pack em ${selectedWorldObj?.name ?? scope.worldFolder}`}
+            </p>
+            <p className="max-w-md text-xs text-onyx-muted">
+              Baixe diretamente do Modrinth, importe um arquivo .zip local ou copie da Pasta Global.
+            </p>
+          </div>
+          {packs.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => onSetBrowsing(true)}
+              className="anim-btn mt-1 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-4 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover"
+            >
+              <Download size={14} />
+              <span>Baixar Data Packs</span>
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="space-y-2">
@@ -591,6 +616,7 @@ export function InstanceDataPacksView({
           })}
         </div>
       )}
+      </div>
     </div>
   );
 }
