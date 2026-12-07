@@ -809,13 +809,7 @@ impl InstanceService {
             return Err(CoreError::not_found("instance", id));
         }
 
-        if move_to_trash {
-            trash::delete(&dir).map_err(|err| {
-                CoreError::storage(format!("failed to move instance to recycle bin: {err}"))
-            })?;
-        } else {
-            std::fs::remove_dir_all(&dir)?;
-        }
+        crate::storage::atomic::delete_path_safely(&dir, move_to_trash)?;
         self.db.delete_content_for_instance(id)?;
         let _ = self.db.delete_playtime_for_instance(id);
         if let Ok(mut guard) = self.run_states.lock() {

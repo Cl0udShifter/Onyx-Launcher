@@ -7967,3 +7967,40 @@ fn test_mrpack_optional_policy_defaults_to_disable() {
     // defaulting to Disable prevents re-enabling disabled/incompatible mods on import.
     assert_eq!(MrpackOptionalPolicy::default(), MrpackOptionalPolicy::Disable);
 }
+
+#[test]
+fn test_instance_delete_handles_readonly_files_without_access_denied() {
+    let dir = TempDir::new().unwrap();
+    let paths = DataPaths::from_root(dir.path().to_path_buf()).unwrap();
+    let core = OnyxCore::from_paths(paths).unwrap();
+
+    let inst = core
+        .instances
+        .create(CreateInstanceInput {
+            name: "ReadOnlyDeleteTest".to_string(),
+            minecraft_version: "1.21.4".to_string(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+            group_id: None,
+            icon_key: None,
+            notes: None,
+        })
+        .unwrap();
+
+    let nested = core
+        .paths
+        .instance_game_root(&inst.id)
+        .join("config")
+        .join("modpack_defaults");
+    std::fs::create_dir_all(&nested).unwrap();
+    let ro_file = nested.join("options.txt");
+    std::fs::write(&ro_file, b"key=value").unwrap();
+    let mut perms = std::fs::metadata(&ro_file).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&ro_file, perms).unwrap();
+
+    // Deleting with move_to_trash = false (and clearing readonly) must succeed cleanly.
+    core.instances.delete(&inst.id, false).unwrap();
+    assert!(!core.paths.instance_dir(&inst.id).exists());
+    assert!(core.instances.list().unwrap().is_empty());
+}

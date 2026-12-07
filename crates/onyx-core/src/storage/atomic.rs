@@ -101,6 +101,110 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Recursively clears the read-only attribute on a file or directory tree (without following
+/// symlinks) so Windows delete / Recycle Bin operations do not fail with `ACCESS_DENIED`.
+#[allow(clippy::permissions_set_readonly_false)]
+pub fn clear_readonly_recursive(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(path, perms);
+    }
+    if meta.is_dir()
+        && let Ok(entries) = fs::read_dir(path)
+    {
+        for entry in entries.flatten() {
+            clear_readonly_recursive(&entry.path());
+        }
+    }
+}
+
+/// Removes a file or directory tree with short exponential backoff to tolerate transient
+/// NTFS sharing violations (e.g. antivirus or indexer handles on Windows).
+pub fn remove_path_with_retry(path: &Path) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    clear_readonly_recursive(path);
+    let mut delay_ms = 50u64;
+    for attempt in 0..6 {
+        let res = if path.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        };
+        match res {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if attempt < 5 => {
+                let _ = err;
+                clear_readonly_recursive(path);
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                delay_ms = (delay_ms * 2).min(500);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!()
+}
+
+/// Deletes a file or directory safely on Windows and Unix:
+/// - Clears read-only attributes recursively first.
+/// - When `move_to_trash` is `true`, retries `trash::delete` with short backoff to survive
+///   transient shell/AV locks, and falls back to `remove_path_with_retry` if the OS Recycle Bin
+///   (`IFileOperation`) rejects the path (e.g. `0x80270021` access denied, size/path limits, or
+///   disabled Recycle Bin).
+pub fn delete_path_safely(path: &Path, move_to_trash: bool) -> CoreResult<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    clear_readonly_recursive(path);
+
+    if move_to_trash {
+        let mut last_trash_err = None;
+        let mut delay_ms = 80u64;
+        for attempt in 0..4 {
+            match trash::delete(path) {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    last_trash_err = Some(err);
+                    if !path.exists() {
+                        return Ok(());
+                    }
+                    if attempt < 3 {
+                        clear_readonly_recursive(path);
+                        std::thread::sleep(Duration::from_millis(delay_ms));
+                        delay_ms = (delay_ms * 2).min(500);
+                    }
+                }
+            }
+        }
+
+        // Windows IFileOperation can refuse directories (0x80270021, 0x80270030, etc.) even when
+        // direct removal succeeds. Fall back to direct removal with retry before failing.
+        if let Err(rm_err) = remove_path_with_retry(path) {
+            let trash_msg = last_trash_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "unknown trash error".to_string());
+            return Err(CoreError::storage(format!(
+                "failed to move '{}' to recycle bin ({trash_msg}) and direct removal also failed: {rm_err}",
+                path.display()
+            )));
+        }
+        return Ok(());
+    }
+
+    remove_path_with_retry(path).map_err(|err| {
+        CoreError::storage(format!("failed to remove '{}': {err}", path.display()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +247,22 @@ mod tests {
             h.join().expect("thread panicked");
         }
         assert!(target.is_file());
+    }
+
+    #[test]
+    fn delete_path_safely_removes_directory_with_readonly_nested_files() {
+        let tmp = TempDir::new().expect("tempdir");
+        let dir = tmp.path().join("inst-readonly");
+        let nested = dir.join("minecraft").join("config");
+        fs::create_dir_all(&nested).unwrap();
+        let ro_file = nested.join("locked.toml");
+        fs::write(&ro_file, b"readonly=true").unwrap();
+
+        let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_file, perms).unwrap();
+
+        delete_path_safely(&dir, false).expect("delete_path_safely must clear readonly and delete");
+        assert!(!dir.exists());
     }
 }

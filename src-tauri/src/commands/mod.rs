@@ -365,12 +365,15 @@ pub fn instance_update(
 
 #[tauri::command]
 #[specta::specta]
-pub fn instance_delete(
+pub async fn instance_delete(
     core: State<'_, OnyxCore>,
     id: String,
     move_to_trash: bool,
 ) -> CoreResult<()> {
-    core.instances.delete(&id, move_to_trash)
+    let instances = core.instances.clone();
+    tauri::async_runtime::spawn_blocking(move || instances.delete(&id, move_to_trash))
+        .await
+        .map_err(|err| onyx_core::CoreError::storage(format!("instance delete task failed: {err}")))?
 }
 
 #[tauri::command]
