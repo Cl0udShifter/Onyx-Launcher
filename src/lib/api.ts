@@ -50,6 +50,7 @@ import {
   type InstanceOverview_Serialize,
   type InstanceRunState,
   type InstanceSummary_Serialize,
+  type InstanceWindowResult,
   type JavaInstallation,
   type LaunchRequest_Deserialize,
   type LoaderKind,
@@ -4683,6 +4684,63 @@ export const api = {
       world.folderName = newName.trim();
     }
     return structuredClone(world);
+  },
+
+  async instanceWindowOpen(
+    instanceId: string,
+    tab?: string | null,
+  ): Promise<InstanceWindowResult> {
+    if (isTauriRuntime()) {
+      return commands.instanceWindowOpen(instanceId, tab ?? null);
+    }
+    return {
+      label: `instance-${instanceId.toLowerCase()}`,
+      instanceId,
+      alreadyOpen: false,
+    };
+  },
+
+  async instanceWindowClose(instanceId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return commands.instanceWindowClose(instanceId);
+    }
+    return false;
+  },
+
+  async instanceWindowFocus(instanceId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return commands.instanceWindowFocus(instanceId);
+    }
+    return false;
+  },
+
+  async instanceWindowList(): Promise<string[]> {
+    if (isTauriRuntime()) {
+      return commands.instanceWindowList();
+    }
+    return [];
+  },
+
+  async listenInstanceWindowsChanged(
+    handler: (ev: { openInstanceIds: string[] }) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<{ openInstanceIds: string[] }>("instance:windows-changed", (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
+  async listenInstanceWindowNavigate(
+    handler: (ev: { instanceId: string; tab: string }) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<{ instanceId: string; tab: string }>("instance-window:navigate", (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
   },
 
   async listenInstanceStateChanged(handler: (ev: InstanceStateChangedEvent) => void): Promise<UnlistenFn> {

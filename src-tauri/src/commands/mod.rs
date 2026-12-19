@@ -48,7 +48,7 @@ use onyx_core::{CoreResult, OnyxCore};
 use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Serialize, Type)]
@@ -356,24 +356,90 @@ pub fn instance_create(
 #[tauri::command]
 #[specta::specta]
 pub fn instance_update(
+    app: AppHandle,
     core: State<'_, OnyxCore>,
+    windows: State<'_, crate::instance_windows::OpenInstanceWindowsRegistry>,
     id: String,
     patch: UpdateInstanceInput,
 ) -> CoreResult<InstanceManifest> {
-    core.instances.update(&id, patch)
+    let updated = core.instances.update(&id, patch)?;
+    crate::instance_windows::update_instance_window_title(&app, &windows, &id, &updated.name);
+    Ok(updated)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn instance_delete(
+    app: AppHandle,
     core: State<'_, OnyxCore>,
+    windows: State<'_, crate::instance_windows::OpenInstanceWindowsRegistry>,
     id: String,
     move_to_trash: bool,
 ) -> CoreResult<()> {
     let instances = core.instances.clone();
-    tauri::async_runtime::spawn_blocking(move || instances.delete(&id, move_to_trash))
+    let id_for_delete = id.clone();
+    tauri::async_runtime::spawn_blocking(move || instances.delete(&id_for_delete, move_to_trash))
         .await
-        .map_err(|err| onyx_core::CoreError::storage(format!("instance delete task failed: {err}")))?
+        .map_err(|err| onyx_core::CoreError::storage(format!("instance delete task failed: {err}")))??;
+    crate::instance_windows::close_instance_window(&app, &windows, &id);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_window_open(
+    app: AppHandle,
+    core: State<'_, OnyxCore>,
+    windows: State<'_, crate::instance_windows::OpenInstanceWindowsRegistry>,
+    instance_id: String,
+    tab: Option<String>,
+) -> CoreResult<crate::instance_windows::InstanceWindowResult> {
+    let manifest = core.instances.get(&instance_id)?;
+    crate::instance_windows::open_or_focus_instance_window(
+        &app,
+        &windows,
+        &manifest.id,
+        &manifest.name,
+        tab.as_deref(),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn instance_window_close(
+    app: AppHandle,
+    windows: State<'_, crate::instance_windows::OpenInstanceWindowsRegistry>,
+    instance_id: String,
+) -> CoreResult<bool> {
+    Ok(crate::instance_windows::close_instance_window(
+        &app,
+        &windows,
+        &instance_id,
+    ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn instance_window_focus(
+    app: AppHandle,
+    windows: State<'_, crate::instance_windows::OpenInstanceWindowsRegistry>,
+    instance_id: String,
+) -> CoreResult<bool> {
+    if let Some(label) = windows.label_for_instance(&instance_id)
+        && let Some(window) = app.get_webview_window(&label)
+    {
+        crate::instance_windows::focus_window(&window);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn instance_window_list(
+    windows: State<'_, crate::instance_windows::OpenInstanceWindowsRegistry>,
+) -> CoreResult<Vec<String>> {
+    Ok(windows.list_open_instance_ids())
 }
 
 #[tauri::command]

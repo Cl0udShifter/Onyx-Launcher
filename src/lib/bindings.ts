@@ -49,6 +49,10 @@ export const commands = {
 	instanceUpdate: (id: string, patch: UpdateInstanceInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<InstanceManifest_Serialize>("instance_update", { id, patch }, options),
 	instanceDelete: (id: string, moveToTrash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_delete", { id, moveToTrash }, options),
 	instanceOpenFolder: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("instance_open_folder", { id }, options),
+	instanceWindowOpen: (instanceId: string, tab: string | null, options?: InvokeOptions) => __TAURI_INVOKE<InstanceWindowResult>("instance_window_open", { instanceId, tab }, options),
+	instanceWindowClose: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("instance_window_close", { instanceId }, options),
+	instanceWindowFocus: (instanceId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("instance_window_focus", { instanceId }, options),
+	instanceWindowList: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("instance_window_list", undefined, options),
 	instanceClone: (sourceId: string, input: CloneInstanceInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<CloneInstanceResult_Serialize>("instance_clone", { sourceId, input, taskId, onProgress }, options),
 	instanceBackupCreate: (instanceId: string, input: CreateInstanceBackupInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<InstanceBackupEntry_Serialize>("instance_backup_create", { instanceId, input, taskId, onProgress }, options),
 	instanceBackupList: (instanceId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<InstanceBackupEntry_Serialize[]>("instance_backup_list", { instanceId }, options),
@@ -1227,6 +1231,12 @@ export type InstanceSummary_Serialize = {
 	totalPlaytimeSecs: number | null,
 	runState: InstanceRunState,
 	managedPack: ManagedPackMetadata_Serialize | null,
+};
+
+export type InstanceWindowResult = {
+	label: string,
+	instanceId: string,
+	alreadyOpen: boolean,
 };
 
 export type JavaArch = "x64" | "x86" | "arm64";

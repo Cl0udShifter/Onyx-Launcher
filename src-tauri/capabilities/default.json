@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the main Onyx Launcher window",
-  "windows": ["main"],
+  "description": "Default capability for the main Onyx Launcher window and instance child windows",
+  "windows": ["main", "instance-*"],
   "permissions": [
     "core:default",
     "dialog:default"

@@ -1,4 +1,5 @@
 mod commands;
+mod instance_windows;
 mod single_instance;
 
 use onyx_core::OnyxCore;
@@ -53,6 +54,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::instance_update,
         commands::instance_delete,
         commands::instance_open_folder,
+        commands::instance_window_open,
+        commands::instance_window_close,
+        commands::instance_window_focus,
+        commands::instance_window_list,
         commands::instance_clone,
         commands::instance_backup_create,
         commands::instance_backup_list,
@@ -184,6 +189,7 @@ pub fn run() {
 
     let core = OnyxCore::from_paths(paths).expect("failed to initialize OnyxCore");
     let pending_cli = single_instance::PendingCliAction::new(Some(parsed_cli.action));
+    let instance_windows_registry = instance_windows::OpenInstanceWindowsRegistry::default();
     let bg_cancel = CancellationToken::new();
 
     let ipc_pending = pending_cli.clone();
@@ -196,7 +202,30 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(core)
         .manage(pending_cli)
+        .manage(instance_windows_registry)
         .manage(bg_cancel)
+        .on_window_event(|window, event| {
+            let label = window.label();
+            match event {
+                tauri::WindowEvent::CloseRequested { .. }
+                    if label == instance_windows::MAIN_WINDOW_LABEL =>
+                {
+                    let app = window.app_handle();
+                    let registry = app.state::<instance_windows::OpenInstanceWindowsRegistry>();
+                    instance_windows::close_all_instance_windows(app, &registry);
+                }
+                tauri::WindowEvent::Destroyed
+                    if label.starts_with(instance_windows::INSTANCE_WINDOW_PREFIX) =>
+                {
+                    let app = window.app_handle();
+                    let registry = app.state::<instance_windows::OpenInstanceWindowsRegistry>();
+                    if registry.release_by_label(label).is_some() {
+                        instance_windows::emit_windows_changed(app, &registry);
+                    }
+                }
+                _ => {}
+            }
+        })
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
