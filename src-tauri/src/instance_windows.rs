@@ -138,46 +138,6 @@ impl OpenInstanceWindowsRegistry {
     }
 }
 
-/// Computes the extended window style so an owned child window still appears
-/// in the Windows taskbar and minimizes to it instead of a desktop corner stub.
-#[cfg(any(windows, test))]
-pub(crate) fn with_appwindow_ex_style(ex_style: isize, ws_ex_appwindow: isize, ws_ex_toolwindow: isize) -> isize {
-    (ex_style | ws_ex_appwindow) & !ws_ex_toolwindow
-}
-
-#[cfg(windows)]
-fn ensure_windows_taskbar_button(window: &WebviewWindow) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    };
-
-    if let Ok(hwnd) = window.hwnd() {
-        let raw_hwnd = hwnd.0;
-        // Safety: `raw_hwnd` comes directly from Tauri's live WebviewWindow handle.
-        unsafe {
-            let current = GetWindowLongPtrW(raw_hwnd, GWL_EXSTYLE);
-            let next = with_appwindow_ex_style(
-                current,
-                WS_EX_APPWINDOW as isize,
-                WS_EX_TOOLWINDOW as isize,
-            );
-            if next != current {
-                SetWindowLongPtrW(raw_hwnd, GWL_EXSTYLE, next);
-                SetWindowPos(
-                    raw_hwnd,
-                    std::ptr::null_mut(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
-        }
-    }
-}
-
 pub fn focus_window(window: &WebviewWindow) {
     let _ = window.unminimize();
     let _ = window.show();
@@ -239,19 +199,14 @@ pub fn open_or_focus_instance_window(
     let url = WebviewUrl::App(PathBuf::from(instance_window_url(instance_id, tab)));
     let title = format_instance_window_title(instance_name);
 
-    let mut builder = WebviewWindowBuilder::new(app, &reserved, url)
+    // Create as an unowned top-level window so Windows minimizes it to the taskbar
+    // instead of a bottom-left desktop stub. Closing `main` still closes all instance
+    // windows via `WindowEvent::CloseRequested` in `lib.rs`.
+    let builder = WebviewWindowBuilder::new(app, &reserved, url)
         .title(title)
         .inner_size(1120.0, 720.0)
         .min_inner_size(820.0, 560.0)
-        .skip_taskbar(false)
-        .visible(false);
-
-    if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        // Native owned window: stays parented to `main` and closes/minimizes with it on Windows.
-        builder = builder
-            .parent(&main_win)
-            .map_err(|err| onyx_core::CoreError::storage(format!("failed to attach parent window: {err}")))?;
-    }
+        .skip_taskbar(false);
 
     let window = match builder.build() {
         Ok(win) => win,
@@ -262,9 +217,6 @@ pub fn open_or_focus_instance_window(
             )));
         }
     };
-
-    #[cfg(windows)]
-    ensure_windows_taskbar_button(&window);
 
     focus_window(&window);
 
@@ -348,17 +300,6 @@ mod tests {
             format_instance_window_title("Survival 1.21.4"),
             "Survival 1.21.4 - Onyx Launcher"
         );
-    }
-
-    #[test]
-    fn ex_style_enables_appwindow_and_clears_toolwindow() {
-        const APPWINDOW: isize = 0x0004_0000;
-        const TOOLWINDOW: isize = 0x0000_0080;
-        const OTHER: isize = 0x0000_0100;
-        let next = with_appwindow_ex_style(OTHER | TOOLWINDOW, APPWINDOW, TOOLWINDOW);
-        assert_ne!(next & APPWINDOW, 0);
-        assert_eq!(next & TOOLWINDOW, 0);
-        assert_ne!(next & OTHER, 0);
     }
 
     #[test]
