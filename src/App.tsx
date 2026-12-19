@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpCircle, FolderOpen, Plus, Search } from "lucide-react";
-import { api } from "./lib/api";
+import { api, isTauriRuntime } from "./lib/api";
 import type {
   Account_Serialize,
   CliAction_Serialize,
@@ -70,11 +70,37 @@ const INSTANCE_TAB_TITLES: Record<InstanceTab, string> = {
   settings: "Configurações",
 };
 
+const VALID_INSTANCE_TABS = new Set<string>(Object.keys(INSTANCE_TAB_TITLES));
+
+interface ChildWindowParams {
+  instanceId: string;
+  tab: InstanceTab;
+}
+
+function parseChildWindowParams(): ChildWindowParams | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("window") !== "instance") return null;
+  const instanceId = params.get("instanceId")?.trim();
+  if (!instanceId) return null;
+  const rawTab = params.get("tab")?.trim() ?? "";
+  const tab: InstanceTab = VALID_INSTANCE_TABS.has(rawTab)
+    ? (rawTab as InstanceTab)
+    : "overview";
+  return { instanceId, tab };
+}
+
 export function App() {
+  const childWindow = useMemo(() => parseChildWindowParams(), []);
+  const isChildWindow = childWindow !== null;
   const [route, setRoute] = useState<AppRoute>("library");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
-  const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
-  const [instanceTab, setInstanceTab] = useState<InstanceTab>("overview");
+  const [activeInstanceId, setActiveInstanceId] = useState<string | null>(
+    childWindow?.instanceId ?? null,
+  );
+  const [instanceTab, setInstanceTab] = useState<InstanceTab>(
+    childWindow?.tab ?? "overview",
+  );
   const [dataPackWorldFolder, setDataPackWorldFolder] = useState<string | null>(null);
   const [browsingModrinth, setBrowsingModrinth] = useState(false);
   const [instances, setInstances] = useState<InstanceSummary_Serialize[]>([]);
@@ -240,17 +266,31 @@ export function App() {
     setAccounts(list);
   }, []);
 
-  const openInstance = useCallback((id: string, tab: InstanceTab = "overview") => {
-    setActiveInstanceId(id);
-    setInstanceTab(tab);
-    setBrowsingModrinth(false);
-  }, []);
+  const openInstance = useCallback(
+    (id: string, tab: InstanceTab = "overview") => {
+      if (isTauriRuntime() && !isChildWindow) {
+        api.instanceWindowOpen(id, tab).catch((err) => {
+          const parsed = normalizeCoreError(err);
+          pushToast("error", parsed.title, parsed.message, parsed.recovery);
+        });
+        return;
+      }
+      setActiveInstanceId(id);
+      setInstanceTab(tab);
+      setBrowsingModrinth(false);
+    },
+    [isChildWindow, pushToast],
+  );
 
   const exitInstance = useCallback(() => {
     setBrowsingModrinth(false);
+    if (childWindow && isTauriRuntime()) {
+      api.instanceWindowClose(childWindow.instanceId).catch(() => {});
+      return;
+    }
     setActiveInstanceId(null);
     setRoute("library");
-  }, []);
+  }, [childWindow]);
 
   useEffect(() => {
     let active = true;
@@ -269,19 +309,21 @@ export function App() {
         setInstances(instList);
         setAccounts(accList);
         setSettings(globalSettings);
-        // Consume any CLI launch action received at cold start
-        api
-          .cliTakePendingAction()
-          .then((action) => {
-            if (active && action) {
-              executeCliActionRef.current?.(action, instList, accList);
-            }
-          })
-          .catch(() => {
-            // Ignore CLI pending action read errors
-          });
-        // Background update check when autoCheck is enabled and interval elapsed
-        if (globalSettings.updates.autoCheck) {
+        // Consume any CLI launch action received at cold start (main window only)
+        if (!isChildWindow) {
+          api
+            .cliTakePendingAction()
+            .then((action) => {
+              if (active && action) {
+                executeCliActionRef.current?.(action, instList, accList);
+              }
+            })
+            .catch(() => {
+              // Ignore CLI pending action read errors
+            });
+        }
+        // Background update check when autoCheck is enabled and interval elapsed (main window only)
+        if (!isChildWindow && globalSettings.updates.autoCheck) {
           const lastCheckedMs = globalSettings.updates.lastCheckedAtUtc
             ? Date.parse(globalSettings.updates.lastCheckedAtUtc)
             : 0;
@@ -332,7 +374,30 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [pushToast]);
+  }, [isChildWindow, pushToast]);
+
+  // Listen for tab navigation events sent when main window refocuses an open instance window
+  useEffect(() => {
+    if (!childWindow) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    api
+      .listenInstanceWindowNavigate((ev) => {
+        if (!active || ev.instanceId !== childWindow.instanceId) return;
+        const nextTab: InstanceTab = VALID_INSTANCE_TABS.has(ev.tab)
+          ? (ev.tab as InstanceTab)
+          : "overview";
+        setBrowsingModrinth(false);
+        setInstanceTab(nextTab);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [childWindow]);
 
   // Listen for Core instance:state-changed events
   useEffect(() => {
@@ -345,9 +410,18 @@ export function App() {
           ),
         );
         if (ev.state === "crashed" && settings?.console.showOnError) {
-          setActiveInstanceId(ev.instanceId);
-          setInstanceTab("console");
-          setBrowsingModrinth(false);
+          if (childWindow) {
+            if (ev.instanceId === childWindow.instanceId) {
+              setInstanceTab("console");
+              setBrowsingModrinth(false);
+            }
+          } else if (isTauriRuntime()) {
+            api.instanceWindowOpen(ev.instanceId, "console").catch(() => {});
+          } else {
+            setActiveInstanceId(ev.instanceId);
+            setInstanceTab("console");
+            setBrowsingModrinth(false);
+          }
         }
         if (ev.state === "idle" || ev.state === "crashed") {
           setProgressByInstance((prev) => ({ ...prev, [ev.instanceId]: undefined }));
@@ -360,7 +434,7 @@ export function App() {
     return () => {
       unlisten?.();
     };
-  }, [settings?.console.showOnError]);
+  }, [childWindow, settings?.console.showOnError]);
 
   // Listen for live logs from recovered running instances after app restart
   useEffect(() => {
@@ -495,9 +569,13 @@ export function App() {
       const taskId = createTaskId("launch");
       launchTasksRef.current[instanceId] = taskId;
 
-      setActiveInstanceId(instanceId);
-      setInstanceTab("console");
-      setBrowsingModrinth(false);
+      if (isTauriRuntime() && !isChildWindow) {
+        api.instanceWindowOpen(instanceId, "console").catch(() => {});
+      } else {
+        setActiveInstanceId(instanceId);
+        setInstanceTab("console");
+        setBrowsingModrinth(false);
+      }
 
       const resolvedAccountId =
         options?.accountIdOverride !== undefined
@@ -564,7 +642,7 @@ export function App() {
         setProgressByInstance((prev) => ({ ...prev, [instanceId]: undefined }));
       }
     },
-    [activeAccount?.id, pushToast, settings?.console.maxLines],
+    [activeAccount?.id, isChildWindow, pushToast, settings?.console.maxLines],
   );
 
   const executeCliAction = useCallback(
@@ -616,9 +694,13 @@ export function App() {
         }
       }
 
-      setActiveInstanceId(target.id);
-      setInstanceTab("console");
-      setBrowsingModrinth(false);
+      if (isTauriRuntime() && !isChildWindow) {
+        api.instanceWindowOpen(target.id, "console").catch(() => {});
+      } else {
+        setActiveInstanceId(target.id);
+        setInstanceTab("console");
+        setBrowsingModrinth(false);
+      }
 
       await handleLaunch(
         target.id,
@@ -628,15 +710,16 @@ export function App() {
         { accountIdOverride },
       );
     },
-    [handleLaunch, pushToast],
+    [handleLaunch, isChildWindow, pushToast],
   );
 
   useEffect(() => {
     executeCliActionRef.current = executeCliAction;
   }, [executeCliAction]);
 
-  // Listen for single-instance CLI actions forwarded via IPC
+  // Listen for single-instance CLI actions forwarded via IPC (main window only)
   useEffect(() => {
+    if (isChildWindow) return;
     let active = true;
     let unlisten: (() => void) | undefined;
     api
@@ -652,7 +735,7 @@ export function App() {
       active = false;
       unlisten?.();
     };
-  }, []);
+  }, [isChildWindow]);
 
   const handleStop = useCallback(
     async (instanceId: string) => {
@@ -816,7 +899,9 @@ export function App() {
 
   const dockBackLabel = browsingModrinth
     ? `Voltar para ${INSTANCE_TAB_TITLES[instanceTab]}`
-    : "Voltar para Biblioteca";
+    : isChildWindow
+      ? "Fechar janela"
+      : "Voltar para Biblioteca";
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-onyx-canvas text-onyx-ink">
@@ -1010,19 +1095,27 @@ export function App() {
               onUpdated={refreshInstances}
               onOpenCloned={(manifest) => {
                 refreshInstances();
-                setActiveInstanceId(manifest.id);
-                setInstanceTab("overview");
-                setBrowsingModrinth(false);
+                if (isTauriRuntime() && isChildWindow) {
+                  api.instanceWindowOpen(manifest.id, "overview").catch(() => {});
+                } else {
+                  setActiveInstanceId(manifest.id);
+                  setInstanceTab("overview");
+                  setBrowsingModrinth(false);
+                }
               }}
               onDeleted={(id) => {
                 const removed = instances.find((i) => i.id === id);
-                setInstances((prev) => prev.filter((i) => i.id !== id));
-                setActiveInstanceId(null);
-                setRoute("library");
+                if (!isChildWindow) {
+                  setInstances((prev) => prev.filter((i) => i.id !== id));
+                  setActiveInstanceId(null);
+                  setRoute("library");
+                }
                 notifyAction("Instância removida", removed?.name, {
                   onUndo: () => {
                     if (removed) {
-                      setInstances((prev) => [removed, ...prev]);
+                      setInstances((prev) =>
+                        prev.some((i) => i.id === removed.id) ? prev : [removed, ...prev],
+                      );
                     } else {
                       refreshInstances();
                     }
@@ -1040,6 +1133,23 @@ export function App() {
               }}
               onNotify={notifyAction}
             />
+          ) : isChildWindow ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-xs text-onyx-muted">
+              {loading ? (
+                <span>Carregando instância...</span>
+              ) : (
+                <>
+                  <span>Instância não encontrada.</span>
+                  <button
+                    type="button"
+                    onClick={exitInstance}
+                    className="anim-btn cursor-pointer rounded-lg border border-onyx-border bg-onyx-surface px-3 py-1.5 text-xs font-medium text-onyx-ink hover:border-onyx-border-strong"
+                  >
+                    Fechar janela
+                  </button>
+                </>
+              )}
+            </div>
           ) : (
             <>
               {route === "library" ? (
