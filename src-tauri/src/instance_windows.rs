@@ -206,6 +206,7 @@ pub fn open_or_focus_instance_window(
         .title(title)
         .inner_size(1120.0, 720.0)
         .min_inner_size(820.0, 560.0)
+        .background_color(tauri::window::Color(9, 9, 12, 255))
         .skip_taskbar(false);
 
     let window = match builder.build() {
