@@ -1276,6 +1276,83 @@ async fn meta_fabric_resolves_intermediary_matching_minecraft_version() {
 }
 
 #[tokio::test]
+async fn meta_package_index_revalidates_stale_root_index_before_checksum() {
+    let server = MockServer::start().await;
+    let (_dir, core) = setup_test_core();
+    let meta = MetaService::with_base_url(core.paths.clone(), core.net.clone(), server.uri());
+    let cancel = CancellationToken::new();
+
+    // v1 index cached locally with a 7-day TTL.
+    let forge_v1 = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.minecraftforge",
+        "name": "Forge",
+        "versions": [{ "version": "47.2.0", "recommended": true, "sha256": "aaa" }]
+    }))
+    .unwrap();
+    let forge_v1_sha = hex::encode(Sha256::digest(&forge_v1));
+    let root_v1 = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "packages": [{ "uid": "net.minecraftforge", "name": "Forge", "sha256": forge_v1_sha }]
+    }))
+    .unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(root_v1))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/net.minecraftforge/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(forge_v1))
+        .mount(&server)
+        .await;
+
+    let initial = meta
+        .fetch_package_index("net.minecraftforge", &cancel)
+        .await
+        .unwrap();
+    assert_eq!(initial.versions[0].version, "47.2.0");
+
+    // Upstream updates both root index and Forge package index before TTL expires.
+    server.reset().await;
+    let forge_v2 = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "uid": "net.minecraftforge",
+        "name": "Forge",
+        "versions": [
+            { "version": "47.3.0", "recommended": true, "sha256": "bbb" },
+            { "version": "47.2.0", "recommended": false, "sha256": "aaa" }
+        ]
+    }))
+    .unwrap();
+    let forge_v2_sha = hex::encode(Sha256::digest(&forge_v2));
+    let root_v2 = serde_json::to_vec(&serde_json::json!({
+        "formatVersion": 1,
+        "packages": [{ "uid": "net.minecraftforge", "name": "Forge", "sha256": forge_v2_sha }]
+    }))
+    .unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(root_v2))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/net.minecraftforge/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(forge_v2))
+        .mount(&server)
+        .await;
+
+    // Must revalidate root index instead of comparing v2 Forge index against cached v1 SHA-256.
+    let updated = meta
+        .fetch_package_index("net.minecraftforge", &cancel)
+        .await
+        .expect("fetch_package_index should revalidate stale root index");
+    assert_eq!(updated.versions[0].version, "47.3.0");
+}
+
+#[tokio::test]
 async fn msa_loopback_authorize_url_contains_scope_and_pkce() {
     let (_dir, core) = setup_test_core();
     let cancel = CancellationToken::new();

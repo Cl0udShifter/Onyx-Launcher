@@ -356,7 +356,7 @@ impl MetaService {
         let url = format!("{}/index.json", self.base_url);
         let dest = self.paths.meta_dir().join("index.json");
         self.net
-            .download_cached(&url, &dest, None, false, true, cancel, None)
+            .download_revalidated(&url, &dest, true, cancel)
             .await?;
         let bytes = std::fs::read(&dest)?;
         let index: RootMetaIndex = serde_json::from_slice(&bytes)?;
