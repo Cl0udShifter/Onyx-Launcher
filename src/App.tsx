@@ -399,6 +399,71 @@ export function App() {
     };
   }, [childWindow]);
 
+  const requestInstanceDelete = useCallback(
+    (id: string, instanceName?: string | null) => {
+      const removed = instancesRef.current.find((i) => i.id === id);
+      setInstances((prev) => prev.filter((i) => i.id !== id));
+      setActiveInstanceId((cur) => (cur === id ? null : cur));
+      if (!isChildWindow) {
+        setRoute((cur) => (cur === "library" ? cur : "library"));
+      }
+      notifyAction("Instância removida", instanceName ?? removed?.name, {
+        onUndo: () => {
+          if (removed) {
+            setInstances((prev) =>
+              prev.some((i) => i.id === removed.id) ? prev : [removed, ...prev],
+            );
+          } else {
+            refreshInstances();
+          }
+        },
+        onCommit: async () => {
+          try {
+            await api.instanceDelete(id, true);
+            setInstances((prev) => prev.filter((i) => i.id !== id));
+          } catch (err) {
+            const parsed = normalizeCoreError(err);
+            pushToast("error", parsed.title, parsed.message);
+            refreshInstances();
+          }
+        },
+      });
+    },
+    [isChildWindow, notifyAction, pushToast, refreshInstances],
+  );
+
+  // Main window: handle delete requests sent from child instance windows & keep list synced.
+  useEffect(() => {
+    if (isChildWindow) return;
+    let active = true;
+    let unlistenDelete: (() => void) | undefined;
+    let unlistenList: (() => void) | undefined;
+
+    api
+      .listenInstanceDeleteRequest((ev) => {
+        if (!active) return;
+        requestInstanceDelete(ev.instanceId, ev.instanceName);
+      })
+      .then((fn) => {
+        unlistenDelete = fn;
+      });
+
+    api
+      .listenInstancesListChanged(() => {
+        if (!active) return;
+        refreshInstances().catch(() => {});
+      })
+      .then((fn) => {
+        unlistenList = fn;
+      });
+
+    return () => {
+      active = false;
+      unlistenDelete?.();
+      unlistenList?.();
+    };
+  }, [isChildWindow, refreshInstances, requestInstanceDelete]);
+
   // Listen for Core instance:state-changed events
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -1104,32 +1169,16 @@ export function App() {
                 }
               }}
               onDeleted={(id) => {
-                const removed = instances.find((i) => i.id === id);
-                if (!isChildWindow) {
-                  setInstances((prev) => prev.filter((i) => i.id !== id));
-                  setActiveInstanceId(null);
-                  setRoute("library");
+                const removed = instancesRef.current.find((i) => i.id === id);
+                if (isChildWindow && isTauriRuntime()) {
+                  api
+                    .emitInstanceDeleteRequest(id, removed?.name ?? null)
+                    .finally(() => {
+                      api.instanceWindowClose(id).catch(() => {});
+                    });
+                  return;
                 }
-                notifyAction("Instância removida", removed?.name, {
-                  onUndo: () => {
-                    if (removed) {
-                      setInstances((prev) =>
-                        prev.some((i) => i.id === removed.id) ? prev : [removed, ...prev],
-                      );
-                    } else {
-                      refreshInstances();
-                    }
-                  },
-                  onCommit: async () => {
-                    try {
-                      await api.instanceDelete(id, true);
-                    } catch (err) {
-                      const parsed = normalizeCoreError(err);
-                      pushToast("error", parsed.title, parsed.message);
-                      refreshInstances();
-                    }
-                  },
-                });
+                requestInstanceDelete(id, removed?.name ?? null);
               }}
               onNotify={notifyAction}
             />

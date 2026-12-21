@@ -162,7 +162,7 @@ pub fn merge_version_files(files: &[VersionFile]) -> CoreResult<ResolvedLaunchPr
     let mut traits = HashSet::new();
     let mut compatible_java_majors = Vec::new();
     let mut main_jar = None;
-    let mut libs_by_key: HashMap<String, Library> = HashMap::new();
+    let mut libs_by_key: HashMap<String, Vec<Library>> = HashMap::new();
     let mut lib_order: Vec<String> = Vec::new();
     let mut maven_files = Vec::new();
     let mut asset_index = None;
@@ -196,14 +196,25 @@ pub fn merge_version_files(files: &[VersionFile]) -> CoreResult<ResolvedLaunchPr
         }
         traits.extend(vf.addn_traits.iter().cloned());
 
+        // Deduplicate by group:artifact[:classifier] across components while preserving
+        // multiple platform-specific entries within the same component (e.g. Windows vs
+        // macOS JNA in MC 1.20.1+) so `prepare_libraries` selects by target OS/arch.
+        let mut component_keys = HashSet::new();
         for lib in &vf.libraries {
             let key = GradleSpecifier::parse(&lib.name)
                 .map(|g| g.dedup_key())
                 .unwrap_or_else(|_| lib.name.clone());
-            if !libs_by_key.contains_key(&key) {
-                lib_order.push(key.clone());
+            if component_keys.insert(key.clone()) {
+                if let Some(slot) = libs_by_key.get_mut(&key) {
+                    slot.clear();
+                } else {
+                    lib_order.push(key.clone());
+                    libs_by_key.insert(key.clone(), Vec::new());
+                }
             }
-            libs_by_key.insert(key, lib.clone());
+            if let Some(slot) = libs_by_key.get_mut(&key) {
+                slot.push(lib.clone());
+            }
         }
         // mavenFiles are NEVER deduplicated per Prism spec.
         maven_files.extend(vf.maven_files.iter().cloned());
@@ -212,6 +223,7 @@ pub fn merge_version_files(files: &[VersionFile]) -> CoreResult<ResolvedLaunchPr
     let libraries = lib_order
         .into_iter()
         .filter_map(|k| libs_by_key.remove(&k))
+        .flatten()
         .collect();
 
     Ok(ResolvedLaunchProfile {

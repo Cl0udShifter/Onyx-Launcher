@@ -1,5 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   commands,
@@ -4738,6 +4738,38 @@ export const api = {
     if (isTauriRuntime()) {
       return listen<{ instanceId: string; tab: string }>("instance-window:navigate", (event) => {
         handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
+  async emitInstanceDeleteRequest(instanceId: string, instanceName?: string | null): Promise<void> {
+    if (isTauriRuntime()) {
+      await emit("instance:delete-requested", {
+        instanceId,
+        instanceName: instanceName ?? null,
+      });
+    }
+  },
+
+  async listenInstanceDeleteRequest(
+    handler: (ev: { instanceId: string; instanceName: string | null }) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<{ instanceId: string; instanceName: string | null }>(
+        "instance:delete-requested",
+        (event) => {
+          handler(event.payload);
+        },
+      );
+    }
+    return () => {};
+  },
+
+  async listenInstancesListChanged(handler: () => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen("instance:list-changed", () => {
+        handler();
       });
     }
     return () => {};

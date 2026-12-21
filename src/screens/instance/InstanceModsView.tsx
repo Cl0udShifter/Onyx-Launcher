@@ -390,36 +390,18 @@ export function InstanceModsView({
   }
 
   async function handleToggle(mod: InstalledMod_Serialize) {
-    if (!mod.enabled) {
-      setBusyId(mod.id);
-      setError(null);
-      try {
-        const updated = await api.contentToggleMod(instance.id, mod.id, true);
-        setMods((prev) => prev.map((m) => (m.id === mod.id ? updated : m)));
-      } catch (err) {
-        setError(normalizeCoreError(err));
-      } finally {
-        setBusyId(null);
-      }
-      return;
-    }
-
-    // Disabling an active mod: check for required dependents (fail-open on network errors)
-    setBusyId(mod.id);
+    const nextEnabled = !mod.enabled;
     setError(null);
+    // Optimistically flip immediately so enable/disable feels instantaneous.
+    setMods((prev) => prev.map((m) => (m.id === mod.id ? { ...m, enabled: nextEnabled } : m)));
     try {
-      const impact = await api
-        .contentCheckModDependents(instance.id, [mod.id], "disable")
-        .catch(() => null);
-      if (impact?.hasDependents) {
-        setBusyId(null);
-        setPendingImpact(impact);
-        return;
-      }
-    } catch {
-      // Fail-open
+      const updated = await api.contentToggleMod(instance.id, mod.id, nextEnabled);
+      setMods((prev) => prev.map((m) => (m.id === mod.id ? updated : m)));
+    } catch (err) {
+      // Roll back optimistic state on error.
+      setMods((prev) => prev.map((m) => (m.id === mod.id ? mod : m)));
+      setError(normalizeCoreError(err));
     }
-    await executeDisableIds([mod.id]);
   }
 
   async function handleRemove(mod: InstalledMod_Serialize) {

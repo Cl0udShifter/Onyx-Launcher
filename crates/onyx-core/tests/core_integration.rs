@@ -21,10 +21,11 @@ use onyx_core::java::{
 use onyx_core::launch::{
     JvmBuildContext, LaunchMode, LaunchRequest, LogLevel, LogRingBuffer, LogSanitizer,
     ResolvedLaunchProfile, StreamLogParser, anonymize_log_text, build_jvm_args,
-    extract_natives_jar, maybe_write_argfile, validate_custom_jvm_args,
+    extract_natives_jar, maybe_write_argfile, merge_version_files, validate_custom_jvm_args,
 };
 use onyx_core::meta::{
-    GradleSpecifier, LibraryOsRule, LibraryRule, LoaderKind, MetaService, library_allowed_on_windows,
+    GradleSpecifier, Library, LibraryOsRule, LibraryRule, LoaderKind, MetaService, VersionFile,
+    library_allowed_on_windows,
 };
 use onyx_core::net::{ExpectedChecksum, HashAlgorithm, NetClient};
 use onyx_core::storage::{
@@ -1350,6 +1351,90 @@ async fn meta_package_index_revalidates_stale_root_index_before_checksum() {
         .await
         .expect("fetch_package_index should revalidate stale root index");
     assert_eq!(updated.versions[0].version, "47.3.0");
+}
+
+#[test]
+fn merge_version_files_preserves_windows_jna_when_macos_entry_follows() {
+    let win_jna = Library {
+        name: "net.java.dev.jna:jna:5.12.1".to_string(),
+        downloads: None,
+        natives: Default::default(),
+        rules: vec![
+            LibraryRule {
+                action: "allow".to_string(),
+                os: None,
+            },
+            LibraryRule {
+                action: "disallow".to_string(),
+                os: Some(LibraryOsRule {
+                    name: Some("osx".to_string()),
+                }),
+            },
+            LibraryRule {
+                action: "disallow".to_string(),
+                os: Some(LibraryOsRule {
+                    name: Some("osx-arm64".to_string()),
+                }),
+            },
+        ],
+        url: None,
+        extract: None,
+        mmc_hint: None,
+        mmc_absolute_url: None,
+    };
+    let mac_jna = Library {
+        name: "net.java.dev.jna:jna:5.13.0".to_string(),
+        downloads: None,
+        natives: Default::default(),
+        rules: vec![
+            LibraryRule {
+                action: "allow".to_string(),
+                os: Some(LibraryOsRule {
+                    name: Some("osx".to_string()),
+                }),
+            },
+            LibraryRule {
+                action: "allow".to_string(),
+                os: Some(LibraryOsRule {
+                    name: Some("osx-arm64".to_string()),
+                }),
+            },
+        ],
+        url: None,
+        extract: None,
+        mmc_hint: None,
+        mmc_absolute_url: None,
+    };
+
+    let mc_vf = VersionFile {
+        format_version: 1,
+        uid: "net.minecraft".to_string(),
+        name: "Minecraft".to_string(),
+        version: "1.20.1".to_string(),
+        release_type: "release".to_string(),
+        main_class: Some("net.minecraft.client.main.Main".to_string()),
+        minecraft_arguments: None,
+        compatible_java_majors: vec![17],
+        compatible_java_name: None,
+        main_jar: None,
+        libraries: vec![win_jna, mac_jna],
+        maven_files: Vec::new(),
+        asset_index: None,
+        addn_jvm_args: Vec::new(),
+        addn_tweakers: Vec::new(),
+        addn_traits: Vec::new(),
+        requires: Vec::new(),
+        conflicts: Vec::new(),
+    };
+
+    let profile = merge_version_files(&[mc_vf]).unwrap();
+    let windows_libs: Vec<&str> = profile
+        .libraries
+        .iter()
+        .filter(|lib| library_allowed_on_windows(&lib.rules, "x64"))
+        .map(|lib| lib.name.as_str())
+        .collect();
+    assert_eq!(windows_libs, vec!["net.java.dev.jna:jna:5.12.1"]);
 }
 
 #[tokio::test]

@@ -382,6 +382,7 @@ pub async fn instance_delete(
         .await
         .map_err(|err| onyx_core::CoreError::storage(format!("instance delete task failed: {err}")))??;
     crate::instance_windows::close_instance_window(&app, &windows, &id);
+    let _ = app.emit("instance:list-changed", serde_json::json!({ "deletedId": id }));
     Ok(())
 }
 
