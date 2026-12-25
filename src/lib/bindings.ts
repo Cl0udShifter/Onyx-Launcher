@@ -13,6 +13,8 @@ export const commands = {
 	settingsSetProxyPassword: (password: string | null, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSettings_Serialize>("settings_set_proxy_password", { password }, options),
 	storageGetUsage: (options?: InvokeOptions) => __TAURI_INVOKE<StorageUsageReport>("storage_get_usage", undefined, options),
 	storageCleanup: (target: StorageCleanupTarget, options?: InvokeOptions) => __TAURI_INVOKE<StorageCleanupResult>("storage_cleanup", { target }, options),
+	storageGetResolvedPaths: (options?: InvokeOptions) => __TAURI_INVOKE<ResolvedStoragePaths_Serialize>("storage_get_resolved_paths", undefined, options),
+	storageUpdatePaths: (input: UpdateStoragePathsInput_Deserialize, taskId: string, onProgress: Channel<TaskProgressEvent_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<UpdateStoragePathsResult_Serialize>("storage_update_paths", { input, taskId, onProgress }, options),
 	authListAccounts: (options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize[]>("auth_list_accounts", undefined, options),
 	authSetActiveAccount: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<Account_Serialize>("auth_set_active_account", { accountId }, options),
 	authRemoveAccount: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("auth_remove_account", { accountId }, options),
@@ -841,6 +843,7 @@ export type GlobalSettings_Deserialize = {
 	proxy: ProxySettings_Deserialize,
 	updates?: UpdateSettings_Deserialize,
 	backups?: BackupSettings_Deserialize,
+	storage?: StorageSettings_Deserialize,
 };
 
 export type GlobalSettings_Serialize = {
@@ -854,6 +857,7 @@ export type GlobalSettings_Serialize = {
 	proxy: ProxySettings_Serialize,
 	updates: UpdateSettings_Serialize,
 	backups: BackupSettings_Serialize,
+	storage: StorageSettings_Serialize,
 };
 
 export type InstallModResult = InstallModResult_Serialize | InstallModResult_Deserialize;
@@ -1802,6 +1806,15 @@ export type ModpackSearchQuery_Serialize = {
 	openSourceOnly: boolean,
 };
 
+export type MovedStorageDirectory = {
+	kind: StorageCategoryKind,
+	fromPath: string,
+	toPath: string,
+	filesMoved: number,
+	bytesMoved: number | null,
+	usedFastRename: boolean,
+};
+
 export type MrpackExportInput = MrpackExportInput_Serialize | MrpackExportInput_Deserialize;
 
 export type MrpackExportInput_Deserialize = {
@@ -2185,6 +2198,26 @@ export type ResolvedDependencyItem_Serialize = {
 	disabledInInstance: boolean,
 };
 
+export type ResolvedStorageEntry = {
+	kind: StorageCategoryKind,
+	path: string,
+	source: StoragePathSource,
+};
+
+export type ResolvedStoragePaths = ResolvedStoragePaths_Serialize | ResolvedStoragePaths_Deserialize;
+
+export type ResolvedStoragePaths_Deserialize = {
+	dataDir: string,
+	configured: StorageSettings_Deserialize,
+	entries: ResolvedStorageEntry[],
+};
+
+export type ResolvedStoragePaths_Serialize = {
+	dataDir: string,
+	configured: StorageSettings_Serialize,
+	entries: ResolvedStorageEntry[],
+};
+
 export type RestoreInstanceBackupInput = RestoreInstanceBackupInput_Serialize | RestoreInstanceBackupInput_Deserialize;
 
 export type RestoreInstanceBackupInput_Deserialize = {
@@ -2293,6 +2326,28 @@ export type StorageCleanupResult = {
 };
 
 export type StorageCleanupTarget = "updates" | "httpCache" | "skinOnlineCache" | "unusedJava";
+
+export type StoragePathSource = "default" | "baseDir" | "custom";
+
+export type StorageSettings = StorageSettings_Serialize | StorageSettings_Deserialize;
+
+export type StorageSettings_Deserialize = {
+	baseDir?: string | null,
+	instancesDir?: string | null,
+	librariesDir?: string | null,
+	assetsDir?: string | null,
+	javaDir?: string | null,
+	backupsDir?: string | null,
+};
+
+export type StorageSettings_Serialize = {
+	baseDir: string | null,
+	instancesDir: string | null,
+	librariesDir: string | null,
+	assetsDir: string | null,
+	javaDir: string | null,
+	backupsDir: string | null,
+};
 
 export type StorageUsageReport = {
 	dataDir: string,
@@ -2464,6 +2519,32 @@ export type UpdateSettings_Serialize = {
 	includePrerelease: boolean,
 	skippedVersion: string | null,
 	lastCheckedAtUtc: string | null,
+};
+
+export type UpdateStoragePathsInput = UpdateStoragePathsInput_Serialize | UpdateStoragePathsInput_Deserialize;
+
+export type UpdateStoragePathsInput_Deserialize = {
+	storage: StorageSettings_Deserialize,
+	moveExisting?: boolean,
+};
+
+export type UpdateStoragePathsInput_Serialize = {
+	storage: StorageSettings_Serialize,
+	moveExisting: boolean,
+};
+
+export type UpdateStoragePathsResult = UpdateStoragePathsResult_Serialize | UpdateStoragePathsResult_Deserialize;
+
+export type UpdateStoragePathsResult_Deserialize = {
+	settings: GlobalSettings_Deserialize,
+	resolved: ResolvedStoragePaths_Deserialize,
+	moved: MovedStorageDirectory[],
+};
+
+export type UpdateStoragePathsResult_Serialize = {
+	settings: GlobalSettings_Serialize,
+	resolved: ResolvedStoragePaths_Serialize,
+	moved: MovedStorageDirectory[],
 };
 
 export type WindowOverride = {

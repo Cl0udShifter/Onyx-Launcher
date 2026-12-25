@@ -90,6 +90,7 @@ import {
   type PlayerSkinLookupResult_Serialize,
   type PruneBackupsResult,
   type ReleaseChannel,
+  type ResolvedStoragePaths_Serialize,
   type RestoreInstanceBackupInput_Deserialize,
   type RestoreInstanceBackupResult_Serialize,
   type SavedServer_Serialize,
@@ -108,6 +109,8 @@ import {
   type UpdateCheckResult_Serialize,
   type UpdateInstanceInput_Deserialize,
   type UpdateReleaseInfo_Deserialize,
+  type UpdateStoragePathsInput_Deserialize,
+  type UpdateStoragePathsResult_Serialize,
   type WorldBackupEntry,
   type WorldBackupResult,
   type WorldExportResult,
@@ -374,6 +377,14 @@ let mockSettings: GlobalSettings_Serialize = {
     maxWorldBackupsPerWorld: 10,
     maxTotalSizeMb: null,
     includeSavesInAutoBackup: false,
+  },
+  storage: {
+    baseDir: null,
+    instancesDir: null,
+    librariesDir: null,
+    assetsDir: null,
+    javaDir: null,
+    backupsDir: null,
   },
 };
 
@@ -969,6 +980,16 @@ export const api = {
             includeSavesInAutoBackup: settings.backups.includeSavesInAutoBackup,
           }
         : mockSettings.backups,
+      storage: settings.storage
+        ? {
+            baseDir: settings.storage.baseDir ?? null,
+            instancesDir: settings.storage.instancesDir ?? null,
+            librariesDir: settings.storage.librariesDir ?? null,
+            assetsDir: settings.storage.assetsDir ?? null,
+            javaDir: settings.storage.javaDir ?? null,
+            backupsDir: settings.storage.backupsDir ?? null,
+          }
+        : mockSettings.storage,
     };
     return structuredClone(mockSettings);
   },
@@ -1001,6 +1022,68 @@ export const api = {
       target,
       removedItems: target === "httpCache" ? 42 : 1,
       freedBytes: target === "unusedJava" ? 110_000_000 : target === "updates" ? 42_000_000 : 12_000_000,
+    };
+  },
+
+  async storageGetResolvedPaths(): Promise<ResolvedStoragePaths_Serialize> {
+    if (isTauriRuntime()) return commands.storageGetResolvedPaths();
+    const root = "%APPDATA%\\OnyxLauncher";
+    const s = mockSettings.storage;
+    const base = s.baseDir?.trim() || null;
+    const resolve = (explicit: string | null, sub: string) => {
+      if (explicit?.trim()) return { path: explicit.trim(), source: "custom" as const };
+      if (base) return { path: `${base}\\${sub}`, source: "baseDir" as const };
+      return { path: `${root}\\${sub}`, source: "default" as const };
+    };
+    return {
+      dataDir: root,
+      configured: structuredClone(s),
+      entries: [
+        { kind: "instances", ...resolve(s.instancesDir, "instances") },
+        { kind: "libraries", ...resolve(s.librariesDir, "libraries") },
+        { kind: "assets", ...resolve(s.assetsDir, "assets") },
+        { kind: "java", ...resolve(s.javaDir, "java") },
+        { kind: "backups", ...resolve(s.backupsDir, "backups") },
+      ],
+    };
+  },
+
+  async storageUpdatePaths(
+    input: UpdateStoragePathsInput_Deserialize,
+    taskId: string,
+    onProgress: (ev: TaskProgressEvent_Serialize) => void,
+  ): Promise<UpdateStoragePathsResult_Serialize> {
+    if (isTauriRuntime()) {
+      const ch = new Channel<TaskProgressEvent_Deserialize>();
+      ch.onmessage = (ev) => onProgress({ ...ev, bytesPerSec: ev.bytesPerSec ?? null });
+      return commands.storageUpdatePaths(input, taskId, ch);
+    }
+    mockSettings = {
+      ...mockSettings,
+      storage: {
+        baseDir: input.storage.baseDir ?? null,
+        instancesDir: input.storage.instancesDir ?? null,
+        librariesDir: input.storage.librariesDir ?? null,
+        assetsDir: input.storage.assetsDir ?? null,
+        javaDir: input.storage.javaDir ?? null,
+        backupsDir: input.storage.backupsDir ?? null,
+      },
+    };
+    const resolved = await api.storageGetResolvedPaths();
+    onProgress({
+      taskId,
+      kind: "storage_migrate",
+      step: "done",
+      current: 1,
+      total: 1,
+      bytesPerSec: null,
+      message: "Locais de armazenamento atualizados",
+      state: "succeeded",
+    });
+    return {
+      settings: structuredClone(mockSettings),
+      resolved,
+      moved: [],
     };
   },
 
@@ -2989,6 +3072,19 @@ export const api = {
     mockQueue.unshift(...created);
     emitMockQueue();
     return created;
+  },
+
+  async pickDirectory(title = "Escolher pasta", defaultPath?: string | null): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const selected = await openDialog({
+        multiple: false,
+        directory: true,
+        title,
+        defaultPath: defaultPath?.trim() ? defaultPath.trim() : undefined,
+      });
+      return typeof selected === "string" ? selected : null;
+    }
+    return "/mnt/games/OnyxLauncher";
   },
 
   async pickDataPackFile(): Promise<string | null> {

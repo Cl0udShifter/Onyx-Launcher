@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
+  FolderOpen,
   Globe,
   HardDrive,
   KeyRound,
@@ -16,6 +19,7 @@ import {
   MemoryStick,
   Palette,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   Save,
   ShieldCheck,
@@ -33,18 +37,78 @@ import type {
   DownloadedUpdate,
   GlobalSettings_Serialize,
   ProxyKind,
+  ResolvedStoragePaths_Serialize,
+  StorageCategoryKind,
   StorageCleanupTarget,
+  StoragePathSource,
+  StorageSettings_Serialize,
   StorageUsageReport,
   TaskProgressEvent_Serialize,
   UpdateCheckResult_Serialize,
 } from "../lib/bindings";
 import { normalizeCoreError, type ParsedCoreError } from "../lib/errors";
-import { createTaskId, formatBytes, formatRelativeUtc } from "../lib/format";
+import { createTaskId, formatBytes, formatRelativeUtc, isLinuxPlatform } from "../lib/format";
 import { applyAppTheme, CRYSTAL_THEMES } from "../lib/themes";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { OnyxCrystalLogo } from "../components/BrandIcons";
+import {
+  StoragePathsConfirmModal,
+  type StoragePathChangeItem,
+} from "../components/StoragePathsConfirmModal";
 
 export type SettingsTab = "general" | "network" | "accounts" | "storage" | "updates";
+
+type OverridableStorageField =
+  | "instancesDir"
+  | "librariesDir"
+  | "assetsDir"
+  | "javaDir"
+  | "backupsDir";
+
+const STORAGE_OVERRIDE_CATEGORIES: {
+  kind: StorageCategoryKind;
+  field: OverridableStorageField;
+  subdir: string;
+  label: string;
+}[] = [
+  { kind: "instances", field: "instancesDir", subdir: "instances", label: "Instâncias e Mods" },
+  { kind: "libraries", field: "librariesDir", subdir: "libraries", label: "Bibliotecas" },
+  { kind: "assets", field: "assetsDir", subdir: "assets", label: "Assets do Minecraft" },
+  { kind: "java", field: "javaDir", subdir: "java", label: "Runtimes Java" },
+  { kind: "backups", field: "backupsDir", subdir: "backups", label: "Backups de Instâncias" },
+];
+
+const EMPTY_STORAGE_SETTINGS: StorageSettings_Serialize = {
+  baseDir: null,
+  instancesDir: null,
+  librariesDir: null,
+  assetsDir: null,
+  javaDir: null,
+  backupsDir: null,
+};
+
+function joinOsPath(base: string, child: string, linux: boolean): string {
+  const sep = linux ? "/" : "\\";
+  const cleaned = base.trim().replace(/[\\/]+$/, "");
+  if (!cleaned) return child;
+  return `${cleaned}${sep}${child}`;
+}
+
+function normalizePathForCompare(raw: string, linux: boolean): string {
+  const trimmed = raw.trim().replace(/[\\/]+$/, "");
+  return linux ? trimmed : trimmed.replace(/\//g, "\\").toLowerCase();
+}
+
+function cleanOptionalPath(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? "").trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function storageSourceLabel(source: StoragePathSource): string {
+  if (source === "custom") return "Personalizado";
+  if (source === "baseDir") return "Pasta base";
+  return "Padrão";
+}
 
 interface SettingsScreenProps {
   initialTab?: SettingsTab;
@@ -98,6 +162,7 @@ export function SettingsScreen({
   onAccountsChanged,
   onNotify,
 }: SettingsScreenProps) {
+  const isLinux = isLinuxPlatform();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<GlobalSettings_Serialize | null>(settings);
   const [jvmArgsText, setJvmArgsText] = useState("");
@@ -109,6 +174,16 @@ export function SettingsScreen({
   const [storageReport, setStorageReport] = useState<StorageUsageReport | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
   const [cleaningTarget, setCleaningTarget] = useState<StorageCleanupTarget | null>(null);
+  const [resolvedPaths, setResolvedPaths] = useState<ResolvedStoragePaths_Serialize | null>(null);
+  const [storageDraft, setStorageDraft] = useState<StorageSettings_Serialize>(EMPTY_STORAGE_SETTINGS);
+  const [showCategoryOverrides, setShowCategoryOverrides] = useState(false);
+  const [storageModalOpen, setStorageModalOpen] = useState(false);
+  const [moveExistingFiles, setMoveExistingFiles] = useState(true);
+  const [updatingStoragePaths, setUpdatingStoragePaths] = useState(false);
+  const [storageMigrateTaskId, setStorageMigrateTaskId] = useState<string | null>(null);
+  const [storageMigrateProgress, setStorageMigrateProgress] =
+    useState<TaskProgressEvent_Serialize | null>(null);
+  const [storageModalError, setStorageModalError] = useState<ParsedCoreError | null>(null);
   const [proxyPassword, setProxyPassword] = useState("");
   const [showProxyPassword, setShowProxyPassword] = useState(false);
   const [clearingProxyPassword, setClearingProxyPassword] = useState(false);
@@ -117,12 +192,164 @@ export function SettingsScreen({
     setLoadingStorage(true);
     setError(null);
     try {
-      const report = await api.storageGetUsage();
+      const [report, paths] = await Promise.all([
+        api.storageGetUsage(),
+        api.storageGetResolvedPaths(),
+      ]);
       setStorageReport(report);
+      setResolvedPaths(paths);
+      setStorageDraft(structuredClone(paths.configured));
+      const hasCustomOverride = STORAGE_OVERRIDE_CATEGORIES.some((c) =>
+        Boolean(cleanOptionalPath(paths.configured[c.field])),
+      );
+      if (hasCustomOverride) {
+        setShowCategoryOverrides(true);
+      }
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
       setLoadingStorage(false);
+    }
+  }
+
+  function resolveDraftEntry(
+    field: OverridableStorageField,
+    subdir: string,
+  ): { path: string; source: StoragePathSource } {
+    const explicit = cleanOptionalPath(storageDraft[field]);
+    if (explicit) return { path: explicit, source: "custom" };
+    const base = cleanOptionalPath(storageDraft.baseDir);
+    if (base) return { path: joinOsPath(base, subdir, isLinux), source: "baseDir" };
+    const root = resolvedPaths?.dataDir ?? storageReport?.dataDir ?? "";
+    return { path: joinOsPath(root, subdir, isLinux), source: "default" };
+  }
+
+  const storageChanges: StoragePathChangeItem[] = resolvedPaths
+    ? STORAGE_OVERRIDE_CATEGORIES.flatMap((cat) => {
+        const currentEntry = resolvedPaths.entries.find((e) => e.kind === cat.kind);
+        const fromPath =
+          currentEntry?.path ?? joinOsPath(resolvedPaths.dataDir, cat.subdir, isLinux);
+        const nextEntry = resolveDraftEntry(cat.field, cat.subdir);
+        if (
+          normalizePathForCompare(fromPath, isLinux) ===
+          normalizePathForCompare(nextEntry.path, isLinux)
+        ) {
+          return [];
+        }
+        return [
+          {
+            kind: cat.kind,
+            label: cat.label,
+            fromPath,
+            toPath: nextEntry.path,
+          },
+        ];
+      })
+    : [];
+
+  const hasConfiguredStorage = Boolean(
+    cleanOptionalPath(storageDraft.baseDir) ||
+      STORAGE_OVERRIDE_CATEGORIES.some((c) => Boolean(cleanOptionalPath(storageDraft[c.field]))),
+  );
+
+  const customOverridesCount = STORAGE_OVERRIDE_CATEGORIES.filter((c) =>
+    Boolean(cleanOptionalPath(storageDraft[c.field])),
+  ).length;
+
+  const isStorageDraftDirty = resolvedPaths
+    ? cleanOptionalPath(storageDraft.baseDir) !== cleanOptionalPath(resolvedPaths.configured.baseDir) ||
+      STORAGE_OVERRIDE_CATEGORIES.some(
+        (c) =>
+          cleanOptionalPath(storageDraft[c.field]) !==
+          cleanOptionalPath(resolvedPaths.configured[c.field]),
+      )
+    : false;
+
+  async function handlePickStorageFolder(
+    field: "baseDir" | OverridableStorageField,
+    title: string,
+    fallbackPath?: string,
+  ) {
+    try {
+      const picked = await api.pickDirectory(
+        title,
+        cleanOptionalPath(storageDraft[field]) ?? fallbackPath ?? resolvedPaths?.dataDir,
+      );
+      if (picked) {
+        setStorageDraft((prev) => ({ ...prev, [field]: picked }));
+      }
+    } catch (err) {
+      setError(normalizeCoreError(err));
+    }
+  }
+
+  function handleRestoreStorageDefaults() {
+    setStorageDraft({ ...EMPTY_STORAGE_SETTINGS });
+  }
+
+  function handleDiscardStorageDraft() {
+    if (resolvedPaths) {
+      setStorageDraft(structuredClone(resolvedPaths.configured));
+    }
+  }
+
+  function handleOpenStorageConfirm() {
+    setStorageModalError(null);
+    setStorageMigrateProgress(null);
+    setMoveExistingFiles(true);
+    setStorageModalOpen(true);
+  }
+
+  async function handleConfirmStoragePaths() {
+    if (updatingStoragePaths || runningCount > 0) return;
+    const normalized: StorageSettings_Serialize = {
+      baseDir: cleanOptionalPath(storageDraft.baseDir),
+      instancesDir: cleanOptionalPath(storageDraft.instancesDir),
+      librariesDir: cleanOptionalPath(storageDraft.librariesDir),
+      assetsDir: cleanOptionalPath(storageDraft.assetsDir),
+      javaDir: cleanOptionalPath(storageDraft.javaDir),
+      backupsDir: cleanOptionalPath(storageDraft.backupsDir),
+    };
+    const taskId = createTaskId("storage_paths");
+    setUpdatingStoragePaths(true);
+    setStorageMigrateTaskId(taskId);
+    setStorageMigrateProgress(null);
+    setStorageModalError(null);
+    try {
+      const result = await api.storageUpdatePaths(
+        { storage: normalized, moveExisting: moveExistingFiles },
+        taskId,
+        (ev) => setStorageMigrateProgress(ev),
+      );
+      onSettingsSaved(result.settings);
+      setResolvedPaths(result.resolved);
+      setStorageDraft(structuredClone(result.resolved.configured));
+      setStorageModalOpen(false);
+      if (result.moved.length > 0) {
+        const totalFiles = result.moved.reduce((acc, m) => acc + m.filesMoved, 0);
+        const totalBytes = result.moved.reduce((acc, m) => acc + (m.bytesMoved ?? 0), 0);
+        onNotify(
+          "Diretórios migrados com sucesso",
+          `${result.moved.length} pasta(s) movida(s) (${totalFiles} arquivo(s), ${formatBytes(totalBytes)})`,
+        );
+      } else {
+        onNotify("Locais de armazenamento atualizados");
+      }
+      await refreshStorageUsage();
+    } catch (err) {
+      setStorageModalError(normalizeCoreError(err));
+    } finally {
+      setUpdatingStoragePaths(false);
+      setStorageMigrateTaskId(null);
+    }
+  }
+
+  async function handleAbortStorageMigration() {
+    if (!storageMigrateTaskId) return;
+    try {
+      await api.taskCancel(storageMigrateTaskId);
+    } catch {
+      // Ignore cancel race if task already finished
     }
   }
 
@@ -230,7 +457,12 @@ export function SettingsScreen({
           : updated,
       );
       onSettingsSaved(updated);
-      onNotify("Senha do proxy removida", "Credencial cifrada limpa do armazenamento DPAPI.");
+      onNotify(
+        "Senha do proxy removida",
+        isLinux
+          ? "Credencial cifrada limpa do cofre local."
+          : "Credencial cifrada limpa do armazenamento DPAPI.",
+      );
     } catch (err) {
       setError(normalizeCoreError(err));
     } finally {
@@ -876,7 +1108,9 @@ export function SettingsScreen({
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-onyx-muted">Senha (DPAPI)</span>
+                  <span className="text-[11px] text-onyx-muted">
+                    {isLinux ? "Senha (cofre cifrado)" : "Senha (DPAPI)"}
+                  </span>
                   {draft.proxy.passwordSecretKey != null ? (
                     <div className="flex items-center gap-1.5">
                       <span className="inline-flex items-center gap-1 rounded border border-onyx-accent/40 bg-onyx-accent/14 px-1.5 py-0.5 text-[10px] font-medium text-onyx-accent">
@@ -954,10 +1188,14 @@ export function SettingsScreen({
             <div className="onyx-facet space-y-3 rounded-xl border border-onyx-border bg-onyx-surface p-4">
               <div className="flex items-center gap-2 text-xs font-semibold text-onyx-ink">
                 <ShieldCheck size={15} className="text-onyx-accent" />
-                Conta Microsoft (MSA + Windows DPAPI)
+                {isLinux
+                  ? "Conta Microsoft (MSA + Cofre Cifrado)"
+                  : "Conta Microsoft (MSA + Windows DPAPI)"}
               </div>
               <p className="text-[11px] text-onyx-muted">
-                Tokens cifrados localmente com DPAPI. Nenhum token e gravado em texto claro.
+                {isLinux
+                  ? "Tokens cifrados localmente com AES-256-GCM (permissão 0600). Nenhum token é gravado em texto claro."
+                  : "Tokens cifrados localmente com DPAPI. Nenhum token e gravado em texto claro."}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -1211,6 +1449,10 @@ export function SettingsScreen({
                       href={updateCheck.release.htmlUrl}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        api.openExternalUrl(updateCheck.release!.htmlUrl).catch(() => {});
+                      }}
                       className="inline-flex items-center gap-1 text-xs text-onyx-secondary hover:text-onyx-accent"
                     >
                       GitHub
@@ -1390,6 +1632,274 @@ export function SettingsScreen({
 
       {tab === "storage" ? (
         <div className="w-full space-y-5">
+          {/* Storage Locations Card */}
+          <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-onyx-ink">
+                  Locais de Armazenamento
+                </div>
+                <div className="mt-0.5 text-[11px] leading-relaxed text-onyx-muted">
+                  Escolha onde instâncias, mods, bibliotecas, assets, runtimes Java e backups são
+                  salvos. Configurações, contas e banco de dados permanecem em{" "}
+                  <span className="font-mono-tech text-onyx-secondary">
+                    {resolvedPaths?.dataDir ?? storageReport?.dataDir ?? "..."}
+                  </span>
+                  .
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!hasConfiguredStorage || runningCount > 0 || updatingStoragePaths}
+                onClick={handleRestoreStorageDefaults}
+                className="anim-btn inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs font-medium text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <RotateCcw size={13} />
+                <span>Restaurar padrão</span>
+              </button>
+            </div>
+
+            {runningCount > 0 ? (
+              <div className="flex items-center gap-2 rounded-lg border border-status-warn/35 bg-status-warn/10 px-3 py-2 text-xs text-status-warn">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>
+                  Encerre as instâncias em execução para alterar os diretórios de armazenamento.
+                </span>
+              </div>
+            ) : null}
+
+            {/* Base directory row */}
+            <div className="space-y-1.5 rounded-lg border border-onyx-border/80 bg-onyx-canvas/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="storage-base-dir"
+                  className="text-xs font-medium text-onyx-ink"
+                >
+                  Pasta base de dados
+                </label>
+                <span
+                  className={`font-mono-tech rounded border px-1.5 py-0.5 text-[10px] ${
+                    cleanOptionalPath(storageDraft.baseDir)
+                      ? "border-onyx-accent/40 bg-onyx-accent/14 text-onyx-accent"
+                      : "border-onyx-border bg-onyx-surface text-onyx-muted"
+                  }`}
+                >
+                  {cleanOptionalPath(storageDraft.baseDir) ? "Personalizada" : "Padrão"}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="storage-base-dir"
+                  type="text"
+                  value={storageDraft.baseDir ?? ""}
+                  disabled={runningCount > 0 || updatingStoragePaths}
+                  onChange={(e) =>
+                    setStorageDraft((prev) => ({
+                      ...prev,
+                      baseDir: e.target.value || null,
+                    }))
+                  }
+                  placeholder={
+                    resolvedPaths?.dataDir ??
+                    (isLinux ? "/mnt/games/OnyxLauncher" : "D:\\OnyxLauncher")
+                  }
+                  className="font-mono-tech min-w-[220px] flex-1 rounded-lg border border-onyx-border bg-onyx-canvas px-3 py-1.5 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none disabled:opacity-50"
+                />
+                <button
+                  type="button"
+                  disabled={runningCount > 0 || updatingStoragePaths}
+                  onClick={() =>
+                    handlePickStorageFolder("baseDir", "Escolher pasta base de armazenamento")
+                  }
+                  className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-surface px-3 text-xs font-medium text-onyx-ink hover:border-onyx-accent/50 hover:text-onyx-accent disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <FolderOpen size={13} />
+                  <span>Escolher pasta</span>
+                </button>
+                {cleanOptionalPath(storageDraft.baseDir) ? (
+                  <button
+                    type="button"
+                    disabled={runningCount > 0 || updatingStoragePaths}
+                    onClick={() => setStorageDraft((prev) => ({ ...prev, baseDir: null }))}
+                    title="Limpar pasta base"
+                    aria-label="Limpar pasta base"
+                    className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-surface text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <RotateCcw size={13} />
+                  </button>
+                ) : null}
+              </div>
+              <div className="text-[11px] text-onyx-muted">
+                Quando definida, todas as categorias sem override individual passam a usar
+                subpastas dentro deste diretório.
+              </div>
+            </div>
+
+            {/* Collapsible per-category overrides */}
+            <div className="rounded-lg border border-onyx-border/80 bg-onyx-canvas/40">
+              <button
+                type="button"
+                onClick={() => setShowCategoryOverrides((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium text-onyx-secondary hover:text-onyx-ink"
+              >
+                <span className="flex items-center gap-1.5">
+                  {showCategoryOverrides ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span>Personalizar por categoria (avançado)</span>
+                </span>
+                <span className="font-mono-tech text-[11px] text-onyx-muted">
+                  {customOverridesCount > 0
+                    ? `${customOverridesCount} personalizada(s)`
+                    : "5 categorias"}
+                </span>
+              </button>
+
+              {showCategoryOverrides ? (
+                <div className="space-y-2.5 border-t border-onyx-border/70 p-3">
+                  {STORAGE_OVERRIDE_CATEGORIES.map((cat) => {
+                    const resolved = resolveDraftEntry(cat.field, cat.subdir);
+                    const explicitVal = storageDraft[cat.field] ?? "";
+                    const hasExplicit = Boolean(cleanOptionalPath(explicitVal));
+                    const inheritedPath = cleanOptionalPath(storageDraft.baseDir)
+                      ? joinOsPath(storageDraft.baseDir!, cat.subdir, isLinux)
+                      : joinOsPath(
+                          resolvedPaths?.dataDir ?? storageReport?.dataDir ?? "",
+                          cat.subdir,
+                          isLinux,
+                        );
+                    return (
+                      <div
+                        key={cat.kind}
+                        className="space-y-1.5 rounded-lg border border-onyx-border/70 bg-onyx-surface/70 p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor={`storage-cat-${cat.kind}`}
+                            className="text-xs font-medium text-onyx-ink"
+                          >
+                            {cat.label}
+                          </label>
+                          <span
+                            className={`font-mono-tech rounded border px-1.5 py-0.5 text-[10px] ${
+                              resolved.source === "custom"
+                                ? "border-onyx-accent/40 bg-onyx-accent/14 text-onyx-accent"
+                                : resolved.source === "baseDir"
+                                  ? "border-onyx-border-strong bg-onyx-raised text-onyx-secondary"
+                                  : "border-onyx-border bg-onyx-canvas text-onyx-muted"
+                            }`}
+                          >
+                            {storageSourceLabel(resolved.source)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            id={`storage-cat-${cat.kind}`}
+                            type="text"
+                            value={explicitVal}
+                            disabled={runningCount > 0 || updatingStoragePaths}
+                            onChange={(e) =>
+                              setStorageDraft((prev) => ({
+                                ...prev,
+                                [cat.field]: e.target.value || null,
+                              }))
+                            }
+                            placeholder={inheritedPath}
+                            className="font-mono-tech min-w-[200px] flex-1 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 py-1.5 text-xs text-onyx-ink placeholder:text-onyx-muted focus:border-onyx-accent focus:outline-none disabled:opacity-50"
+                          />
+                          <button
+                            type="button"
+                            disabled={runningCount > 0 || updatingStoragePaths}
+                            onClick={() =>
+                              handlePickStorageFolder(
+                                cat.field,
+                                `Escolher pasta para ${cat.label}`,
+                                resolved.path,
+                              )
+                            }
+                            className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-onyx-border bg-onyx-canvas px-2.5 text-xs font-medium text-onyx-secondary hover:border-onyx-accent/50 hover:text-onyx-accent disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <FolderOpen size={13} />
+                            <span>Escolher</span>
+                          </button>
+                          {hasExplicit ? (
+                            <button
+                              type="button"
+                              disabled={runningCount > 0 || updatingStoragePaths}
+                              onClick={() =>
+                                setStorageDraft((prev) => ({ ...prev, [cat.field]: null }))
+                              }
+                              title={`Restaurar padrão de ${cat.label}`}
+                              aria-label={`Restaurar padrão de ${cat.label}`}
+                              className="anim-btn inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-onyx-border bg-onyx-canvas text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              <RotateCcw size={13} />
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Footer actions */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="text-[11px] text-onyx-muted">
+                {storageChanges.length > 0 ? (
+                  <span className="text-onyx-accent">
+                    {storageChanges.length}{" "}
+                    {storageChanges.length === 1
+                      ? "diretório será alterado"
+                      : "diretórios serão alterados"}
+                  </span>
+                ) : isStorageDraftDirty ? (
+                  <span>Caminhos configurados atualizados (sem mudança efetiva de pasta).</span>
+                ) : (
+                  <span>Nenhuma alteração pendente.</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {isStorageDraftDirty ? (
+                  <button
+                    type="button"
+                    disabled={updatingStoragePaths}
+                    onClick={handleDiscardStorageDraft}
+                    className="anim-btn h-8 cursor-pointer rounded-lg border border-onyx-border bg-onyx-canvas px-3 text-xs font-medium text-onyx-secondary hover:border-onyx-border-strong hover:text-onyx-ink disabled:opacity-45"
+                  >
+                    Descartar
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={
+                    (!isStorageDraftDirty && storageChanges.length === 0) ||
+                    runningCount > 0 ||
+                    updatingStoragePaths
+                  }
+                  onClick={handleOpenStorageConfirm}
+                  className="anim-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-onyx-accent px-3.5 text-xs font-semibold text-onyx-on-accent hover:bg-onyx-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Save size={13} />
+                  <span>Aplicar caminhos</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <StoragePathsConfirmModal
+            open={storageModalOpen}
+            changes={storageChanges}
+            moveExisting={moveExistingFiles}
+            onChangeMoveExisting={setMoveExistingFiles}
+            applying={updatingStoragePaths}
+            progress={storageMigrateProgress}
+            error={storageModalError}
+            onDismissError={() => setStorageModalError(null)}
+            onCancel={() => setStorageModalOpen(false)}
+            onAbortMigration={handleAbortStorageMigration}
+            onConfirm={handleConfirmStoragePaths}
+          />
+
           <div className="onyx-facet space-y-4 rounded-xl border border-onyx-border bg-onyx-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
